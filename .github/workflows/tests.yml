@@ -22,3 +22,5 @@ jobs:
           pip install -r requirements.txt
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+      - name: Check roulette JavaScript syntax
+        run: node --check roulette_web/app.js
