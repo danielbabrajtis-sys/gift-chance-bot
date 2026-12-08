@@ -188,8 +188,8 @@ def init_db():
                 INSERT OR IGNORE INTO gifts (gift_key, name, weight, rare)
                 VALUES (?, ?, ?, ?)
             """, (key, name, weight, int(rare)))
-            db.execute("UPDATE gifts SET name = ?, rare = ? WHERE gift_key = ?",
-                       (name, int(rare), key))
+            db.execute("UPDATE gifts SET name = ? WHERE gift_key = ?",
+                       (name, key))
 
         db.execute("""
             INSERT OR IGNORE INTO settings (key, value)
