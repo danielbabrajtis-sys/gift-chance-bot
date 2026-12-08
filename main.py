@@ -2381,6 +2381,8 @@ async def random_drop_scheduler():
             await asyncio.sleep(random.randint(max(1, low), max(1, high)))
             if not random_drop_enabled or GAME_CHAT_ID is None:
                 break
+            if not gifts_enabled():
+                continue
             # Не запускаем второй дроп, если предыдущий ещё не забрали.
             if random_drop_message_id is not None and not random_drop_claimed:
                 continue
@@ -2445,6 +2447,9 @@ async def random_now_command(message: Message):
         return
     if GAME_CHAT_ID is None:
         await message.answer("⚠️ Не удалось определить группу обсуждений. Проверь DISCUSSION_GROUP_ID.")
+        return
+    if not gifts_enabled():
+        await message.answer("Глобальная выдача подарков сейчас отключена.")
         return
     if random_drop_message_id is not None and not random_drop_claimed:
         await message.answer("⚠️ Предыдущий подарок ещё никто не забрал. Дождись победителя, чтобы не было двух активных подарков.")
