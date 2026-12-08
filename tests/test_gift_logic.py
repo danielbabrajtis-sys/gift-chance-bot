@@ -127,8 +127,8 @@ class GiftLogicTests(unittest.TestCase):
         total, active, gifts = main.get_current_gift_weights(77, now=now)
         by_key = {gift[0]: gift for gift in gifts}
         self.assertEqual((total, active), (10, 10))
-        self.assertEqual(by_key["teddy"][2], 50)
-        self.assertEqual(by_key["ring"][2], 10)
+        self.assertEqual(by_key["teddy"][2], 80)
+        self.assertEqual(by_key["ring"][2], 2)
         self.assertEqual(by_key["nft"][2], 1)
         self.assertEqual(
             main.get_gift_boost_percent("nft", True, 10),
@@ -142,7 +142,7 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(main.get_bonus_multiplier(), 1.0)
         _, _, scaled = main.get_current_gift_weights(77, now=now)
         scaled_by_key = {gift[0]: gift for gift in scaled}
-        self.assertEqual(scaled_by_key["teddy"][2], 50)
+        self.assertEqual(scaled_by_key["teddy"][2], 80)
 
     def test_active_referrals_expire_independently_and_persist(self):
         now = datetime(2026, 10, 13, 12, tzinfo=timezone.utc)
@@ -329,13 +329,13 @@ class GiftLogicTests(unittest.TestCase):
         for handler_name in expected_handlers:
             self.assertTrue(callable(getattr(main, handler_name)))
 
-    def test_setbonus_command_remains_effective_at_legacy_scale(self):
+    def test_legacy_setbonus_command_reports_disabled_bonuses(self):
         message = FakeMessage(
             SimpleNamespace(id=main.ADMIN_ID, username="admin", full_name="Admin"),
             text="/setbonus 1",
         )
         asyncio.run(main.setbonus_command(message))
-        self.assertEqual(main.get_bonus_percent(), 1.0)
+        self.assertEqual(main.get_bonus_percent(), 0.5)
         self.assertEqual(main.get_bonus_multiplier(), 1.0)
         self.assertTrue(any("отключены" in reply.lower() for reply in message.replies))
 
