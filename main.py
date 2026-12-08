@@ -1285,24 +1285,8 @@ async def mybonus_command(message: Message):
     best = max(rows, key=lambda r:(r[1],r[2]))
     await message.answer(f"✨ <b>Твой бонус</b>\nИсточник: {escape(best[0])}\nК шансу /gift: +{best[1]:g} п.п.\nК активности в чате: +{best[2]:g} п.п.\nДействует до: {escape(best[3])}\n\nБонусы топа не складываются: применяется только самый высокий активный.", parse_mode=ParseMode.HTML)
 
-@router.message(Command("top_day"))
-async def top_day_command(message: Message):
-    day = today_utc()
-    with connect_db() as db:
-        rows = db.execute("SELECT u.user_id,u.username,COUNT(r.referred_id) n FROM users u LEFT JOIN referrals r ON r.inviter_id=u.user_id AND substr(r.joined_at,1,10)=? GROUP BY u.user_id ORDER BY n DESC LIMIT 10", (day,)).fetchall()
-    lines=["🏆 <b>Топ дня по приглашениям</b>"]
-    lines += [f"{i}. {('@'+escape(u)) if u else f'ID {uid}'} — {n}" for i,(uid,u,n) in enumerate(rows,1)]
-    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
-
-@router.message(Command("top_week"))
-async def top_week_command(message: Message):
-    since=(utc_now()-timedelta(days=7)).date().isoformat()
-    with connect_db() as db:
-        rows=db.execute("SELECT u.user_id,u.username,COUNT(r.referred_id) n FROM users u LEFT JOIN referrals r ON r.inviter_id=u.user_id AND r.joined_at>=? GROUP BY u.user_id ORDER BY n DESC LIMIT 10",(since,)).fetchall()
-    lines=["🏆 <b>Топ недели по приглашениям</b>"]
-    lines += [f"{i}. {('@'+escape(u)) if u else f'ID {uid}'} — {n}" for i,(uid,u,n) in enumerate(rows,1)]
-    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
-
+# Старые команды топа по приглашениям заменены на рейтинг общения в текущем чате.
+# Команды /top_day и /top_week оставлены как короткие варианты /top day и /top week.
 @router.message(Command("season_top"))
 async def season_top_command(message: Message):
     with connect_db() as db:
@@ -2714,12 +2698,18 @@ def record_chat_activity(chat_id,user_id,username):
         (chat_id,user_id,username,day,week,month))
 
 @router.message(Command("top_activity"))
+@router.message(Command("top_day"))
+@router.message(Command("top_week"))
+@router.message(Command("top_month"))
+@router.message(Command("top_all"))
 @router.message(Command("top"))
 async def top_activity_command(message: Message):
     if message.chat.type not in ("group","supergroup"):
-        await message.answer("Топ активности можно посмотреть только внутри группы."); return
+        await message.answer("Топ общения можно посмотреть только внутри группы."); return
     parts=(message.text or "").split()
-    period=parts[1].lower() if len(parts)>1 else "week"
+    command=(parts[0].split("@")[0].lower() if parts else "/top")
+    aliases={" /top_day":"day","/top_day":"day","/top_week":"week","/top_month":"month","/top_all":"all"}
+    period=aliases.get(command, parts[1].lower() if len(parts)>1 else "week")
     now=datetime.now(MOSCOW_TZ).date()
     config={"day":("day_key","day_count",now.isoformat(),"сегодня"),
             "week":("week_key","week_count",(now-timedelta(days=now.weekday())).isoformat(),"за неделю"),
