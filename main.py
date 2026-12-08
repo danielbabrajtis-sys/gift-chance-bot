@@ -1067,17 +1067,19 @@ def complete_daily_quest(user_id, quest_key, amount=1):
 
 @router.callback_query(F.data == "upcoming_update")
 async def upcoming_update_callback(query: CallbackQuery):
-    text = ("🚀 <b>Что готовится к обновлению?</b>\n\n"
-            "🏆 Сезоны на 30 дней и таблица лидеров\n"
-            "🎯 Ежедневные задания за активность\n"
-            "🔥 Серии активности и награды за достижения\n"
-            "🎁 Тайный подарок: бесплатная попытка каждый день и дополнительные попытки за задания\n"
-            "👤 Профиль и статистика участника\n\n"
-            "Призы сезона — настоящие Telegram-подарки, которые владелец будет вручать победителям вручную.\n\n"
-            "Команды уже доступны: /quests, /streak, /mystery, /profile, /season_top. Следите за новостями о новых сезонах и призах!")
+    text = (
+        "🎁 <b>Возможности Gift Chance</b>\n\n"
+        "🎡 Рулетка — одна прокрутка за один билет, шанс выигрыша 20%.\n"
+        "🎁 Mystery Box — одна бесплатная попытка каждый день, шанс подарка 1%.\n"
+        "🔥 Стрики — награды за последовательную активность.\n"
+        "👤 Профиль — билеты, приглашения и история выигрышей.\n\n"
+        "Приглашай друзей командой /invite и получай билеты."
+    )
     if query.message:
         await query.message.answer(text, parse_mode=ParseMode.HTML)
     await query.answer()
+
+
 
 @router.message(Command("quests"))
 async def quests_command(message: Message):
@@ -1195,24 +1197,21 @@ async def profile_command(message: Message):
         refs = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=?", (uid,)).fetchone()[0]
         wins = db.execute("SELECT COUNT(*) FROM wins WHERE user_id=?", (uid,)).fetchone()[0]
         mystery_wins = db.execute("SELECT COUNT(*) FROM mystery_wins WHERE user_id=?", (uid,)).fetchone()[0]
-        season = active_season(db)
-        place = "сезон не запущен"
-        if season:
-            rank = db.execute("SELECT COUNT(*)+1 FROM season_scores WHERE season_id=? AND score>(SELECT COALESCE(score,0) FROM season_scores WHERE season_id=? AND user_id=?)", (season[0],season[0],uid)).fetchone()[0]
-            score = db.execute("SELECT score FROM season_scores WHERE season_id=? AND user_id=?", (season[0],uid)).fetchone()
-            place = f"#{rank}, очков: {score[0] if score else 0}"
+        roulette_count = db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id=?", (uid,)).fetchone()[0]
         streak = db.execute("SELECT streak,best_streak FROM user_streaks WHERE user_id=?", (uid,)).fetchone() or (0,0)
     await message.answer(
         "👤 <b>Твой профиль</b>\n\n"
         f"🆔 ID: <code>{uid}</code>\n"
         f"🎟️ Билеты: <b>{get_ticket_count(uid)}</b>\n"
         f"👥 Приглашено: <b>{refs}</b>\n"
-        f"🎁 Выигрыши /gift: <b>{wins}</b>\n"
-        f"🎲 Выигрыши /mystery: <b>{mystery_wins}</b>\n"
-        f"🔥 Серия: <b>{streak[0]}</b> дн. (рекорд: {streak[1]})\n"
-        f"🏆 Место в сезоне: <b>{escape(place)}</b>\n\n"
-        "Полезное: /invite · /gift · /quests · /streak · /mystery · /season_top",
+        f"🎡 Прокруток рулетки: <b>{roulette_count}</b>\n"
+        f"🎁 Выигрышей: <b>{wins}</b>\n"
+        f"🎲 Выигрышей Mystery Box: <b>{mystery_wins}</b>\n"
+        f"🔥 Серия: <b>{streak[0]}</b> дн. (рекорд: {streak[1]})\n\n"
+        "Полезное: /invite · /gift · /streak · /mystery",
         parse_mode=ParseMode.HTML)
+
+
 
 
 @router.message(Command("mybonus"))
@@ -1292,25 +1291,22 @@ async def stats_command(message: Message):
     user_id = message.from_user.id
     register_user(user_id, message.from_user.username)
     referrals = get_referral_count(user_id)
-    active_referrals = get_active_referral_count(user_id)
-    bonus_multiplier = get_bonus_multiplier()
     tickets = get_ticket_count(user_id)
     with connect_db() as db:
         wins_count = db.execute("SELECT COUNT(*) FROM wins WHERE user_id = ?", (user_id,)).fetchone()[0]
+        roulette_count = db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id = ?", (user_id,)).fetchone()[0]
     await message.answer(
         "📊 <b>Твоя статистика</b>\n\n"
         f"👥 Всего приглашено: {referrals}\n"
-        f"⚡ Приглашений, дающих бонус сейчас: {active_referrals}\n"
         f"🎟️ Билетов доступно: {tickets}\n"
+        f"🎡 Прокруток рулетки: {roulette_count}\n"
         f"🎁 Выигрышей записано: {wins_count}\n\n"
-        "📈 <b>Текущие бонусы к весам подарков</b>\n"
-        f"Обычные подарки: +{active_referrals * BOOST_COMMON_PERCENT * bonus_multiplier:.2f}%\n"
-        f"Редкие подарки: +{active_referrals * BOOST_RARE_PERCENT * bonus_multiplier:.2f}%\n"
-        f"NFT-подарок: +{active_referrals * BOOST_NFT_PERCENT * bonus_multiplier:.2f}%\n\n"
-        "Каждый бонус действует 48 часов после начисления. Эти значения влияют на относительные веса подарков, а не прибавляются напрямую к общему шансу 25%.\n\n"
-        "Твоя ссылка: /invite\nАктуальные шансы: /gifts",
+        "Приглашения дают билеты. Процентных бонусов к шансам больше нет.\n\n"
+        "Твоя ссылка: /invite",
         parse_mode=ParseMode.HTML,
     )
+
+
 
 
 # =========================
@@ -1320,20 +1316,20 @@ async def stats_command(message: Message):
 async def gifts_command(message: Message):
     user_id = message.from_user.id
     register_user(user_id, message.from_user.username)
-    total_referrals, active_referrals, gifts = get_current_gift_weights(user_id)
+    total_referrals, _active_referrals, gifts = get_current_gift_weights(user_id)
     total_weight = math.fsum(item[2] for item in gifts)
     if total_weight <= 0:
         await message.answer("⚠️ Сейчас не удалось рассчитать шансы подарков. Сообщи администратору.")
         return
 
     lines = [
-        "🎟️ <b>Команда /gift</b>",
-        "Шанс получить любой подарок: <b>25%</b>",
-        "Шанс ничего не получить: <b>75%</b>",
+        "🎡 <b>Рулетка</b>",
+        "Шанс получить любой подарок: <b>20%</b>",
+        "Шанс ничего не получить: <b>80%</b>",
     ]
     for _key, name, weight, _is_rare, _boost in gifts:
         actual_chance = GIFT_PROBABILITY * weight / total_weight * 100
-        lines.append(f"{escape(name)} — <b>{actual_chance:.4f}%</b> на одну попытку")
+        lines.append(f"{escape(name)} — <b>{actual_chance:.4f}%</b> на одну прокрутку")
 
     random_total = math.fsum(item[2] for item in RANDOM_DROP_GIFTS)
     lines.extend(["", "🎁 <b>Случайный подарок в чате</b>",
@@ -1351,13 +1347,14 @@ async def gifts_command(message: Message):
         lines.append(f"{escape(name)} — <b>{conditional:.5f}%</b> при срабатывании (≈ {per_message:.5f}% на сообщение)")
 
     lines.extend([
-        "", "🎮 <b>Игра «Последний комментарий»</b>",
-        "Побеждает автор последнего комментария, если его не перебьют в течение <b>6 минут 7 секунд</b>.",
+        "", "🎁 <b>Mystery Box</b>",
+        "Шанс получить подарок: <b>1%</b>",
         "", f"👥 Всего приглашено: {total_referrals}",
-        f"⚡ Активных приглашений для бонуса: {active_referrals}",
-        "Бонусы за приглашения действуют 48 часов. Шансы /gift учитывают общий шанс выпадения подарка 25%."
+        "За новых участников начисляются билеты. Дополнительных процентных бонусов нет."
     ])
     await message.answer("🍀 <b>Шансы всех событий</b>\n\n" + "\n".join(lines), parse_mode=ParseMode.HTML)
+
+
 
 
 # =========================
