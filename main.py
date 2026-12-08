@@ -2798,13 +2798,15 @@ async def last_comment_game_handler(message: Message):
     if message.chat.type not in ("group", "supergroup"):
         return
     user = message.from_user
-    if not user or user.is_bot or not (message.text or message.caption) or (message.text or "").lstrip().startswith("/"):
+    if not user or user.is_bot or (message.text or "").lstrip().startswith("/"):
         return
     try:
         record_chat_activity(message.chat.id,user.id,user.username)
     except Exception:
         logger.exception("Не удалось записать активность чата")
     if GAME_CHAT_ID is None or message.chat.id != GAME_CHAT_ID:
+        return
+    if not (message.text or message.caption):
         return
     user = message.from_user
     if not user or user.is_bot:
