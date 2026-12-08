@@ -1218,7 +1218,6 @@ async def mystery_command(message: Message):
             "INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)",
             (uid, key, name, utc_timestamp_string()),
         )
-        db.execute("INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",(uid,key,name))
     await message.answer(
         f"🎁 <b>Mystery Box</b>\n\nТебе выпало: {name}\n\nШанс получить подарок — 1%.",
         parse_mode=ParseMode.HTML,
@@ -2831,6 +2830,8 @@ async def last_comment_game_handler(message: Message):
         user_link = (f'<a href="https://t.me/{escape(user.username, quote=True)}">{escape(user.full_name)}</a>'
                      if user.username else f'<a href="tg://user?id={user.id}">{escape(user.full_name)}</a>')
         image_name = "Win_NFT" if gift_key == "nft" else ("Win_Rare" if gift_key in {"diamond", "ring"} else "Win_Chat")
+        with connect_db() as db:
+            db.execute("INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",(user.id,gift_key,gift_name))
         activity_win_message = await answer_with_result_image(
             message, image_name,
             f"🎉 <b>Подарок за активность!</b>\n\n{user_link}, тебе выпал {gift_name} за общение в чате!",
