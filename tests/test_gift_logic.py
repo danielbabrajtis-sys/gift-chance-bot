@@ -70,8 +70,8 @@ class GiftLogicTests(unittest.TestCase):
 
     def test_probability_stage_and_seeded_distribution(self):
         self.assertTrue(main.should_award_gift(0.0))
-        self.assertTrue(main.should_award_gift(0.249999))
-        self.assertFalse(main.should_award_gift(0.25))
+        self.assertTrue(main.should_award_gift(0.199999))
+        self.assertFalse(main.should_award_gift(0.20))
         self.assertFalse(main.should_award_gift(0.999999))
 
         rng = random.Random(4102)
@@ -79,7 +79,7 @@ class GiftLogicTests(unittest.TestCase):
         observed = sum(
             main.should_award_gift(rng.random()) for _ in range(trials)
         ) / trials
-        self.assertAlmostEqual(observed, 0.25, delta=0.015)
+        self.assertAlmostEqual(observed, 0.20, delta=0.015)
 
     def test_normalized_weighted_selection_and_seeded_distribution(self):
         gifts = [("a", "A", 75.0), ("b", "B", 25.0)]
@@ -98,7 +98,7 @@ class GiftLogicTests(unittest.TestCase):
         self.assertAlmostEqual(observed_a, 0.75, delta=0.015)
         self.assertEqual(main.normalize_gift_weights([]), [])
 
-    def test_category_boosts_and_legacy_setbonus_multiplier(self):
+    def test_referrals_no_longer_change_gift_weights_or_chances(self):
         now = datetime(2026, 10, 13, 12, tzinfo=timezone.utc)
         with main.connect_db() as db:
             for referred_id in range(10_000, 10_010):
@@ -112,22 +112,22 @@ class GiftLogicTests(unittest.TestCase):
         total, active, gifts = main.get_current_gift_weights(77, now=now)
         by_key = {gift[0]: gift for gift in gifts}
         self.assertEqual((total, active), (10, 10))
-        self.assertAlmostEqual(by_key["teddy"][2], 50 * 1.001)
-        self.assertAlmostEqual(by_key["ring"][2], 10 * 1.002)
-        self.assertAlmostEqual(by_key["nft"][2], 1 * 1.01)
+        self.assertEqual(by_key["teddy"][2], 50)
+        self.assertEqual(by_key["ring"][2], 10)
+        self.assertEqual(by_key["nft"][2], 1)
         self.assertEqual(
             main.get_gift_boost_percent("nft", True, 10),
-            1.0,
+            0.0,
         )
 
         with main.connect_db() as db:
             db.execute(
                 "UPDATE settings SET value = '1' WHERE key = 'bonus_percent'"
             )
-        self.assertEqual(main.get_bonus_multiplier(), 2.0)
+        self.assertEqual(main.get_bonus_multiplier(), 1.0)
         _, _, scaled = main.get_current_gift_weights(77, now=now)
         scaled_by_key = {gift[0]: gift for gift in scaled}
-        self.assertAlmostEqual(scaled_by_key["teddy"][2], 50 * 1.002)
+        self.assertEqual(scaled_by_key["teddy"][2], 50)
 
     def test_active_referrals_expire_independently_and_persist(self):
         now = datetime(2026, 10, 13, 12, tzinfo=timezone.utc)
@@ -342,8 +342,8 @@ class GiftLogicTests(unittest.TestCase):
         )
         asyncio.run(main.setbonus_command(message))
         self.assertEqual(main.get_bonus_percent(), 1.0)
-        self.assertEqual(main.get_bonus_multiplier(), 2.0)
-        self.assertTrue(any("2x" in reply for reply in message.replies))
+        self.assertEqual(main.get_bonus_multiplier(), 1.0)
+        self.assertTrue(any("отключены" in reply.lower() for reply in message.replies))
 
 
 class FakeMessage:
