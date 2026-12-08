@@ -2714,31 +2714,41 @@ def record_chat_activity(chat_id,user_id,username):
         (chat_id,user_id,username,day,week,month))
 
 @router.message(Command("top_activity"))
+@router.message(Command("top"))
 async def top_activity_command(message: Message):
     if message.chat.type not in ("group","supergroup"):
-        await message.answer("Эта команда работает внутри группы."); return
-    parts=(message.text or "").split(); period=parts[1].lower() if len(parts)>1 else "week"
+        await message.answer("Топ активности можно посмотреть только внутри группы."); return
+    parts=(message.text or "").split()
+    period=parts[1].lower() if len(parts)>1 else "week"
     now=datetime.now(MOSCOW_TZ).date()
     config={"day":("day_key","day_count",now.isoformat(),"сегодня"),
             "week":("week_key","week_count",(now-timedelta(days=now.weekday())).isoformat(),"за неделю"),
             "month":("month_key","month_count",now.strftime("%Y-%m"),"за месяц"),
             "all":(None,"all_count",None,"за всё время")}
     if period not in config:
-        await message.answer("Формат: /top_activity day | week | month | all"); return
+        await message.answer("Выбери период: /top day, /top week, /top month или /top all."); return
     key_col,count_col,key,label=config[period]
     with connect_db() as db:
         if key_col:
-            rows=db.execute(f"SELECT user_id,username,{count_col} FROM chat_activity WHERE chat_id=? AND {key_col}=? ORDER BY {count_col} DESC LIMIT 10",(message.chat.id,key)).fetchall()
+            rows=db.execute(f"SELECT user_id,{count_col} FROM chat_activity WHERE chat_id=? AND {key_col}=? ORDER BY {count_col} DESC,user_id LIMIT 10",(message.chat.id,key)).fetchall()
         else:
-            rows=db.execute(f"SELECT user_id,username,{count_col} FROM chat_activity WHERE chat_id=? ORDER BY {count_col} DESC LIMIT 10",(message.chat.id,)).fetchall()
+            rows=db.execute(f"SELECT user_id,{count_col} FROM chat_activity WHERE chat_id=? ORDER BY {count_col} DESC,user_id LIMIT 10",(message.chat.id,)).fetchall()
     lines=[f"💬 <b>Топ активности этого чата — {label}</b>"]
     if not rows: lines.append("Пока сообщений нет.")
-    for i,(uid,username,count) in enumerate(rows,1):
-        lines.append(f"{i}. {('@'+escape(username)) if username else f'ID {uid}'} — <b>{count}</b> сообщ.")
+    for i,(uid,count) in enumerate(rows,1):
+        try:
+            member=await bot.get_chat_member(message.chat.id,uid)
+            person=member.user
+            display=(f"@{escape(person.username)}" if person.username else escape(person.full_name))
+        except Exception:
+            with connect_db() as db:
+                cached=db.execute("SELECT username FROM users WHERE user_id=?",(uid,)).fetchone()
+            display=("@"+escape(cached[0]) if cached and cached[0] else "Участник чата")
+        lines.append(f"{i}. {display} — <b>{count}</b> сообщ.")
     lines.append("\nПериоды считаются по московскому времени. У каждой группы свой рейтинг.")
     await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
 
-@router.message(Command("top"))
+@router.message(Command("top_global"))
 async def global_top_command(message: Message):
     with connect_db() as db:
         spent=db.execute("SELECT u.user_id,u.username,COUNT(r.id) FROM users u LEFT JOIN roulette_attempts r ON r.user_id=u.user_id GROUP BY u.user_id ORDER BY COUNT(r.id) DESC LIMIT 5").fetchall()
@@ -3313,8 +3323,8 @@ async def main():
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="upgrader", description="ABUM Upgrader Mini App"),
             BotCommand(command="stats", description="Статистика"),
-            BotCommand(command="top", description="Общие рейтинги"),
-            BotCommand(command="top_activity", description="Топ активности этого чата"),
+            BotCommand(command="top", description="Топ активности: day/week/month/all"),
+            BotCommand(command="top_global", description="Общие рейтинги всех игроков"),
             BotCommand(command="chatinvite", description="Ссылка приглашения в группу"),
             BotCommand(command="gifts", description="Шансы подарков"),
             BotCommand(command="report", description="Жалоба или обжалование"),
@@ -3324,6 +3334,7 @@ async def main():
         admin_commands = public_commands + [
             BotCommand(command="admin", description="Панель управления"),
             BotCommand(command="admins", description="Команды управления и события"),
+            BotCommand(command="top_global", description="Общие рейтинги всех игроков"),
             BotCommand(command="cases", description="Список обращений"),
             BotCommand(command="case_view", description="Открыть обращение по ID"),
             BotCommand(command="case_resolve", description="Ответить на обращение"),
