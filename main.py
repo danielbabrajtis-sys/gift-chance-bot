@@ -401,11 +401,11 @@ def set_gifts_enabled(enabled, actor_id=None):
 
 
 def should_award_gift(random_value):
-    return gifts_enabled() and random_value < GIFT_PROBABILITY
+    return random_value < GIFT_PROBABILITY and gifts_enabled()
 
 
 def should_award_mystery(random_value):
-    return gifts_enabled() and random_value < MYSTERY_WIN_PROBABILITY
+    return random_value < MYSTERY_WIN_PROBABILITY and gifts_enabled()
 
 
 def normalize_gift_weights(gifts):
