@@ -363,6 +363,10 @@ def should_award_gift(random_value):
     return gifts_enabled() and random_value < GIFT_PROBABILITY
 
 
+def should_award_mystery(random_value):
+    return random_value < MYSTERY_WIN_PROBABILITY
+
+
 def normalize_gift_weights(gifts):
     weights = [item[2] for item in gifts]
     if not weights or any(not math.isfinite(weight) or weight <= 0 for weight in weights):
@@ -1144,7 +1148,7 @@ async def mystery_command(message: Message):
         return
 
     # 99% — ничего. Только оставшийся 1% запускает отдельный взвешенный пул подарков.
-    if random.random() >= MYSTERY_WIN_PROBABILITY:
+    if not should_award_mystery(random.random()):
         await message.answer(
             "🎁 <b>Mystery Box</b>\n\n"
             "В этот раз ничего не выпало 😔\n"
