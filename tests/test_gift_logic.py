@@ -2,6 +2,7 @@ import asyncio
 import math
 import os
 import random
+import json
 import tempfile
 import threading
 import unittest
@@ -80,6 +81,20 @@ class GiftLogicTests(unittest.TestCase):
             main.should_award_gift(rng.random()) for _ in range(trials)
         ) / trials
         self.assertAlmostEqual(observed, 0.20, delta=0.015)
+
+    def test_mystery_box_probability_is_one_percent(self):
+        self.assertTrue(main.should_award_mystery(0.0))
+        self.assertTrue(main.should_award_mystery(0.009999))
+        self.assertFalse(main.should_award_mystery(0.01))
+        self.assertFalse(main.should_award_mystery(0.999999))
+
+        rng = random.Random(2201)
+        trials = 100_000
+        observed = sum(
+            main.should_award_mystery(rng.random()) for _ in range(trials)
+        ) / trials
+        self.assertAlmostEqual(observed, 0.01, delta=0.002)
+
 
     def test_normalized_weighted_selection_and_seeded_distribution(self):
         gifts = [("a", "A", 75.0), ("b", "B", 25.0)]
@@ -230,6 +245,54 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(main.get_ticket_count(102), 3)
         self.assertTrue(any("3 билетов" in reply for reply in message.replies))
         self.assertIn("20%", message.replies[-1])
+
+    def test_roulette_spin_spends_ticket_and_records_miss(self):
+        self.add_tickets(103, 1)
+        request = SimpleNamespace(
+            headers={"X-Telegram-Init-Data": "valid"},
+            path="/api/roulette/spin",
+            method="POST",
+        )
+        with patch.object(main, "verify_webapp_init_data", return_value={"id": 103, "first_name": "Test"}), \
+             patch.object(main.random, "random", return_value=0.9):
+            response = asyncio.run(main.roulette_api(request))
+        payload = json.loads(response.text)
+        self.assertFalse(payload["won"])
+        self.assertEqual(payload["tickets"], 0)
+        self.assertEqual(main.get_ticket_count(103), 0)
+        with main.connect_db() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM roulette_attempts WHERE user_id=103"
+            ).fetchone()[0], 1)
+
+    def test_roulette_spin_records_server_selected_win(self):
+        self.add_tickets(104, 1)
+        request = SimpleNamespace(
+            headers={"X-Telegram-Init-Data": "valid"},
+            path="/api/roulette/spin",
+            method="POST",
+        )
+        selected = ("teddy", "🧸 Мишка", 80.0, 0)
+        with patch.object(main, "verify_webapp_init_data", return_value={"id": 104, "first_name": "Test"}), \
+             patch.object(main.random, "random", return_value=0.1), \
+             patch.object(main.random, "choices", return_value=[selected]):
+            response = asyncio.run(main.roulette_api(request))
+        payload = json.loads(response.text)
+        self.assertTrue(payload["won"])
+        self.assertEqual(payload["giftKey"], "teddy")
+        self.assertEqual(payload["tickets"], 0)
+        with main.connect_db() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM wins WHERE user_id=104 AND gift_key='teddy'"
+            ).fetchone()[0], 1)
+
+    def test_random_drop_interval_can_be_set_from_zero_to_24_hours(self):
+        message = FakeMessage(
+            SimpleNamespace(id=main.ADMIN_ID, username="admin", full_name="Admin"),
+            text="/random_interval 0 24",
+        )
+        asyncio.run(main.random_interval_command(message))
+        self.assertEqual(main.get_random_drop_interval_hours(), (0.0, 24.0))
 
     def test_init_db_preserves_existing_rows_and_commands(self):
         with main.connect_db() as db:
