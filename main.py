@@ -1119,23 +1119,29 @@ async def mystery_command(message: Message):
     uid = message.from_user.id
     register_user(uid, message.from_user.username)
     day = today_utc()
+    already_used = False
     with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
         free_used = db.execute(
             "SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1",
             (uid, day),
         ).fetchone()[0]
         if free_used:
-            await message.answer(
-                "🎁 Ежедневная попытка Mystery Box уже использована. Возвращайся завтра!",
-                parse_mode=ParseMode.HTML,
+            db.rollback()
+            already_used = True
+        else:
+            db.execute(
+                "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?, 'daily',1)",
+                (uid, day),
             )
-            return
-        db.execute(
-            "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?, 'daily',1)",
-            (uid, day),
+            update_streak_for_quest(db, uid, day)
+            db.commit()
+    if already_used:
+        await message.answer(
+            "🎁 Ежедневная попытка Mystery Box уже использована. Возвращайся завтра!",
+            parse_mode=ParseMode.HTML,
         )
-    with connect_db() as db:
-        update_streak_for_quest(db, uid, day)
+        return
 
     # 99% — ничего. Только оставшийся 1% запускает отдельный взвешенный пул подарков.
     if random.random() >= MYSTERY_WIN_PROBABILITY:
