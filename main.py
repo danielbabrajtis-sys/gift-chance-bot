@@ -243,7 +243,27 @@ def init_db():
             CREATE TABLE IF NOT EXISTS tiktok_likes (user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, liked_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id, video_id));
             CREATE TABLE IF NOT EXISTS tiktok_sessions (chat_id INTEGER PRIMARY KEY, video_id INTEGER NOT NULL, message_id INTEGER NOT NULL, opened_at TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE IF NOT EXISTS tiktok_votes (chat_id INTEGER NOT NULL, video_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(chat_id, video_id, user_id));
+            CREATE TABLE IF NOT EXISTS chat_activity (
+                chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, username TEXT,
+                day_key TEXT NOT NULL, day_count INTEGER NOT NULL DEFAULT 0,
+                week_key TEXT NOT NULL, week_count INTEGER NOT NULL DEFAULT 0,
+                month_key TEXT NOT NULL, month_count INTEGER NOT NULL DEFAULT 0,
+                all_count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS chat_invite_links (
+                chat_id INTEGER NOT NULL, inviter_id INTEGER NOT NULL, link TEXT NOT NULL UNIQUE,
+                PRIMARY KEY(chat_id,inviter_id)
+            );
+            CREATE TABLE IF NOT EXISTS chat_invites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+                inviter_id INTEGER NOT NULL, invited_id INTEGER NOT NULL,
+                joined_at TEXT NOT NULL, UNIQUE(chat_id,invited_id)
+            );
         """)
+        db.execute("CREATE INDEX IF NOT EXISTS chat_activity_day ON chat_activity(chat_id,day_key,day_count)")
+        db.execute("CREATE INDEX IF NOT EXISTS chat_activity_week ON chat_activity(chat_id,week_key,week_count)")
+        db.execute("CREATE INDEX IF NOT EXISTS chat_activity_month ON chat_activity(chat_id,month_key,month_count)")
 
 
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_inventory (user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, gift_key))")
@@ -385,7 +405,7 @@ def should_award_gift(random_value):
 
 
 def should_award_mystery(random_value):
-    return random_value < MYSTERY_WIN_PROBABILITY
+    return gifts_enabled() and random_value < MYSTERY_WIN_PROBABILITY
 
 
 def normalize_gift_weights(gifts):
@@ -2397,6 +2417,8 @@ async def post_random_drop():
     global random_drop_message_id, random_drop_claimed
     if GAME_CHAT_ID is None:
         raise RuntimeError("Не определена группа обсуждений")
+    if not gifts_enabled():
+        raise RuntimeError("Выдача подарков временно отключена")
     gift_key, gift_name, _ = random.choices(
         RANDOM_DROP_GIFTS,
         weights=[item[2] for item in RANDOM_DROP_GIFTS],
@@ -2447,6 +2469,9 @@ async def random_drop_claim_callback(query: CallbackQuery):
             return
         if random_drop_claimed:
             await query.answer("Подарок уже забрали!", show_alert=True)
+            return
+        if not gifts_enabled():
+            await query.answer("Подарки временно недоступны.", show_alert=True)
             return
         random_drop_claimed = True
         gift_key = (query.data or "").split(":", 1)[1]
@@ -2688,7 +2713,7 @@ async def last_comment_game_handler(message: Message):
         logger.exception("Не удалось обновить прогресс ежедневного задания чата")
 
     # За активность — отдельно от игры последнего комментария.
-    if chat_activity_enabled and random.random() < CHAT_ACTIVITY_CHANCE:
+    if gifts_enabled() and chat_activity_enabled and random.random() < CHAT_ACTIVITY_CHANCE:
         gift_key, gift_name, _weight = random.choices(
             CHAT_ACTIVITY_GIFTS, weights=[item[2] for item in CHAT_ACTIVITY_GIFTS], k=1
         )[0]
@@ -2880,6 +2905,8 @@ async def upgrader_api(request):
         gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
         return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1"})
     if request.path.endswith("/upgrade"):
+        if not gifts_enabled():
+            return web.json_response({"error":"Выдача подарков временно отключена."}, status=403)
         if upgrader_setting("enabled","1") != "1":
             return web.json_response({"error":"Апгрейдер временно отключён."}, status=403)
         try: body = await request.json(); source = str(body.get("source")); target = str(body.get("target"))
