@@ -3085,7 +3085,6 @@ async def weekend_x2_scheduler():
         with connect_db() as db:
             marker = db.execute("SELECT value FROM bot_events WHERE event_key='x2_weekend_auto'").fetchone()
             marker_value = marker[0] if marker else "0"
-            auto_enabled = marker_value == "1"
             if local_now.weekday() in (5, 6):
                 if marker_value not in ("1", "manual"):
                     days_to_monday = 7 - local_now.weekday()
@@ -3103,7 +3102,7 @@ async def weekend_x2_scheduler():
                         "ON CONFLICT(event_key) DO UPDATE SET value='1'"
                     )
                     logger.info("Автоматический X2 билетов включён до %s", end_utc)
-            elif marker_value in ("1", "manual"):
+            elif marker_value == "1":
                 db.execute(
                     "INSERT INTO bot_events(event_key,value) VALUES('x2_tickets_end',?) "
                     "ON CONFLICT(event_key) DO UPDATE SET value=excluded.value",
@@ -3111,6 +3110,9 @@ async def weekend_x2_scheduler():
                 )
                 db.execute("UPDATE bot_events SET value='0' WHERE event_key='x2_weekend_auto'")
                 logger.info("Автоматический X2 билетов выключен")
+            elif marker_value == "manual":
+                # A manual X2 has its own end time; do not shorten it at Monday midnight.
+                db.execute("UPDATE bot_events SET value='0' WHERE event_key='x2_weekend_auto'")
         await asyncio.sleep(60)
 
 
