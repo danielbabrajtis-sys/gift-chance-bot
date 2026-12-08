@@ -17,7 +17,7 @@ from aiogram.types import Message, ChatMemberUpdated, FSInputFile, InlineKeyboar
 from aiogram.enums import ChatMemberStatus, ParseMode
 from aiogram.types import WebAppInfo
 from aiohttp import web
-import hmac, hashlib, json, time, urllib.parse
+import hmac, hashlib, json, time, urllib.parse, re
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -1120,27 +1120,32 @@ async def mystery_command(message: Message):
     register_user(uid, message.from_user.username)
     day = today_utc()
     with connect_db() as db:
-        free_used = db.execute("SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1", (uid, day)).fetchone()[0]
-        extra = db.execute("SELECT id FROM mystery_attempts WHERE user_id=? AND day=? AND source='quest' AND used=0 ORDER BY id LIMIT 1", (uid, day)).fetchone()
-        if not free_used:
-            db.execute("INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?, 'daily',1)", (uid,day))
-        elif extra:
-            db.execute("UPDATE mystery_attempts SET used=1 WHERE id=?", (extra[0],))
-        else:
-            await message.answer("🎁 Ежедневная попытка уже использована. Выполняй задания в /quests, чтобы получать дополнительные попытки.")
+        free_used = db.execute(
+            "SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1",
+            (uid, day),
+        ).fetchone()[0]
+        if free_used:
+            await message.answer(
+                "🎁 Ежедневная попытка Mystery Box уже использована. Возвращайся завтра!",
+                parse_mode=ParseMode.HTML,
+            )
             return
+        db.execute(
+            "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?, 'daily',1)",
+            (uid, day),
+        )
+    update_streak_for_quest(None, uid, day)
+
     # 99% — ничего. Только оставшийся 1% запускает отдельный взвешенный пул подарков.
     if random.random() >= MYSTERY_WIN_PROBABILITY:
         await message.answer(
-            "🎁 <b>Тайный подарок</b>\n\n"
+            "🎁 <b>Mystery Box</b>\n\n"
             "В этот раз ничего не выпало 😔\n"
-            "Попробуй снова завтра или выполни задания в /quests, чтобы получить дополнительную попытку!",
+            "Попробуй снова завтра!",
             parse_mode=ParseMode.HTML,
         )
         return
 
-    # Внутри 1% шанса обычные подарки выпадают чаще, редкие — значительно реже.
-    # NFT специально оставлен почти недостижимым относительно обычных подарков.
     pool = [
         ("teddy", "🧸 Мишка", 100),
         ("heart", "❤️ Сердце", 100),
@@ -1155,18 +1160,17 @@ async def mystery_command(message: Message):
         ("cup", "🏆 Кубок", 1),
         ("nft", "✨ NFT", 0.01),
     ]
-    key, name, weight = random.choices(pool, weights=[x[2] for x in pool], k=1)[0]
+    key, name, _weight = random.choices(pool, weights=[item[2] for item in pool], k=1)[0]
     with connect_db() as db:
-        db.execute("INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)", (uid,key,name,utc_timestamp_string()))
-    win_text = (
-        f"🎁 <b>Тайный подарок</b>\n\nТебе выпало: {name}\n\n"
-        "Шанс получить подарок в /mystery — 1%. Мишка и сердце встречаются чаще, "
-        "а редкие подарки и NFT имеют очень низкий шанс."
+        db.execute(
+            "INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)",
+            (uid, key, name, utc_timestamp_string()),
+        )
+    await message.answer(
+        f"🎁 <b>Mystery Box</b>\n\nТебе выпало: {name}\n\nШанс получить подарок — 1%.",
+        parse_mode=ParseMode.HTML,
     )
-    await message.answer(win_text, parse_mode=ParseMode.HTML)
 
-    # Публикуем выигрыш в привязанном чате обсуждений и закрепляем его.
-    # Изображение mystery_win.png нужно положить рядом с main.py в Replit.
     discussion_chat_id = await resolve_discussion_group_chat_id()
     if discussion_chat_id is not None:
         winner = message.from_user
@@ -1175,25 +1179,22 @@ async def mystery_command(message: Message):
             winner_link = f'<a href="https://t.me/{escape(winner.username, quote=True)}">{winner_name}</a>'
         else:
             winner_link = f'<a href="tg://user?id={winner.id}">{winner_name}</a>'
-        public_text = f"🎉 <b>Выигрыш в /mystery!</b>\nПобедитель: {winner_link}\nПодарок: {name}"
+        public_text = f"🎉 <b>Выигрыш в Mystery Box!</b>\nПобедитель: {winner_link}\nПодарок: {name}"
         try:
-            image_path = os.path.join(os.path.dirname(__file__), "mystery_win.png")
-            if os.path.exists(image_path):
-                sent = await bot.send_photo(
-                    chat_id=discussion_chat_id,
-                    photo=FSInputFile(image_path),
-                    caption=public_text,
-                    parse_mode=ParseMode.HTML,
-                )
-            else:
-                sent = await bot.send_message(
-                    chat_id=discussion_chat_id, text=public_text, parse_mode=ParseMode.HTML
-                )
+            sent = await bot.send_message(
+                chat_id=discussion_chat_id,
+                text=public_text,
+                parse_mode=ParseMode.HTML,
+            )
             await bot.pin_chat_message(
-                chat_id=discussion_chat_id, message_id=sent.message_id, disable_notification=True
+                chat_id=discussion_chat_id,
+                message_id=sent.message_id,
+                disable_notification=True,
             )
         except Exception:
-            logger.exception("Не удалось опубликовать или закрепить выигрыш /mystery")
+            logger.exception("Не удалось опубликовать или закрепить выигрыш Mystery Box")
+
+
 
 @router.message(Command("profile"))
 async def profile_command(message: Message):
@@ -2801,22 +2802,31 @@ def upgrader_setting(key, default="0"):
     return row[0] if row else default
 
 def verify_webapp_init_data(init_data):
-    if not init_data or not BOT_TOKEN:
+    if not isinstance(init_data, str) or not init_data or not BOT_TOKEN:
         return None
     try:
-        data = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
-        received_hash = data.pop("hash", None)
-        if not received_hash:
+        pairs = urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
+        if len(pairs) != len({key for key, _value in pairs}):
             return None
-        check_string = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
-        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
-        calculated = hmac.new(secret, check_string.encode(), hashlib.sha256).hexdigest()
+        data = dict(pairs)
+        received_hash = data.pop("hash", None)
+        if not received_hash or not re.fullmatch(r"[0-9a-fA-F]{64}", received_hash):
+            return None
+        check_string = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
+        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
+        calculated = hmac.new(secret, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(calculated, received_hash):
             return None
-        if int(time.time()) - int(data.get("auth_date", "0")) > 86400:
+        auth_date = int(data["auth_date"])
+        now = int(time.time())
+        if auth_date > now + 60 or now - auth_date > 86400:
             return None
-        return json.loads(data["user"])
-    except Exception:
+        user = json.loads(data["user"])
+        if not isinstance(user, dict) or isinstance(user.get("id"), bool):
+            return None
+        user["id"] = int(user["id"])
+        return user if user["id"] > 0 else None
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return None
 
 async def upgrader_index(request):
