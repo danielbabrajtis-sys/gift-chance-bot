@@ -31,7 +31,28 @@ ADMIN_ID = int(os.environ["ADMIN_ID"])  # Старый администрато�
 OWNER_ID = int(os.getenv("OWNER_ID", str(ADMIN_ID)))  # Добавь ID основного аккаунта в Secrets
 DISCUSSION_GROUP_ID = os.getenv("DISCUSSION_GROUP_ID")
 GAME_CHAT_ID = None  # ID привязанной группы обсуждений, определяется при запуске
-DB_NAME = "gift_chance.db"
+LEGACY_DB_NAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gift_chance.db")
+if os.getenv("DB_PATH"):
+    DB_NAME = os.environ["DB_PATH"]
+elif os.path.isdir("/data"):
+    DB_NAME = "/data/gift_chance.db"
+else:
+    DB_NAME = LEGACY_DB_NAME
+
+
+def migrate_database_to_persistent_storage():
+    """Copy the bundled legacy SQLite database once, without overwriting existing volume data."""
+    if DB_NAME == LEGACY_DB_NAME or os.path.exists(DB_NAME):
+        return
+    os.makedirs(os.path.dirname(DB_NAME) or ".", exist_ok=True)
+    if os.path.isfile(LEGACY_DB_NAME):
+        with sqlite3.connect(LEGACY_DB_NAME, timeout=30) as source:
+            with sqlite3.connect(DB_NAME, timeout=30) as destination:
+                source.backup(destination)
+        logger.info("SQLite database copied to persistent storage: %s", DB_NAME)
+    else:
+        logger.warning("No legacy SQLite database found at %s; a new database will be initialized", LEGACY_DB_NAME)
+
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
@@ -3121,6 +3142,7 @@ async def weekend_x2_scheduler():
 # =========================
 async def main():
     global GAME_CHAT_ID
+    migrate_database_to_persistent_storage()
     init_db()
     GAME_CHAT_ID = await resolve_discussion_group_chat_id()
     logger.info("Бот запущен")
