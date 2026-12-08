@@ -1410,11 +1410,8 @@ async def admin_command(message: Message):
         "/addmod ID/@username — назначить модератора (только админы)\n"
         "/removemod ID/@username — снять модератора (только админы)\n"
         "/testticket — выдать себе тестовый билет (только админы)\n"
-        "🏆 <b>Топы и сезоны</b>\n"
-        "🏆 Топы и сезоны отключены в текущей версии.\n"
         "🎉 <b>События</b>\n"
         "/event_x2 48 — включить X2 билетов за приглашения на 48 часов (владелец)\n"
-        "📊 /mybonus — проверить активный бонус за топ\n"
         "/play_game — включить игру «Последний комментарий»\n"
         "/gamechat_notplay @username или ID — исключить из перебива\n"
         "/stop_game — выключить игру и таймер\n"
@@ -3122,7 +3119,7 @@ async def main():
         await bot.set_my_commands(public_commands)
         admin_commands = public_commands + [
             BotCommand(command="admin", description="Панель управления"),
-            BotCommand(command="admins", description="Команды управления, топы и события"),
+            BotCommand(command="admins", description="Команды управления и события"),
             BotCommand(command="cases", description="Список обращений"),
             BotCommand(command="case_view", description="Открыть обращение по ID"),
             BotCommand(command="case_resolve", description="Ответить на обращение"),
