@@ -2793,8 +2793,18 @@ async def track_group_invite(event: ChatMemberUpdated):
     with connect_db() as db:
         cur=db.execute("INSERT OR IGNORE INTO chat_invites(chat_id,inviter_id,invited_id,joined_at) VALUES(?,?,?,?)",(event.chat.id,inviter,joined.id,utc_timestamp_string()))
     if cur.rowcount:
+        inviter_name = None
+        if event.invite_link and event.invite_link.creator.id == inviter:
+            inviter_name = event.invite_link.creator.full_name
+        elif event.from_user and event.from_user.id == inviter:
+            inviter_name = event.from_user.full_name
+        else:
+            with connect_db() as db:
+                row = db.execute("SELECT username FROM users WHERE user_id=?", (inviter,)).fetchone()
+            inviter_name = "@" + row[0] if row and row[0] else None
+        inviter_label = escape(inviter_name or f"ID {inviter}")
         try:
-            await bot.send_message(event.chat.id,f"🎉 Участник с ID {inviter} пригласил(а) {escape(joined.full_name)}! Добро пожаловать!")
+            await bot.send_message(event.chat.id,f"🎉 {inviter_label} пригласил(а) {escape(joined.full_name)}! Добро пожаловать!")
         except Exception: logger.exception("Не удалось опубликовать приглашение в группе")
 
 @router.message()
