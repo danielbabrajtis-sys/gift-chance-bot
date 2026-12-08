@@ -1134,7 +1134,8 @@ async def mystery_command(message: Message):
             "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?, 'daily',1)",
             (uid, day),
         )
-    update_streak_for_quest(None, uid, day)
+    with connect_db() as db:
+        update_streak_for_quest(db, uid, day)
 
     # 99% — ничего. Только оставшийся 1% запускает отдельный взвешенный пул подарков.
     if random.random() >= MYSTERY_WIN_PROBABILITY:
