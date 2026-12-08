@@ -243,7 +243,27 @@ def init_db():
             CREATE TABLE IF NOT EXISTS tiktok_likes (user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, liked_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id, video_id));
             CREATE TABLE IF NOT EXISTS tiktok_sessions (chat_id INTEGER PRIMARY KEY, video_id INTEGER NOT NULL, message_id INTEGER NOT NULL, opened_at TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE IF NOT EXISTS tiktok_votes (chat_id INTEGER NOT NULL, video_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(chat_id, video_id, user_id));
+            CREATE TABLE IF NOT EXISTS chat_activity (
+                chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, username TEXT,
+                day_key TEXT NOT NULL, day_count INTEGER NOT NULL DEFAULT 0,
+                week_key TEXT NOT NULL, week_count INTEGER NOT NULL DEFAULT 0,
+                month_key TEXT NOT NULL, month_count INTEGER NOT NULL DEFAULT 0,
+                all_count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS chat_invite_links (
+                chat_id INTEGER NOT NULL, inviter_id INTEGER NOT NULL, link TEXT NOT NULL UNIQUE,
+                PRIMARY KEY(chat_id,inviter_id)
+            );
+            CREATE TABLE IF NOT EXISTS chat_invites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+                inviter_id INTEGER NOT NULL, invited_id INTEGER NOT NULL,
+                joined_at TEXT NOT NULL, UNIQUE(chat_id,invited_id)
+            );
         """)
+        db.execute("CREATE INDEX IF NOT EXISTS chat_activity_day ON chat_activity(chat_id,day_key,day_count)")
+        db.execute("CREATE INDEX IF NOT EXISTS chat_activity_week ON chat_activity(chat_id,week_key,week_count)")
+        db.execute("CREATE INDEX IF NOT EXISTS chat_activity_month ON chat_activity(chat_id,month_key,month_count)")
 
 
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_inventory (user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, gift_key))")
@@ -381,11 +401,11 @@ def set_gifts_enabled(enabled, actor_id=None):
 
 
 def should_award_gift(random_value):
-    return gifts_enabled() and random_value < GIFT_PROBABILITY
+    return random_value < GIFT_PROBABILITY and gifts_enabled()
 
 
 def should_award_mystery(random_value):
-    return random_value < MYSTERY_WIN_PROBABILITY
+    return random_value < MYSTERY_WIN_PROBABILITY and gifts_enabled()
 
 
 def normalize_gift_weights(gifts):
@@ -2361,6 +2381,8 @@ async def random_drop_scheduler():
             await asyncio.sleep(random.randint(max(1, low), max(1, high)))
             if not random_drop_enabled or GAME_CHAT_ID is None:
                 break
+            if not gifts_enabled():
+                continue
             # Не запускаем второй дроп, если предыдущий ещё не забрали.
             if random_drop_message_id is not None and not random_drop_claimed:
                 continue
@@ -2397,6 +2419,8 @@ async def post_random_drop():
     global random_drop_message_id, random_drop_claimed
     if GAME_CHAT_ID is None:
         raise RuntimeError("Не определена группа обсуждений")
+    if not gifts_enabled():
+        raise RuntimeError("Выдача подарков временно отключена")
     gift_key, gift_name, _ = random.choices(
         RANDOM_DROP_GIFTS,
         weights=[item[2] for item in RANDOM_DROP_GIFTS],
@@ -2424,6 +2448,9 @@ async def random_now_command(message: Message):
     if GAME_CHAT_ID is None:
         await message.answer("⚠️ Не удалось определить группу обсуждений. Проверь DISCUSSION_GROUP_ID.")
         return
+    if not gifts_enabled():
+        await message.answer("Глобальная выдача подарков сейчас отключена.")
+        return
     if random_drop_message_id is not None and not random_drop_claimed:
         await message.answer("⚠️ Предыдущий подарок ещё никто не забрал. Дождись победителя, чтобы не было двух активных подарков.")
         return
@@ -2448,11 +2475,16 @@ async def random_drop_claim_callback(query: CallbackQuery):
         if random_drop_claimed:
             await query.answer("Подарок уже забрали!", show_alert=True)
             return
+        if not gifts_enabled():
+            await query.answer("Подарки временно недоступны.", show_alert=True)
+            return
         random_drop_claimed = True
         gift_key = (query.data or "").split(":", 1)[1]
         gift = next((item for item in RANDOM_DROP_GIFTS if item[0] == gift_key), None)
         gift_name = gift[1] if gift else "подарок"
         user = query.from_user
+        with connect_db() as db:
+            db.execute("INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",(user.id,gift_key,gift_name))
         if user.username:
             user_link = f'<a href="https://t.me/{escape(user.username, quote=True)}">{escape(user.full_name)}</a>'
         else:
@@ -2664,12 +2696,132 @@ async def tiktok_likes_command(message: Message):
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 
+
+MOSCOW_TZ = ZoneInfo("Europe/Moscow")
+
+def record_chat_activity(chat_id,user_id,username):
+    now=datetime.now(MOSCOW_TZ); day=now.date().isoformat()
+    week=(now.date()-timedelta(days=now.weekday())).isoformat(); month=now.strftime("%Y-%m")
+    with connect_db() as db:
+        db.execute("""INSERT INTO chat_activity(chat_id,user_id,username,day_key,day_count,week_key,week_count,month_key,month_count,all_count)
+        VALUES(?,?,?, ?,1, ?,1, ?,1,1) ON CONFLICT(chat_id,user_id) DO UPDATE SET username=excluded.username,
+        day_count=CASE WHEN chat_activity.day_key=excluded.day_key THEN chat_activity.day_count+1 ELSE 1 END,
+        day_key=excluded.day_key,
+        week_count=CASE WHEN chat_activity.week_key=excluded.week_key THEN chat_activity.week_count+1 ELSE 1 END,
+        week_key=excluded.week_key,
+        month_count=CASE WHEN chat_activity.month_key=excluded.month_key THEN chat_activity.month_count+1 ELSE 1 END,
+        month_key=excluded.month_key,all_count=chat_activity.all_count+1""",
+        (chat_id,user_id,username,day,week,month))
+
+@router.message(Command("top_activity"))
+async def top_activity_command(message: Message):
+    if message.chat.type not in ("group","supergroup"):
+        await message.answer("Эта команда работает внутри группы."); return
+    parts=(message.text or "").split(); period=parts[1].lower() if len(parts)>1 else "week"
+    now=datetime.now(MOSCOW_TZ).date()
+    config={"day":("day_key","day_count",now.isoformat(),"сегодня"),
+            "week":("week_key","week_count",(now-timedelta(days=now.weekday())).isoformat(),"за неделю"),
+            "month":("month_key","month_count",now.strftime("%Y-%m"),"за месяц"),
+            "all":(None,"all_count",None,"за всё время")}
+    if period not in config:
+        await message.answer("Формат: /top_activity day | week | month | all"); return
+    key_col,count_col,key,label=config[period]
+    with connect_db() as db:
+        if key_col:
+            rows=db.execute(f"SELECT user_id,username,{count_col} FROM chat_activity WHERE chat_id=? AND {key_col}=? ORDER BY {count_col} DESC LIMIT 10",(message.chat.id,key)).fetchall()
+        else:
+            rows=db.execute(f"SELECT user_id,username,{count_col} FROM chat_activity WHERE chat_id=? ORDER BY {count_col} DESC LIMIT 10",(message.chat.id,)).fetchall()
+    lines=[f"💬 <b>Топ активности этого чата — {label}</b>"]
+    if not rows: lines.append("Пока сообщений нет.")
+    for i,(uid,username,count) in enumerate(rows,1):
+        lines.append(f"{i}. {('@'+escape(username)) if username else f'ID {uid}'} — <b>{count}</b> сообщ.")
+    lines.append("\nПериоды считаются по московскому времени. У каждой группы свой рейтинг.")
+    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
+
+@router.message(Command("top"))
+async def global_top_command(message: Message):
+    with connect_db() as db:
+        spent=db.execute("SELECT u.user_id,u.username,COUNT(r.id) FROM users u LEFT JOIN roulette_attempts r ON r.user_id=u.user_id GROUP BY u.user_id ORDER BY COUNT(r.id) DESC LIMIT 5").fetchall()
+        invited=db.execute("""SELECT inviter_id,COUNT(DISTINCT invited_id) FROM (
+        SELECT inviter_id,referred_id invited_id FROM referrals UNION ALL
+        SELECT inviter_id,invited_id FROM chat_invites) GROUP BY inviter_id ORDER BY COUNT(DISTINCT invited_id) DESC LIMIT 5""").fetchall()
+        wins=db.execute("SELECT user_id,gift_name FROM wins UNION ALL SELECT user_id,gift_name FROM mystery_wins").fetchall()
+        names=dict(db.execute("SELECT user_id,username FROM users").fetchall())
+    def who(uid):
+        return "@"+escape(names[uid]) if names.get(uid) else f"ID {uid}"
+    spent_lines=[f"{i}. {('@'+escape(u)) if u else f'ID {uid}'} — {n}" for i,(uid,u,n) in enumerate(spent,1)]
+    invite_lines=[f"{i}. {who(uid)} — {n}" for i,(uid,n) in enumerate(invited,1)]
+    counts={}; gifts={}
+    for uid,name in wins:
+        counts[uid]=counts.get(uid,0)+1; gifts.setdefault(uid,{})[name]=gifts.setdefault(uid,{}).get(name,0)+1
+    win_lines=[]
+    for i,(uid,n) in enumerate(sorted(counts.items(),key=lambda x:(-x[1],x[0]))[:5],1):
+        detail=", ".join(f"{escape(k)} ×{v}" for k,v in sorted(gifts[uid].items(),key=lambda x:-x[1]))
+        win_lines.append(f"{i}. {who(uid)} — <b>{n}</b>\n   {detail}")
+    lines=["🏆 <b>Общие топы Gift Chance Bot</b>","","🎟️ <b>Больше всего билетов потрачено</b>"]+spent_lines+["","👥 <b>Больше всего людей приглашено</b>"]+invite_lines+["","🎁 <b>Больше всего подарков выиграно</b>"]+(win_lines or ["Пока выигрышей нет."])
+    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
+
+@router.message(Command("chatinvite"))
+async def chat_invite_command(message: Message):
+    user=message.from_user
+    if not user or message.chat.type not in ("group","supergroup"):
+        await message.answer("Используй /chatinvite внутри группы."); return
+    with connect_db() as db:
+        row=db.execute("SELECT link FROM chat_invite_links WHERE chat_id=? AND inviter_id=?",(message.chat.id,user.id)).fetchone()
+    if row: link=row[0]
+    else:
+        try: link=(await bot.create_chat_invite_link(chat_id=message.chat.id,name=f"ref-{user.id}")).invite_link
+        except Exception:
+            await message.answer("Не удалось создать ссылку. Проверь права бота на приглашение участников."); return
+        with connect_db() as db:
+            db.execute("INSERT OR REPLACE INTO chat_invite_links(chat_id,inviter_id,link) VALUES(?,?,?)",(message.chat.id,user.id,link))
+    await message.answer(f"🔗 Твоя личная ссылка для этого чата:\n{escape(link)}")
+
+@router.chat_member()
+async def track_group_invite(event: ChatMemberUpdated):
+    if event.chat.type not in ("group","supergroup") or is_active_member(event.old_chat_member) or not is_active_member(event.new_chat_member): return
+    joined=event.new_chat_member.user
+    if joined.is_bot: return
+    inviter=None
+    if event.invite_link:
+        with connect_db() as db:
+            row=db.execute("SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=?",(event.chat.id,event.invite_link.invite_link)).fetchone()
+        if row: inviter=row[0]
+    elif event.from_user and event.from_user.id!=joined.id and not event.from_user.is_bot:
+        inviter=event.from_user.id
+    if not inviter or inviter==joined.id: return
+    with connect_db() as db:
+        cur=db.execute("INSERT OR IGNORE INTO chat_invites(chat_id,inviter_id,invited_id,joined_at) VALUES(?,?,?,?)",(event.chat.id,inviter,joined.id,utc_timestamp_string()))
+    if cur.rowcount:
+        inviter_name = None
+        if event.invite_link and event.invite_link.creator.id == inviter:
+            inviter_name = event.invite_link.creator.full_name
+        elif event.from_user and event.from_user.id == inviter:
+            inviter_name = event.from_user.full_name
+        else:
+            with connect_db() as db:
+                row = db.execute("SELECT username FROM users WHERE user_id=?", (inviter,)).fetchone()
+            inviter_name = "@" + row[0] if row and row[0] else None
+        inviter_label = escape(inviter_name or f"ID {inviter}")
+        try:
+            await bot.send_message(event.chat.id,f"🎉 {inviter_label} пригласил(а) {escape(joined.full_name)}! Добро пожаловать!")
+        except Exception: logger.exception("Не удалось опубликовать приглашение в группе")
+
 @router.message()
 async def last_comment_game_handler(message: Message):
     # Работает только в группе обсуждений, только на обычные сообщения людей.
     if message.chat.type not in ("group", "supergroup"):
         return
+    user = message.from_user
+    if not user or user.is_bot or (message.text or "").lstrip().startswith("/"):
+        return
+    try:
+        record_chat_activity(message.chat.id,user.id,user.username)
+    except Exception:
+        logger.exception("Не удалось записать активность чата")
     if GAME_CHAT_ID is None or message.chat.id != GAME_CHAT_ID:
+        return
+    if not (message.text or message.caption):
         return
     user = message.from_user
     if not user or user.is_bot:
@@ -2688,13 +2840,15 @@ async def last_comment_game_handler(message: Message):
         logger.exception("Не удалось обновить прогресс ежедневного задания чата")
 
     # За активность — отдельно от игры последнего комментария.
-    if chat_activity_enabled and random.random() < CHAT_ACTIVITY_CHANCE:
+    if gifts_enabled() and chat_activity_enabled and random.random() < CHAT_ACTIVITY_CHANCE:
         gift_key, gift_name, _weight = random.choices(
             CHAT_ACTIVITY_GIFTS, weights=[item[2] for item in CHAT_ACTIVITY_GIFTS], k=1
         )[0]
         user_link = (f'<a href="https://t.me/{escape(user.username, quote=True)}">{escape(user.full_name)}</a>'
                      if user.username else f'<a href="tg://user?id={user.id}">{escape(user.full_name)}</a>')
         image_name = "Win_NFT" if gift_key == "nft" else ("Win_Rare" if gift_key in {"diamond", "ring"} else "Win_Chat")
+        with connect_db() as db:
+            db.execute("INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",(user.id,gift_key,gift_name))
         activity_win_message = await answer_with_result_image(
             message, image_name,
             f"🎉 <b>Подарок за активность!</b>\n\n{user_link}, тебе выпал {gift_name} за общение в чате!",
@@ -2880,6 +3034,8 @@ async def upgrader_api(request):
         gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
         return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1"})
     if request.path.endswith("/upgrade"):
+        if not gifts_enabled():
+            return web.json_response({"error":"Выдача подарков временно отключена."}, status=403)
         if upgrader_setting("enabled","1") != "1":
             return web.json_response({"error":"Апгрейдер временно отключён."}, status=403)
         try: body = await request.json(); source = str(body.get("source")); target = str(body.get("target"))
@@ -3157,6 +3313,9 @@ async def main():
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="upgrader", description="ABUM Upgrader Mini App"),
             BotCommand(command="stats", description="Статистика"),
+            BotCommand(command="top", description="Общие рейтинги"),
+            BotCommand(command="top_activity", description="Топ активности этого чата"),
+            BotCommand(command="chatinvite", description="Ссылка приглашения в группу"),
             BotCommand(command="gifts", description="Шансы подарков"),
             BotCommand(command="report", description="Жалоба или обжалование"),
             BotCommand(command="cancel", description="Отменить обращение"),
