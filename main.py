@@ -2100,29 +2100,9 @@ async def setbonus_command(message: Message):
     if not is_admin(message.from_user.id):
         await message.answer("⛔ Эта команда доступна только администратору.")
         return
-    parts = (message.text or "").split()
-    if len(parts) != 2:
-        await message.answer("Формат команды: /setbonus 0.5\nЗначение 0.5 сохраняет стандартные бонусы.")
-        return
-    try:
-        bonus_percent = float(parts[1])
-    except ValueError:
-        await message.answer("⚠️ Множитель бонусов должен быть числом.")
-        return
-    if not math.isfinite(bonus_percent) or not 0 <= bonus_percent <= 100:
-        await message.answer("⚠️ Укажи значение от 0 до 100.")
-        return
-    with connect_db() as db:
-        db.execute("""
-            INSERT INTO settings (key, value) VALUES ('bonus_percent', ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """, (str(bonus_percent),))
-    multiplier = bonus_percent / LEGACY_BONUS_REFERENCE_PERCENT
-    log_action(f"Изменён множитель бонусов: {bonus_percent:g}", actor_id=message.from_user.id)
     await message.answer(
-        f"✅ Множитель бонусов установлен: {bonus_percent:g}.\n"
-        f"Текущий множитель относительно стандартных значений: {multiplier:g}×.\n"
-        "При значении 0.5 используются стандартные бонусы: 0,01% / 0,02% / 0,10% за активного приглашённого."
+        "ℹ️ Процентные бонусы за приглашения отключены. "
+        "Реферальная система продолжает начислять билеты за новых участников."
     )
 
 
