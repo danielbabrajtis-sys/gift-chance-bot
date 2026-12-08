@@ -44,4 +44,5 @@ Telegram-бот для розыгрышей подарков, реферальн
 ```bash
 pip install -r requirements.txt
 python -m unittest discover -s tests -v
+node --check roulette_web/app.js
 ```
