@@ -1,0 +1,107 @@
+[
+  {
+    "key": "nft_toy_bear_520",
+    "name": "Toy Bear · 520 ⭐",
+    "emoji": "🧸",
+    "value": 520,
+    "rarity": "common"
+  },
+  {
+    "key": "nft_durov_cap_650",
+    "name": "Durov’s Cap · 650 ⭐",
+    "emoji": "🧢",
+    "value": 650,
+    "rarity": "common"
+  },
+  {
+    "key": "nft_lol_pop_800",
+    "name": "Lol Pop · 800 ⭐",
+    "emoji": "🍭",
+    "value": 800,
+    "rarity": "common"
+  },
+  {
+    "key": "nft_diamond_ring_1000",
+    "name": "Diamond Ring · 1000 ⭐",
+    "emoji": "💍",
+    "value": 1000,
+    "rarity": "rare"
+  },
+  {
+    "key": "nft_toy_bear_1100",
+    "name": "Toy Bear · 1100 ⭐",
+    "emoji": "🧸",
+    "value": 1100,
+    "rarity": "rare"
+  },
+  {
+    "key": "nft_magic_potion_1300",
+    "name": "Magic Potion · 1300 ⭐",
+    "emoji": "🧪",
+    "value": 1300,
+    "rarity": "rare"
+  },
+  {
+    "key": "nft_heart_lock_1500",
+    "name": "Heart Lock · 1500 ⭐",
+    "emoji": "🔒",
+    "value": 1500,
+    "rarity": "epic"
+  },
+  {
+    "key": "nft_scared_cat_1800",
+    "name": "Scared Cat · 1800 ⭐",
+    "emoji": "🐱",
+    "value": 1800,
+    "rarity": "epic"
+  },
+  {
+    "key": "nft_precious_peach_2000",
+    "name": "Precious Peach · 2000 ⭐",
+    "emoji": "🍑",
+    "value": 2000,
+    "rarity": "epic"
+  },
+  {
+    "key": "nft_vintage_cigar_2300",
+    "name": "Vintage Cigar · 2300 ⭐",
+    "emoji": "🚬",
+    "value": 2300,
+    "rarity": "epic"
+  },
+  {
+    "key": "nft_ion_gem_2600",
+    "name": "Ion Gem · 2600 ⭐",
+    "emoji": "💎",
+    "value": 2600,
+    "rarity": "legendary"
+  },
+  {
+    "key": "nft_electric_skull_3000",
+    "name": "Electric Skull · 3000 ⭐",
+    "emoji": "💀",
+    "value": 3000,
+    "rarity": "legendary"
+  },
+  {
+    "key": "nft_magic_mushroom_3400",
+    "name": "Magic Mushroom · 3400 ⭐",
+    "emoji": "🍄",
+    "value": 3400,
+    "rarity": "legendary"
+  },
+  {
+    "key": "nft_royal_crown_3700",
+    "name": "Royal Crown · 3700 ⭐",
+    "emoji": "👑",
+    "value": 3700,
+    "rarity": "legendary"
+  },
+  {
+    "key": "nft_plush_pepe_4000",
+    "name": "Plush Pepe · 4000 ⭐",
+    "emoji": "🐸",
+    "value": 4000,
+    "rarity": "legendary"
+  }
+]
