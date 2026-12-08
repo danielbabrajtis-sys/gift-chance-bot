@@ -3107,13 +3107,13 @@ async def main():
             BotCommand(command="start", description="Инструкция и правила"),
             BotCommand(command="profile", description="Мой профиль и статистика"),
             BotCommand(command="invite", description="Личная ссылка и билеты"),
-            BotCommand(command="gift", description="Испытать удачу"),
-                        BotCommand(command="streak", description="Серия активности"),
+            BotCommand(command="gift", description="Рулетка за билет"),
+            BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="upgrader", description="ABUM Upgrader Mini App"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
-                        BotCommand(command="report", description="Жалоба или обжалование"),
+            BotCommand(command="report", description="Жалоба или обжалование"),
             BotCommand(command="cancel", description="Отменить обращение"),
         ]
         await bot.set_my_commands(public_commands)
