@@ -811,7 +811,13 @@ async def start_command(message: Message):
     register_user(user.id, user.username)
     if await security_block_notice(message):
         return
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🚀 Что нового готовится?", callback_data="upcoming_update")]])
+    rows = []
+    base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    roulette_url = os.getenv("ROULETTE_WEBAPP_URL", "").strip() or (base_url + "/roulette" if base_url.startswith("https://") else "")
+    if roulette_url.startswith("https://"):
+        rows.append([InlineKeyboardButton(text="🎡 Открыть рулетку", web_app=WebAppInfo(url=roulette_url))])
+    rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
+    keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML, disable_web_page_preview=True, reply_markup=keyboard)
 
 
@@ -2974,7 +2980,7 @@ async def roulette_api(request):
             "giftKey": gift_key,
             "giftName": gift_name,
             "tickets": remaining,
-            "wheelIndex": random.randint(0, 1) if won else random.randint(2, 9),
+            "wheelIndex": random.choice((0, 9)) if won else random.randint(1, 8),
             "message": f"Тебе выпало: {gift_name}" if won else "В этот раз ничего не выпало. Попробуй ещё раз!",
         })
 
