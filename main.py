@@ -231,6 +231,15 @@ def init_db():
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('enabled','1')")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('losses_only','0')")
+        db.execute("""CREATE TABLE IF NOT EXISTS roulette_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            won INTEGER NOT NULL DEFAULT 0,
+            gift_key TEXT,
+            gift_name TEXT,
+            created_at TEXT NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS roulette_attempts_user_recent ON roulette_attempts(user_id, id DESC)")
 
 def register_user(user_id, username):
     with connect_db() as db:
@@ -979,57 +988,26 @@ async def gift_command(message: Message):
     register_user(user.id, user.username)
     if await security_block_notice(message):
         return
-    if not try_consume_ticket(user.id):
+    base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    roulette_url = os.getenv("ROULETTE_WEBAPP_URL", "").strip()
+    if not roulette_url and base_url.startswith("https://"):
+        roulette_url = base_url + "/roulette"
+    if not roulette_url.startswith("https://"):
         await message.answer(
-            "🎟️ <b>У тебя пока нет билетов.</b>\n\n"
-            "Чтобы получить билет, пригласи нового участника по своей ссылке: /invite",
+            "🎡 Рулетка пока не подключена. Попробуй немного позже.",
             parse_mode=ParseMode.HTML,
         )
         return
-    if complete_daily_quest(user.id, 'gift'):
-        await message.answer("🎯 Задание «Использовать /gift» выполнено! Награда: +1 билет. Проверь /quests.")
-    if not should_award_gift(random.random()):
-        await answer_with_result_image(
-            message,
-            "Lose.jpg",
-            "🍀 <b>Увы, в этот раз подарок обошёл тебя стороной!</b>\n\n"
-            "🎟️ Один билет использован, но не расстраивайся — впереди могут быть новые победы!\n\n"
-            "👥 Приглашай друзей, получай дополнительные билеты и испытывай удачу снова. Возможно, именно следующая попытка принесёт тебе подарок! 🎁\n\n"
-            f"👥 Приглашено всего: {get_referral_count(user.id)}\n"
-            f"🎟️ Осталось билетов: {get_ticket_count(user.id)}\n\n"
-            "Чтобы получить новые билеты, используй /invite.",
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text="🎡 Открыть рулетку",
+            web_app=WebAppInfo(url=roulette_url),
         )
-        return
-    total_referrals, active_referrals, gifts = get_current_gift_weights(user.id)
-    if not gifts:
-        logger.error("Не настроены доступные подарки; пользователь %s потратил билет", user.id)
-        await message.answer("⚠️ Сейчас список подарков недоступен. Попробуй позже или сообщи администратору.")
-        return
-    normalized_weights = normalize_gift_weights(gifts)
-    if not normalized_weights:
-        logger.error("Не удалось рассчитать веса подарков; пользователь %s потратил билет", user.id)
-        await message.answer("⚠️ Сейчас список подарков недоступен. Попробуй позже или сообщи администратору.")
-        return
-    selected = random.choices(gifts, weights=normalized_weights, k=1)[0]
-    gift_key, gift_name, _weight, is_rare, _boost = selected
-    with connect_db() as db:
-        db.execute("INSERT INTO wins (user_id, gift_key, gift_name) VALUES (?, ?, ?)",
-                   (user.id, gift_key, gift_name))
-    log_action(f"Победа: {gift_name}; билет потрачен", actor_id=user.id)
-    await publish_gift_win_announcement(user, gift_name, is_rare)
-    rarity_text = "💎 Редкий подарок" if is_rare else "🎁 Обычный подарок"
-    result_image = "Win_NFT" if gift_key == "nft" else ("Win_Rare" if gift_key in {"diamond", "ring"} else "Win.jpg")
-    await answer_with_result_image(
-        message,
-        result_image,
-        "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\n\n"
-        f"🎁 Тебе выпал подарок: {gift_name}\n{rarity_text}\n\n"
-        "🔥 Отличный результат! Но почему бы не попробовать ещё раз?\n"
-        "👥 Приглашай новых участников, получай билеты и продолжай испытывать удачу. Кто знает, возможно, следующий подарок уже ждёт тебя! 🍀\n\n"
-        f"👥 Приглашено всего: {total_referrals}\n"
-        f"⚡ Активных приглашений для бонуса: {active_referrals}\n"
-        f"🎟️ Осталось билетов: {get_ticket_count(user.id)}\n\n"
-        "Информация о выигрыше также отправляется в чат обсуждений, если он настроен.",
+    ]])
+    await message.answer(
+        f"🎟️ У тебя {get_ticket_count(user.id)} билетов. Одна прокрутка стоит 1 билет.\n"
+        "Шанс выигрыша — 20%.",
+        reply_markup=keyboard,
     )
 
 
@@ -2898,9 +2876,124 @@ async def upgrader_api(request):
         return web.json_response({"ok":True,"message":"Заявка отправлена владельцу на ручную проверку."})
     return web.json_response({"error":"Неизвестный запрос."},status=404)
 
+async def roulette_index(request):
+    return web.FileResponse(os.path.join(ROULETTE_WEB_DIR, "index.html"))
+
+
+async def roulette_api(request):
+    init_data = request.headers.get("X-Telegram-Init-Data", "")
+    user = verify_webapp_init_data(init_data)
+    if not user:
+        return web.json_response({"error": "Открой рулетку через Telegram-бота."}, status=401)
+    uid = int(user["id"])
+    if security_blocked(uid):
+        return web.json_response({"error": "Доступ к функциям бота временно ограничен."}, status=403)
+
+    if request.path.endswith("/state"):
+        with connect_db() as db:
+            row = db.execute("SELECT tickets FROM users WHERE user_id=?", (uid,)).fetchone()
+            tickets = row[0] if row else 0
+            attempts = db.execute(
+                "SELECT won,gift_name,created_at FROM roulette_attempts "
+                "WHERE user_id=? ORDER BY id DESC LIMIT 15", (uid,)
+            ).fetchall()
+            gifts = db.execute(
+                "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
+            ).fetchall()
+        history = [
+            {"won": bool(won), "giftName": gift_name or "Ничего", "date": created_at}
+            for won, gift_name, created_at in attempts
+        ]
+        return web.json_response({
+            "tickets": tickets,
+            "winChance": int(GIFT_PROBABILITY * 100),
+            "history": history,
+            "gifts": [{"key": key, "name": name, "rare": bool(rare)} for key, name, weight, rare in gifts],
+        })
+
+    if request.path.endswith("/spin") and request.method == "POST":
+        selected = None
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                "UPDATE users SET tickets=tickets-1 WHERE user_id=? AND tickets>0",
+                (uid,),
+            )
+            if cursor.rowcount != 1:
+                db.rollback()
+                return web.json_response({"error": "У тебя закончились билеты. Пригласи друзей, чтобы получить новые."}, status=400)
+
+            won = gifts_enabled() and random.random() < GIFT_PROBABILITY
+            if won:
+                rows = db.execute(
+                    "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
+                ).fetchall()
+                valid = [row for row in rows if math.isfinite(float(row[2])) and float(row[2]) > 0]
+                if valid:
+                    selected = random.choices(valid, weights=[float(row[2]) for row in valid], k=1)[0]
+                else:
+                    won = False
+
+            gift_key = selected[0] if selected else None
+            gift_name = selected[1] if selected else None
+            created_at = utc_timestamp_string()
+            db.execute(
+                "INSERT INTO roulette_attempts(user_id,won,gift_key,gift_name,created_at) VALUES(?,?,?,?,?)",
+                (uid, int(won), gift_key, gift_name, created_at),
+            )
+            if won:
+                db.execute(
+                    "INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",
+                    (uid, gift_key, gift_name),
+                )
+            remaining = db.execute("SELECT tickets FROM users WHERE user_id=?", (uid,)).fetchone()[0]
+            db.commit()
+
+        if won:
+            display_name = escape(str(user.get("first_name") or "Игрок"))
+            username = user.get("username")
+            if username:
+                player = f'<a href="https://t.me/{escape(str(username), quote=True)}">{display_name}</a>'
+            else:
+                player = f'<a href="tg://user?id={uid}">{display_name}</a>'
+            try:
+                discussion_id = await resolve_discussion_group_chat_id()
+                if discussion_id is not None:
+                    rare_text = "Редкий подарок" if bool(selected[3]) else "Обычный подарок"
+                    sent = await bot.send_message(
+                        chat_id=discussion_id,
+                        text=f"🎉 <b>Новый выигрыш в рулетке!</b>\n👤 Участник: {player}\n🎁 Подарок: {escape(gift_name)}\n💎 {rare_text}",
+                        parse_mode=ParseMode.HTML,
+                    )
+                    await bot.pin_chat_message(
+                        chat_id=discussion_id, message_id=sent.message_id, disable_notification=True
+                    )
+            except Exception:
+                logger.exception("Не удалось опубликовать выигрыш из рулетки")
+            log_action(f"Выигрыш в рулетке: {gift_name}; билет потрачен", actor_id=uid)
+
+        return web.json_response({
+            "won": bool(won),
+            "giftKey": gift_key,
+            "giftName": gift_name,
+            "tickets": remaining,
+            "wheelIndex": random.randint(0, 1) if won else random.randint(2, 9),
+            "message": f"Тебе выпало: {gift_name}" if won else "В этот раз ничего не выпало. Попробуй ещё раз!",
+        })
+
+    return web.json_response({"error": "Неизвестный запрос."}, status=404)
+
+
+ROULETTE_WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "roulette_web")
+
+
 async def start_upgrader_web_server():
     app = web.Application()
     app.router.add_get("/", upgrader_index)
+    app.router.add_get("/roulette", roulette_index)
+    app.router.add_get("/api/roulette/state", roulette_api)
+    app.router.add_post("/api/roulette/spin", roulette_api)
+    app.router.add_static("/roulette/assets/", ROULETTE_WEB_DIR, show_index=False)
     app.router.add_get("/api/state", upgrader_api)
     app.router.add_post("/api/upgrade", upgrader_api)
     app.router.add_post("/api/claim", upgrader_api)
