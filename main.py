@@ -5,6 +5,7 @@ import asyncio
 import logging
 import math
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from html import escape
 
 from aiogram import Bot, Dispatcher, Router, F
@@ -56,7 +57,8 @@ GIFTS = [
     ("nft", "✨ NFT", 1, True),
 ]
 
-GIFT_PROBABILITY = 0.25
+GIFT_PROBABILITY = 0.20
+MYSTERY_WIN_PROBABILITY = 0.01
 BOOST_COMMON_PERCENT = 0.01
 BOOST_RARE_PERCENT = 0.02
 BOOST_NFT_PERCENT = 0.10
@@ -320,7 +322,8 @@ def get_bonus_percent():
 
 
 def get_bonus_multiplier():
-    return get_bonus_percent() / LEGACY_BONUS_REFERENCE_PERCENT
+    # Legacy database values remain for compatibility; percentage bonuses are disabled.
+    return 1.0
 
 
 def get_gift_boost_percent(gift_key, is_rare, active_referrals, bonus_multiplier=1.0):
@@ -330,7 +333,8 @@ def get_gift_boost_percent(gift_key, is_rare, active_referrals, bonus_multiplier
         rate = BOOST_RARE_PERCENT
     else:
         rate = BOOST_COMMON_PERCENT
-    return active_referrals * rate * bonus_multiplier
+    # Referrals grant tickets only; they no longer improve gift odds.
+    return 0.0
 
 
 def gifts_enabled():
@@ -772,10 +776,10 @@ START_TEXT = """🎁 <b>GIFT CHANCE BOT — РОЗЫГРЫШ ПОДАРКОВ</b
 🎲 <b>Как работает розыгрыш?</b>
 Каждая попытка по команде /gift расходует один билет.
 
-• <b>75%</b> — в этот раз ничего не выпадет.
-• <b>25%</b> — ты выиграешь один из подарков из списка.
+• <b>80%</b> — в этот раз ничего не выпадет.
+• <b>20%</b> — ты выиграешь один из подарков из списка.
 
-Реферальные бонусы не меняют эти 75% и 25%. Они немного увеличивают относительный вес подарков только внутри розыгрыша, когда подарок уже выпал.
+Приглашения дают билеты и не повышают шансы выпадения подарков.
 
 🎟️ <b>Как получить билет?</b>
 Пригласи нового участника по своей личной ссылке из команды /invite. Когда новый человек вступит в наш канал именно по твоей ссылке, ты получишь один билет. Повторные вступления не дают дополнительные билеты, а самому себе приглашение засчитать нельзя.
@@ -831,7 +835,7 @@ START_TEXT = """🎁 <b>GIFT CHANCE BOT — РОЗЫГРЫШ ПОДАРКОВ</b
 🎟️ <b>Важно для новичков</b>
 1. Нажми /invite и отправь личную ссылку другу.
 2. Когда новый участник вступит в канал по ссылке, тебе начислится билет (во время X2 — два).
-3. Используй /gift: шанс получить подарок — 25%, шанс ничего не получить — 75%.
+3. Используй /gift: шанс получить подарок — 20%, шанс ничего не получить — 80%.
 4. Выполняй /quests каждый день, чтобы получать билеты и дополнительные попытки /mystery.
 5. Для сохранения серии выполняй хотя бы одно ежедневное задание каждый день.
 
@@ -1187,8 +1191,8 @@ async def mystery_command(message: Message):
         else:
             await message.answer("🎁 Ежедневная попытка уже использована. Выполняй задания в /quests, чтобы получать дополнительные попытки.")
             return
-    # 90% — ничего. Только оставшиеся 10% запускают отдельный взвешенный пул подарков.
-    if random.random() >= 0.10:
+    # 99% — ничего. Только оставшийся 1% запускает отдельный взвешенный пул подарков.
+    if random.random() >= MYSTERY_WIN_PROBABILITY:
         await message.answer(
             "🎁 <b>Тайный подарок</b>\n\n"
             "В этот раз ничего не выпало 😔\n"
@@ -1197,7 +1201,7 @@ async def mystery_command(message: Message):
         )
         return
 
-    # Внутри 10% шанса обычные подарки выпадают чаще, редкие — значительно реже.
+    # Внутри 1% шанса обычные подарки выпадают чаще, редкие — значительно реже.
     # NFT специально оставлен почти недостижимым относительно обычных подарков.
     pool = [
         ("teddy", "🧸 Мишка", 100),
@@ -1218,7 +1222,7 @@ async def mystery_command(message: Message):
         db.execute("INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)", (uid,key,name,utc_timestamp_string()))
     win_text = (
         f"🎁 <b>Тайный подарок</b>\n\nТебе выпало: {name}\n\n"
-        "Шанс получить подарок в /mystery — 10%. Мишка и сердце встречаются чаще, "
+        "Шанс получить подарок в /mystery — 1%. Мишка и сердце встречаются чаще, "
         "а редкие подарки и NFT имеют очень низкий шанс."
     )
     await message.answer(win_text, parse_mode=ParseMode.HTML)
@@ -1335,6 +1339,7 @@ async def event_x2_command(message: Message):
     end=utc_timestamp_string(utc_now()+timedelta(hours=int(parts[1])))
     with connect_db() as db:
         db.execute("INSERT INTO bot_events(event_key,value) VALUES('x2_tickets_end',?) ON CONFLICT(event_key) DO UPDATE SET value=excluded.value",(end,))
+        db.execute("INSERT INTO bot_events(event_key,value) VALUES('x2_weekend_auto','0') ON CONFLICT(event_key) DO UPDATE SET value='0'")
     log_action(f"Запущено событие X2 билетов на {parts[1]} ч.",actor_id=message.from_user.id)
     await message.answer(f"✅ Событие X2 билетов включено до {escape(end)} UTC.")
 
@@ -1473,10 +1478,7 @@ async def admin_command(message: Message):
         "/removemod ID/@username — снять модератора (только админы)\n"
         "/testticket — выдать себе тестовый билет (только админы)\n"
         "🏆 <b>Топы и сезоны</b>\n"
-        "/top_day — топ приглашений за день\n"
-        "/top_week — топ приглашений за 7 дней\n"
-        "/season_top — топ текущего сезона\n"
-        "/season_start — запустить новый сезон на 30 дней (владелец)\n"
+        "🏆 Топы и сезоны отключены в текущей версии.\n"
         "🎉 <b>События</b>\n"
         "/event_x2 48 — включить X2 билетов за приглашения на 48 часов (владелец)\n"
         "📊 /mybonus — проверить активный бонус за топ\n"
@@ -1486,11 +1488,12 @@ async def admin_command(message: Message):
         "/random_play — включить случайные выпадения подарков\n"
         "/random_stop — выключить случайные выпадения подарков\n"
         "/random_now — немедленно вызвать случайный подарок\n"
+        "/random_interval 0 24 — установить интервал случайных подарков в часах\n"
         "/Start_Chat — включить мишку за активность (1%)\n"
         "/Stop_Chat — выключить мишку за активность\n"
         "/stats — личная статистика\n"
         "/setweight nft 1 — изменить вес подарка\n"
-        "/setbonus 0.5 — изменить множитель бонусов\n\n"
+        "\n"
         "<b>Ключи подарков:</b> teddy, heart, rose, mystery, ring, diamond, bouquet, cake, nft"
         + owner_note,
         parse_mode=ParseMode.HTML,
@@ -2339,8 +2342,42 @@ random_drop_task = None
 random_drop_message_id = None
 random_drop_claimed = False
 random_drop_lock = asyncio.Lock()
-RANDOM_DROP_MIN_SECONDS = 30 * 60       # от 30 минут
-RANDOM_DROP_MAX_SECONDS = 5 * 60 * 60   # до 5 часов
+RANDOM_DROP_MIN_SECONDS = 30 * 60       # default: 30 minutes
+RANDOM_DROP_MAX_SECONDS = 5 * 60 * 60   # default: 5 hours
+
+
+def get_random_drop_interval_hours():
+    with connect_db() as db:
+        rows = dict(db.execute(
+            "SELECT key, value FROM settings WHERE key IN ('random_drop_min_hours','random_drop_max_hours')"
+        ).fetchall())
+    minimum = max(0.0, min(24.0, float(rows.get("random_drop_min_hours", "0.5"))))
+    maximum = max(minimum, min(24.0, float(rows.get("random_drop_max_hours", "5"))))
+    return minimum, maximum
+
+
+@router.message(Command("random_interval"))
+async def random_interval_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3:
+        await message.answer("Формат: /random_interval 0 24\nУкажи минимум и максимум в часах (от 0 до 24).")
+        return
+    try:
+        minimum, maximum = float(parts[1]), float(parts[2])
+    except ValueError:
+        await message.answer("⛔ Укажи два числа. Например: /random_interval 0 24")
+        return
+    if not (0 <= minimum <= maximum <= 24):
+        await message.answer("⛔ Минимум не может быть меньше 0, максимум — больше 24, минимум не может превышать максимум.")
+        return
+    with connect_db() as db:
+        db.execute("INSERT INTO settings(key,value) VALUES('random_drop_min_hours',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(minimum),))
+        db.execute("INSERT INTO settings(key,value) VALUES('random_drop_max_hours',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(maximum),))
+    log_action(f"Интервал случайных подарков установлен: {minimum:g}–{maximum:g} ч.", actor_id=message.from_user.id)
+    await message.answer(f"✅ Интервал случайных подарков установлен: от {minimum:g} до {maximum:g} часов.")
 
 
 @router.message(Command("random_play"))
@@ -2355,7 +2392,8 @@ async def random_play_command(message: Message):
     random_drop_enabled = True
     if random_drop_task is None or random_drop_task.done():
         random_drop_task = asyncio.create_task(random_drop_scheduler())
-    await message.answer("🎁 Случайные выпадения подарков включены! Следующий подарок появится в случайное время — от 30 минут до 5 часов.")
+    minimum, maximum = get_random_drop_interval_hours()
+    await message.answer(f"🎁 Случайные выпадения включены! Интервал: от {minimum:g} до {maximum:g} часов.")
 
 
 @router.message(Command("random_stop"))
@@ -2375,7 +2413,9 @@ async def random_drop_scheduler():
     global random_drop_message_id, random_drop_claimed
     try:
         while random_drop_enabled:
-            await asyncio.sleep(random.randint(RANDOM_DROP_MIN_SECONDS, RANDOM_DROP_MAX_SECONDS))
+            minimum, maximum = get_random_drop_interval_hours()
+            low, high = int(minimum * 3600), int(maximum * 3600)
+            await asyncio.sleep(random.randint(max(1, low), max(1, high)))
             if not random_drop_enabled or GAME_CHAT_ID is None:
                 break
             # Не запускаем второй дроп, если предыдущий ещё не забрали.
@@ -2988,6 +3028,45 @@ async def upgrader_fair_command(message: Message):
     await message.answer("✅ Обычные шансы восстановлены.")
 
 
+VILNIUS_TZ = ZoneInfo("Europe/Vilnius")
+
+
+async def weekend_x2_scheduler():
+    """Automatically enable ticket X2 from Saturday 00:00 until Monday 00:00 in Vilnius."""
+    while True:
+        now_utc = datetime.now(timezone.utc)
+        local_now = now_utc.astimezone(VILNIUS_TZ)
+        with connect_db() as db:
+            marker = db.execute("SELECT value FROM bot_events WHERE event_key='x2_weekend_auto'").fetchone()
+            auto_enabled = marker and marker[0] == "1"
+            if local_now.weekday() in (5, 6):
+                if not auto_enabled:
+                    days_to_monday = 7 - local_now.weekday()
+                    monday = (local_now + timedelta(days=days_to_monday)).replace(
+                        hour=0, minute=0, second=0, microsecond=0
+                    )
+                    end_utc = monday.astimezone(timezone.utc).isoformat()
+                    db.execute(
+                        "INSERT INTO bot_events(event_key,value) VALUES('x2_tickets_end',?) "
+                        "ON CONFLICT(event_key) DO UPDATE SET value=excluded.value",
+                        (end_utc,),
+                    )
+                    db.execute(
+                        "INSERT INTO bot_events(event_key,value) VALUES('x2_weekend_auto','1') "
+                        "ON CONFLICT(event_key) DO UPDATE SET value='1'"
+                    )
+                    logger.info("Автоматический X2 билетов включён до %s", end_utc)
+            elif auto_enabled:
+                db.execute(
+                    "INSERT INTO bot_events(event_key,value) VALUES('x2_tickets_end',?) "
+                    "ON CONFLICT(event_key) DO UPDATE SET value=excluded.value",
+                    (now_utc.isoformat(),),
+                )
+                db.execute("UPDATE bot_events SET value='0' WHERE event_key='x2_weekend_auto'")
+                logger.info("Автоматический X2 билетов выключен")
+        await asyncio.sleep(60)
+
+
 # =========================
 # ЗАПУСК БОТА
 # =========================
@@ -3003,20 +3082,13 @@ async def main():
             BotCommand(command="profile", description="Мой профиль и статистика"),
             BotCommand(command="invite", description="Личная ссылка и билеты"),
             BotCommand(command="gift", description="Испытать удачу"),
-            BotCommand(command="quests", description="Ежедневные задания"),
-            BotCommand(command="streak", description="Серия активности"),
+                        BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="upgrader", description="ABUM Upgrader Mini App"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
-            BotCommand(command="top_day", description="Топ приглашений за день"),
-            BotCommand(command="top_week", description="Топ приглашений за неделю"),
-            BotCommand(command="season_top", description="Топ сезона"),
-            BotCommand(command="mybonus", description="Мои бонусы"),
-            BotCommand(command="report", description="Жалоба или обжалование"),
+                        BotCommand(command="report", description="Жалоба или обжалование"),
             BotCommand(command="cancel", description="Отменить обращение"),
-            BotCommand(command="tiktok", description="Случайный TikTok-ролик"),
-            BotCommand(command="tiktoklike", description="Мои лайкнутые ролики"),
         ]
         await bot.set_my_commands(public_commands)
         admin_commands = public_commands + [
@@ -3031,12 +3103,7 @@ async def main():
             BotCommand(command="give_ticket", description="Выдать билеты"),
             BotCommand(command="remove_ticket", description="Убрать билеты"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
-            BotCommand(command="season_start", description="Запустить сезон на 30 дней"),
-            BotCommand(command="top_day", description="Посмотреть топ приглашений за день"),
-            BotCommand(command="top_week", description="Посмотреть топ приглашений за неделю"),
-            BotCommand(command="season_top", description="Посмотреть топ сезона"),
-            BotCommand(command="mybonus", description="Проверить бонусы за топ"),
-            BotCommand(command="tiktokadd", description="Добавить TikTok-ссылку"),
+            BotCommand(command="random_interval", description="Интервал случайных подарков"),
         ]
         for manager_id in {ADMIN_ID, OWNER_ID}:
             try:
@@ -3062,9 +3129,15 @@ async def main():
     except Exception:
         logger.exception("Не удалось обновить меню команд Telegram")
     web_runner = await start_upgrader_web_server()
+    weekend_task = asyncio.create_task(weekend_x2_scheduler())
     try:
         await dp.start_polling(bot)
     finally:
+        weekend_task.cancel()
+        try:
+            await weekend_task
+        except asyncio.CancelledError:
+            pass
         await web_runner.cleanup()
 
 
