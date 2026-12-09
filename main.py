@@ -964,16 +964,12 @@ async def track_member_join(event: ChatMemberUpdated):
     joined = event.new_chat_member.user
     if joined.is_bot:
         return
-
-    # Вступление в основной канал по личной ссылке /invite.
     if is_target_channel(event.chat):
         if not event.invite_link:
             return
         with connect_db() as db:
-            row = db.execute(
-                "SELECT inviter_id FROM invite_links WHERE link = ?",
-                (event.invite_link.invite_link,),
-            ).fetchone()
+            row = db.execute("SELECT inviter_id FROM invite_links WHERE link = ?",
+                             (event.invite_link.invite_link,)).fetchone()
         if not row:
             return
         inviter_id = row[0]
@@ -981,51 +977,38 @@ async def track_member_join(event: ChatMemberUpdated):
             security_event(inviter_id, "self_referral_link", 25,
                            f"попытка засчитать собственную ссылку; user={joined.id}")
             return
-
         with connect_db() as db:
             cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
-            recent = db.execute(
-                "SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
-                (inviter_id, cutoff),
-            ).fetchone()[0]
+            recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
+                                (inviter_id, cutoff)).fetchone()[0]
             total = credit_referral(db, joined.id, inviter_id)
         if total is None:
-            logger.info("Повторное/уже засчитанное приглашение: invited=%s inviter=%s",
-                        joined.id, inviter_id)
+            logger.info("Повторное приглашение: invited=%s inviter=%s", joined.id, inviter_id)
             return
         await finish_referral_reward(joined, inviter_id, total, recent)
-        # Уведомляем также привязанную группу обсуждений, если она настроена.
         if GAME_CHAT_ID is not None:
             await send_group_invite_notice(GAME_CHAT_ID, inviter_id, joined)
         return
-
-    # Персональная ссылка /chatinvite в группе.
     if event.chat.type not in ("group", "supergroup"):
         return
     inviter_id = None
     if event.invite_link:
         with connect_db() as db:
-            row = db.execute(
-                "SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=?",
-                (event.chat.id, event.invite_link.invite_link),
-            ).fetchone()
+            row = db.execute("SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=?",
+                             (event.chat.id, event.invite_link.invite_link)).fetchone()
         if row:
             inviter_id = row[0]
     elif event.from_user and event.from_user.id != joined.id and not event.from_user.is_bot:
         inviter_id = event.from_user.id
     if not inviter_id or inviter_id == joined.id:
         return
-
     with connect_db() as db:
         inserted = db.execute(
             "INSERT OR IGNORE INTO chat_invites(chat_id,inviter_id,invited_id,joined_at) VALUES(?,?,?,?)",
-            (event.chat.id, inviter_id, joined.id, utc_timestamp_string()),
-        ).rowcount
+            (event.chat.id, inviter_id, joined.id, utc_timestamp_string())).rowcount
         cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
-        recent = db.execute(
-            "SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
-            (inviter_id, cutoff),
-        ).fetchone()[0]
+        recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
+                            (inviter_id, cutoff)).fetchone()[0]
         total = credit_referral(db, joined.id, inviter_id) if inserted else None
     if total is not None:
         await finish_referral_reward(joined, inviter_id, total, recent)
@@ -1051,28 +1034,1780 @@ async def finish_referral_reward(joined_user, inviter_id, total, recent):
             + ("🎯 За задание /quests дополнительно начислено 2 билета!\n" if referral_quest_done else "")
             + f"👥 Всего приглашено: {total}\n"
             "Испытай удачу командой /gift.",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML)
     except Exception:
         logger.exception("Не удалось отправить личное уведомление о приглашении пользователю %s",
                          inviter_id)
 
 
 async def send_group_invite_notice(chat_id, inviter_id, joined_user):
-    inviter_name = None
     with connect_db() as db:
         row = db.execute("SELECT username FROM users WHERE user_id=?", (inviter_id,)).fetchone()
-    if row and row[0]:
-        inviter_name = "@" + row[0]
+    inviter_name = "@" + row[0] if row and row[0] else None
     inviter_label = escape(inviter_name or f"ID {inviter_id}")
     try:
         await bot.send_message(
             chat_id,
-            f"🎉 {inviter_label} пригласил(а) {escape(joined_user.full_name)}! Добро пожаловать!",
-        )
+            f"🎉 {inviter_label} пригласил(а) {escape(joined_user.full_name)}! Добро пожаловать!")
     except Exception:
         logger.exception("Не удалось опубликовать уведомление о приглашении в чате %s", chat_id)
 
+
+# =========================
+# ОТПРАВКА РЕЗУЛЬТАТА С ИЗОБРАЖЕНИЕМ
+# =========================
+async def answer_with_result_image(message: Message, image_name: str, caption: str):
+    """Отправляет картинку рядом с main.py; понимает имя как с расширением, так и без."""
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = [image_name]
+    if not os.path.splitext(image_name)[1]:
+        candidates.extend(image_name + ext for ext in (".jpg", ".jpeg", ".png", ".webp"))
+    image_path = next((os.path.join(base_dir, name) for name in candidates
+                       if os.path.isfile(os.path.join(base_dir, name))), None)
+    if image_path:
+        try:
+            return await message.answer_photo(
+                photo=FSInputFile(image_path),
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            logger.exception("Не удалось отправить изображение %s; отправляю текст", image_path)
+    else:
+        logger.warning("Изображение %s не найдено рядом с main.py; отправляю текст", image_name)
+    return await message.answer(caption, parse_mode=ParseMode.HTML)
+
+
+# =========================
+# ПОПЫТКА / ПОДАРОК
+# =========================
+@router.message(Command("gift"))
+async def gift_command(message: Message):
+    user = message.from_user
+    register_user(user.id, user.username)
+    if await security_block_notice(message):
+        return
+    base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    roulette_url = os.getenv("ROULETTE_WEBAPP_URL", "").strip()
+    if not roulette_url and base_url.startswith("https://"):
+        roulette_url = base_url + "/roulette"
+    if not roulette_url.startswith("https://"):
+        await message.answer(
+            "🎡 Рулетка пока не подключена. Попробуй немного позже.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text="🎡 Открыть рулетку",
+            web_app=WebAppInfo(url=roulette_url),
+        )
+    ]])
+    await message.answer(
+        f"🎟️ У тебя {get_ticket_count(user.id)} билетов. Одна прокрутка стоит 1 билет.\n"
+        "Шанс выигрыша — 20%.",
+        reply_markup=keyboard,
+    )
+
+
+# =========================
+# НОВЫЕ ФУНКЦИИ ОБНОВЛЕНИЯ
+# =========================
+def utc_now():
+    return datetime.now(timezone.utc)
+
+def today_utc():
+    return utc_now().date().isoformat()
+
+def active_season(db):
+    now = utc_timestamp_string()
+    return db.execute("SELECT id, starts_at, ends_at FROM seasons WHERE status='active' AND starts_at<=? AND ends_at>? ORDER BY id DESC LIMIT 1", (now, now)).fetchone()
+
+
+def update_streak_for_quest(db, user_id, day):
+    row = db.execute("SELECT last_day,streak,best_streak FROM user_streaks WHERE user_id=?", (user_id,)).fetchone()
+    last, streak, best = row or (None, 0, 0)
+    if last == day:
+        return
+    yesterday = (datetime.fromisoformat(day).date() - timedelta(days=1)).isoformat()
+    streak = streak + 1 if last == yesterday else 1
+    best = max(best, streak)
+    db.execute("INSERT INTO user_streaks(user_id,last_day,streak,best_streak) VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET last_day=excluded.last_day,streak=excluded.streak,best_streak=excluded.best_streak", (user_id,day,streak,best))
+    rewards = {3:1, 7:3, 14:5, 30:10}
+    for milestone, tickets in rewards.items():
+        if streak >= milestone:
+            cur = db.execute("INSERT OR IGNORE INTO streak_rewards(user_id,milestone,rewarded_at) VALUES(?,?,?)", (user_id,milestone,utc_timestamp_string()))
+            if cur.rowcount:
+                db.execute("UPDATE users SET tickets=tickets+? WHERE user_id=?", (tickets,user_id))
+                db.execute("INSERT INTO activity_logs(actor_id,target_id,action) VALUES(NULL,?,?)", (user_id, f"Награда серии {milestone} дней: +{tickets} билетов"))
+
+
+def complete_daily_quest(user_id, quest_key, amount=1):
+    day = today_utc()
+    rewards = {'gift': (1, 1), 'chat': (20, 2), 'invite': (1, 2)}
+    target, tickets = rewards[quest_key]
+    with connect_db() as db:
+        db.execute("INSERT OR IGNORE INTO daily_quest_progress(user_id,day,quest_key,progress,claimed) VALUES(?,?,?,0,0)", (user_id,day,quest_key))
+        row = db.execute("SELECT progress,claimed FROM daily_quest_progress WHERE user_id=? AND day=? AND quest_key=?", (user_id,day,quest_key)).fetchone()
+        progress, claimed = row
+        if claimed:
+            return False
+        progress = min(target, progress + amount)
+        db.execute("UPDATE daily_quest_progress SET progress=? WHERE user_id=? AND day=? AND quest_key=?", (progress,user_id,day,quest_key))
+        if progress >= target:
+            db.execute("UPDATE daily_quest_progress SET claimed=1 WHERE user_id=? AND day=? AND quest_key=?", (user_id,day,quest_key))
+            db.execute("UPDATE users SET tickets=tickets+? WHERE user_id=?", (tickets,user_id))
+            if quest_key == 'chat':
+                db.execute("INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?,'quest',0)", (user_id,day))
+            update_streak_for_quest(db,user_id,day)
+            db.execute("INSERT INTO activity_logs(actor_id,target_id,action) VALUES(NULL,?,?)", (user_id, f"Ежедневное задание {quest_key}: награда +{tickets} билетов"))
+            return True
+    return False
+
+@router.callback_query(F.data == "upcoming_update")
+async def upcoming_update_callback(query: CallbackQuery):
+    text = (
+        "🎁 <b>Возможности Gift Chance</b>\n\n"
+        "🎡 Рулетка — одна прокрутка за один билет, шанс выигрыша 20%.\n"
+        "🎁 Mystery Box — одна бесплатная попытка каждый день, шанс подарка 1%.\n"
+        "🔥 Стрики — награды за последовательную активность.\n"
+        "👤 Профиль — билеты, приглашения и история выигрышей.\n\n"
+        "Приглашай друзей командой /invite и получай билеты."
+    )
+    if query.message:
+        await query.message.answer(text, parse_mode=ParseMode.HTML)
+    await query.answer()
+
+
+
+@router.message(Command("quests"))
+async def quests_command(message: Message):
+    uid = message.from_user.id
+    register_user(uid, message.from_user.username)
+    day = today_utc()
+    with connect_db() as db:
+        rows = db.execute("SELECT quest_key, progress, claimed FROM daily_quest_progress WHERE user_id=? AND day=? ORDER BY quest_key", (uid, day)).fetchall()
+        mystery_extra = db.execute("SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='quest' AND used=0", (uid, day)).fetchone()[0]
+    labels = {'gift':'Использовать /gift один раз — 1 билет', 'chat':'Написать 20 сообщений в чате — 2 билета', 'invite':'Пригласить нового участника — 2 билета'}
+    progress = {r[0]:r[1:] for r in rows}
+    lines = ["🎯 <b>Ежедневные задания</b>", "Задания обновляются каждый день (UTC)."]
+    for key, label in labels.items():
+        p, claimed = progress.get(key, (0,0))
+        lines.append(f"{'✅' if claimed else '▫️'} {label} — прогресс: {p}")
+    lines.append(f"\n🎁 Дополнительных попыток /mystery: {mystery_extra}")
+    lines.append("\nНаграды за выполненные задания начисляются автоматически. Серия обновляется при выполнении первого задания за день.")
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+@router.message(Command("streak"))
+async def streak_command(message: Message):
+    uid = message.from_user.id
+    register_user(uid, message.from_user.username)
+    with connect_db() as db:
+        row = db.execute("SELECT last_day, streak, best_streak FROM user_streaks WHERE user_id=?", (uid,)).fetchone()
+    last, streak, best = row or (None, 0, 0)
+    await message.answer(f"🔥 <b>Серия активности</b>\nТекущая серия: {streak} дн.\nРекорд: {best} дн.\nПоследний зачтённый день: {last or 'пока нет'}\n\nДля сохранения серии выполняй хотя бы одно ежедневное задание каждый день.", parse_mode=ParseMode.HTML)
+
+@router.message(Command("mystery"))
+async def mystery_command(message: Message):
+    uid = message.from_user.id
+    register_user(uid, message.from_user.username)
+    day = today_utc()
+    already_used = False
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        free_used = db.execute(
+            "SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1",
+            (uid, day),
+        ).fetchone()[0]
+        if free_used:
+            db.rollback()
+            already_used = True
+        else:
+            db.execute(
+                "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?, 'daily',1)",
+                (uid, day),
+            )
+            update_streak_for_quest(db, uid, day)
+            db.commit()
+    if already_used:
+        await message.answer(
+            "🎁 Ежедневная попытка Mystery Box уже использована. Возвращайся завтра!",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    # 99% — ничего. Только оставшийся 1% запускает отдельный взвешенный пул подарков.
+    if not should_award_mystery(random.random()):
+        await message.answer(
+            "🎁 <b>Mystery Box</b>\n\n"
+            "В этот раз ничего не выпало 😔\n"
+            "Попробуй снова завтра!",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    pool = [
+        ("teddy", "🧸 Мишка", 100),
+        ("heart", "❤️ Сердце", 100),
+        ("rose", "🌹 Роза", 35),
+        ("mystery", "🎁 Подарок", 30),
+        ("cake", "🎂 Торт", 12),
+        ("bottle", "🍾 Шампанское", 10),
+        ("bouquet", "💐 Букет", 10),
+        ("rocket", "🚀 Ракета", 8),
+        ("ring", "💍 Кольцо", 2),
+        ("diamond", "💎 Алмаз", 2),
+        ("cup", "🏆 Кубок", 1),
+        ("nft", "✨ NFT", 0.01),
+    ]
+    key, name, _weight = random.choices(pool, weights=[item[2] for item in pool], k=1)[0]
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)",
+            (uid, key, name, utc_timestamp_string()),
+        )
+    await message.answer(
+        f"🎁 <b>Mystery Box</b>\n\nТебе выпало: {name}\n\nШанс получить подарок — 1%.",
+        parse_mode=ParseMode.HTML,
+    )
+
+    discussion_chat_id = await resolve_discussion_group_chat_id()
+    if discussion_chat_id is not None:
+        winner = message.from_user
+        winner_name = escape(winner.full_name)
+        if winner.username:
+            winner_link = f'<a href="https://t.me/{escape(winner.username, quote=True)}">{winner_name}</a>'
+        else:
+            winner_link = f'<a href="tg://user?id={winner.id}">{winner_name}</a>'
+        public_text = f"🎉 <b>Выигрыш в Mystery Box!</b>\nПобедитель: {winner_link}\nПодарок: {name}"
+        try:
+            sent = await bot.send_message(
+                chat_id=discussion_chat_id,
+                text=public_text,
+                parse_mode=ParseMode.HTML,
+            )
+            await bot.pin_chat_message(
+                chat_id=discussion_chat_id,
+                message_id=sent.message_id,
+                disable_notification=True,
+            )
+        except Exception:
+            logger.exception("Не удалось опубликовать или закрепить выигрыш Mystery Box")
+
+
+
+@router.message(Command("profile"))
+async def profile_command(message: Message):
+    uid = message.from_user.id
+    register_user(uid, message.from_user.username)
+    with connect_db() as db:
+        refs = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=?", (uid,)).fetchone()[0]
+        wins = db.execute("SELECT COUNT(*) FROM wins WHERE user_id=?", (uid,)).fetchone()[0]
+        mystery_wins = db.execute("SELECT COUNT(*) FROM mystery_wins WHERE user_id=?", (uid,)).fetchone()[0]
+        roulette_count = db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id=?", (uid,)).fetchone()[0]
+        streak = db.execute("SELECT streak,best_streak FROM user_streaks WHERE user_id=?", (uid,)).fetchone() or (0,0)
+    await message.answer(
+        "👤 <b>Твой профиль</b>\n\n"
+        f"🆔 ID: <code>{uid}</code>\n"
+        f"🎟️ Билеты: <b>{get_ticket_count(uid)}</b>\n"
+        f"👥 Приглашено: <b>{refs}</b>\n"
+        f"🎡 Прокруток рулетки: <b>{roulette_count}</b>\n"
+        f"🎁 Выигрышей: <b>{wins}</b>\n"
+        f"🎲 Выигрышей Mystery Box: <b>{mystery_wins}</b>\n"
+        f"🔥 Серия: <b>{streak[0]}</b> дн. (рекорд: {streak[1]})\n\n"
+        "Полезное: /invite · /gift · /streak · /mystery",
+        parse_mode=ParseMode.HTML)
+
+
+
+
+@router.message(Command("mybonus"))
+async def mybonus_command(message: Message):
+    uid = message.from_user.id
+    now = utc_timestamp_string()
+    with connect_db() as db:
+        rows = db.execute("SELECT source,gift_chance,chat_chance,ends_at FROM user_bonus_periods WHERE user_id=? AND starts_at<=? AND ends_at>? ORDER BY gift_chance DESC, chat_chance DESC", (uid,now,now)).fetchall()
+    if not rows:
+        await message.answer("✨ Сейчас активных бонусов за топ дня/недели нет.")
+        return
+    best = max(rows, key=lambda r:(r[1],r[2]))
+    await message.answer(f"✨ <b>Твой бонус</b>\nИсточник: {escape(best[0])}\nК шансу /gift: +{best[1]:g} п.п.\nК активности в чате: +{best[2]:g} п.п.\nДействует до: {escape(best[3])}\n\nБонусы топа не складываются: применяется только самый высокий активный.", parse_mode=ParseMode.HTML)
+
+# Старые команды топа по приглашениям заменены на рейтинг общения в текущем чате.
+# Команды /top_day и /top_week оставлены как короткие варианты /top day и /top week.
+@router.message(Command("season_top"))
+async def season_top_command(message: Message):
+    with connect_db() as db:
+        season=active_season(db)
+        if not season:
+            await message.answer("🏆 Сезоны пока не запущены. Следите за новостями!")
+            return
+        rows=db.execute("SELECT s.user_id,u.username,s.score FROM season_scores s LEFT JOIN users u ON u.user_id=s.user_id WHERE s.season_id=? ORDER BY s.score DESC LIMIT 10",(season[0],)).fetchall()
+    lines=["🏆 <b>Топ сезона</b>"]
+    lines += [f"{i}. {('@'+escape(u)) if u else f'ID {uid}'} — {score}" for i,(uid,u,score) in enumerate(rows,1)]
+    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
+
+@router.message(Command("event_x2"))
+async def event_x2_command(message: Message):
+    if not is_owner(message.from_user.id):
+        await message.answer("⛔ Команда доступна только владельцу.")
+        return
+    parts=(message.text or '').split()
+    if len(parts)!=2 or not parts[1].isdigit() or not 1<=int(parts[1])<=720:
+        await message.answer("Формат: /event_x2 48 (длительность в часах, максимум 720)")
+        return
+    end=utc_timestamp_string(utc_now()+timedelta(hours=int(parts[1])))
+    with connect_db() as db:
+        db.execute("INSERT INTO bot_events(event_key,value) VALUES('x2_tickets_end',?) ON CONFLICT(event_key) DO UPDATE SET value=excluded.value",(end,))
+        db.execute("INSERT INTO bot_events(event_key,value) VALUES('x2_weekend_auto','manual') ON CONFLICT(event_key) DO UPDATE SET value='manual'")
+    log_action(f"Запущено событие X2 билетов на {parts[1]} ч.",actor_id=message.from_user.id)
+    await message.answer(f"✅ Событие X2 билетов включено до {escape(end)} UTC.")
+
+@router.message(Command("season_start"))
+async def season_start_command(message: Message):
+    if not is_owner(message.from_user.id):
+        await message.answer("⛔ Команда доступна только владельцу.")
+        return
+    now=utc_now(); end=now+timedelta(days=30)
+    with connect_db() as db:
+        db.execute("UPDATE seasons SET status='closed' WHERE status='active'")
+        cur=db.execute("INSERT INTO seasons(starts_at,ends_at,status) VALUES(?,?, 'active')",(utc_timestamp_string(now),utc_timestamp_string(end)))
+    await message.answer(f"🏆 Сезон #{cur.lastrowid} запущен на 30 дней. Завершение: {end.isoformat()}\nПризы топ-3 нужно вручить вручную и отметить в журнале.")
+
+# =========================
+# СТАТИСТИКА
+# =========================
+@router.message(Command("stats"))
+async def stats_command(message: Message):
+    user_id = message.from_user.id
+    register_user(user_id, message.from_user.username)
+    referrals = get_referral_count(user_id)
+    tickets = get_ticket_count(user_id)
+    with connect_db() as db:
+        wins_count = db.execute("SELECT COUNT(*) FROM wins WHERE user_id = ?", (user_id,)).fetchone()[0]
+        roulette_count = db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id = ?", (user_id,)).fetchone()[0]
+    await message.answer(
+        "📊 <b>Твоя статистика</b>\n\n"
+        f"👥 Всего приглашено: {referrals}\n"
+        f"🎟️ Билетов доступно: {tickets}\n"
+        f"🎡 Прокруток рулетки: {roulette_count}\n"
+        f"🎁 Выигрышей записано: {wins_count}\n\n"
+        "Приглашения дают билеты. Процентных бонусов к шансам больше нет.\n\n"
+        "Твоя ссылка: /invite",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+
+
+# =========================
+# ШАНСЫ ПОДАРКОВ
+# =========================
+@router.message(Command("gifts"))
+async def gifts_command(message: Message):
+    user_id = message.from_user.id
+    register_user(user_id, message.from_user.username)
+    total_referrals, _active_referrals, gifts = get_current_gift_weights(user_id)
+    total_weight = math.fsum(item[2] for item in gifts)
+    if total_weight <= 0:
+        await message.answer("⚠️ Сейчас не удалось рассчитать шансы подарков. Сообщи администратору.")
+        return
+
+    lines = [
+        "🎡 <b>Рулетка</b>",
+        "Шанс получить любой подарок: <b>20%</b>",
+        "Шанс ничего не получить: <b>80%</b>",
+    ]
+    for _key, name, weight, _is_rare, _boost in gifts:
+        actual_chance = GIFT_PROBABILITY * weight / total_weight * 100
+        lines.append(f"{escape(name)} — <b>{actual_chance:.4f}%</b> на одну прокрутку")
+
+    random_total = math.fsum(item[2] for item in RANDOM_DROP_GIFTS)
+    lines.extend(["", "🎁 <b>Случайный подарок в чате</b>",
+                  "Шансы ниже — среди всех возможных случайных подарков:"])
+    for _key, name, weight in RANDOM_DROP_GIFTS:
+        lines.append(f"{escape(name)} — <b>{weight / random_total * 100:.4f}%</b>")
+
+    activity_total = math.fsum(item[2] for item in CHAT_ACTIVITY_GIFTS)
+    lines.extend(["", "💬 <b>Подарок за активность в чате</b>",
+                  f"Общий шанс срабатывания на обычное сообщение: <b>{CHAT_ACTIVITY_CHANCE * 100:.2f}%</b>",
+                  "Шанс конкретного подарка при срабатывании:"])
+    for _key, name, weight in CHAT_ACTIVITY_GIFTS:
+        conditional = weight / activity_total * 100
+        per_message = CHAT_ACTIVITY_CHANCE * conditional
+        lines.append(f"{escape(name)} — <b>{conditional:.5f}%</b> при срабатывании (≈ {per_message:.5f}% на сообщение)")
+
+    lines.extend([
+        "", "🎁 <b>Mystery Box</b>",
+        "Шанс получить подарок: <b>1%</b>",
+        "", f"👥 Всего приглашено: {total_referrals}",
+        "За новых участников начисляются билеты. Дополнительных процентных бонусов нет."
+    ])
+    await message.answer("🍀 <b>Шансы всех событий</b>\n\n" + "\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+
+
+# =========================
+# АДМИНИСТРАТОР
+# =========================
+@router.message(Command("admin", "admins"))
+async def admin_command(message: Message):
+    # Модератор, который не является админом, видит только свою панель.
+    # Админская панель и команды настроек доступны исключительно администраторам.
+    if not is_admin(message.from_user.id):
+        if is_moderator(message.from_user.id):
+            await message.answer(
+                "🛡️ <b>Панель модератора</b>\n\n"
+                "🎟️ Выдать билеты: <code>/give_ticket ID/@username 5</code>\n"
+                "➖ Снять билеты: <code>/remove_ticket ID/@username 1</code>\n\n"
+                "📨 Жалобы: /cases · открыть обращение: /case_view ID\n"
+                "Ответить на жалобу: /case_resolve ID текст\nОтклонить: /case_reject ID причина\n"
+                "Другие административные функции вам недоступны.",
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await message.answer("⛔ Эта команда доступна только команде управления ботом.")
+        return
+    owner_note = "\n👑 Владелец: /giveadmin и /removeadmin" if is_owner(message.from_user.id) else ""
+    enabled = gifts_enabled()
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🔴 Отключить подарки", callback_data="gift_toggle_off"),
+        InlineKeyboardButton(text="🟢 Включить подарки", callback_data="gift_toggle_on"),
+    ]])
+    await message.answer(
+        "🛠️ <b>Панель администратора</b>\n\n"
+        + ("🟢 Выпадение подарков: включено" if enabled else "🔴 Выпадение подарков: отключено") + "\n\n"
+        "/cases — список жалоб и обращений\n"
+        "/case_view ID — открыть обращение\n"
+        "/case_resolve ID ответ — ответить/закрыть обращение\n"
+        "/case_reject ID причина — отклонить обращение\n"
+        "/logs [ID/@username] — журнал действий с перелистыванием\n"
+        "/logs_user ID/@username — ссылки, приглашённые аккаунты и история действий\n"
+        "/user ID/@username — карточка участника\n"
+        "/user_reset ID/@username — сброс билетов/выигрышей/аккаунта\n"
+        "/suspects — список подозрительных аккаунтов\n"
+        "/security ID — профиль риска и события\n"
+        "/security_block ID причина — ограничить функции бота\n"
+        "/security_clear ID — снять ограничение и очистить риск\n"
+        "/give_ticket ID/@username 5 — выдать 5 билетов\n"
+        "/remove_ticket ID/@username 1 — убрать билеты (по умолчанию 1)\n"
+        "/addmod ID/@username — назначить модератора (только админы)\n"
+        "/removemod ID/@username — снять модератора (только админы)\n"
+        "/testticket — выдать себе тестовый билет (только админы)\n"
+        "🎉 <b>События</b>\n"
+        "/event_x2 48 — включить X2 билетов за приглашения на 48 часов (владелец)\n"
+        "/play_game — включить игру «Последний комментарий»\n"
+        "/gamechat_notplay @username или ID — исключить из перебива\n"
+        "/stop_game — выключить игру и таймер\n"
+        "/random_play — включить случайные выпадения подарков\n"
+        "/random_stop — выключить случайные выпадения подарков\n"
+        "/random_now — немедленно вызвать случайный подарок\n"
+        "/random_interval 0 24 — установить интервал случайных подарков в часах\n"
+        "/Start_Chat — включить мишку за активность (1%)\n"
+        "/Stop_Chat — выключить мишку за активность\n"
+        "/stats — личная статистика\n"
+        "/setweight nft 1 — изменить вес подарка\n"
+        "\n"
+        "<b>Ключи подарков:</b> teddy, heart, rose, mystery, ring, diamond, bouquet, cake, nft"
+        + owner_note,
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
+    )
+
+
+@router.callback_query(lambda query: query.data in {"gift_toggle_off", "gift_toggle_on"})
+async def gift_toggle_callback(query: CallbackQuery):
+    if not query.from_user or not is_admin(query.from_user.id):
+        await query.answer("⛔ Нет доступа.", show_alert=True)
+        return
+    enabled = query.data == "gift_toggle_on"
+    set_gifts_enabled(enabled, actor_id=query.from_user.id)
+    state = "🟢 Выпадение подарков включено. Обычные шансы восстановлены." if enabled else "🔴 Выпадение подарков отключено. Сейчас всегда выпадает ничего."
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🔴 Отключить подарки", callback_data="gift_toggle_off"),
+        InlineKeyboardButton(text="🟢 Включить подарки", callback_data="gift_toggle_on"),
+    ]])
+    await query.answer("Настройка сохранена")
+    if query.message:
+        await query.message.edit_reply_markup(reply_markup=keyboard)
+        await query.message.answer(state)
+
+
+def build_logs_page(page: int, page_size: int = 10, target_id=None):
+    page = max(0, page)
+    where = "WHERE target_id = ? OR actor_id = ?" if target_id is not None else ""
+    params = (target_id, target_id, page_size, page * page_size) if target_id is not None else (page_size, page * page_size)
+    with connect_db() as db:
+        rows = db.execute(
+            f"SELECT id, actor_id, target_id, action, created_at FROM activity_logs {where} ORDER BY id DESC LIMIT ? OFFSET ?",
+            params,
+        ).fetchall()
+        count_query = f"SELECT COUNT(*) FROM activity_logs {where}"
+        count_params = (target_id, target_id) if target_id is not None else ()
+        total = db.execute(count_query, count_params).fetchone()[0]
+    return rows, total
+
+
+def logs_keyboard(page: int, total: int, page_size: int = 10, target_id=None):
+    last_page = max(0, (total - 1) // page_size)
+    prefix = f"logs:{target_id if target_id is not None else 'all'}"
+    buttons = []
+    if page > 0:
+        buttons.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"{prefix}:{page-1}"))
+    buttons.append(InlineKeyboardButton(text=f"{page+1}/{last_page+1}", callback_data="logs:noop:0"))
+    if page < last_page:
+        buttons.append(InlineKeyboardButton(text="Вперёд ➡️", callback_data=f"{prefix}:{page+1}"))
+    return InlineKeyboardMarkup(inline_keyboard=[buttons])
+
+
+def format_logs_page(rows, page, total, page_size=10, target_id=None):
+    title = "📋 <b>Журнал действий</b>"
+    if target_id is not None:
+        title += f"\nФильтр по ID: <code>{target_id}</code>"
+    lines = [title, f"Записей: {total}"]
+    for _id, actor_id, target, action, created_at in rows:
+        who = f"ID {actor_id}" if actor_id else "Система"
+        target_text = f" → ID {target}" if target else ""
+        lines.append(f"\n<code>#{_id} · {escape(str(created_at))}</code>\n{escape(who + target_text)}: {escape(action)}")
+    return "\n".join(lines)
+
+
+@router.message(Command("logs"))
+async def logs_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    target_id = None
+    if len(parts) > 2:
+        await message.answer("Формат: /logs [ID/@username]\nПримеры: /logs 123456789 или /logs @username")
+        return
+    if len(parts) == 2:
+        target = resolve_ticket_target(parts[1])
+        if not target:
+            await message.answer("Пользователь не найден. Формат: /logs [ID/@username]")
+            return
+        target_id = target[0]
+    rows, total = build_logs_page(0, target_id=target_id)
+    if not rows:
+        await message.answer("📭 Записей не найдено.")
+        return
+    await message.answer(
+        format_logs_page(rows, 0, total, target_id=target_id),
+        parse_mode=ParseMode.HTML,
+        reply_markup=logs_keyboard(0, total, target_id=target_id),
+    )
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("logs:"))
+async def logs_page_callback(query: CallbackQuery):
+    if not query.from_user or not is_admin(query.from_user.id):
+        await query.answer("⛔ Нет доступа.", show_alert=True)
+        return
+    parts = query.data.split(":")
+    if len(parts) != 3:
+        await query.answer()
+        return
+    if parts[1] == "noop":
+        await query.answer()
+        return
+    try:
+        target_id = None if parts[1] == "all" else int(parts[1])
+        page = max(0, int(parts[2]))
+    except ValueError:
+        await query.answer("Некорректная страница.")
+        return
+    rows, total = build_logs_page(page, target_id=target_id)
+    if not rows and page > 0:
+        page = max(0, (total - 1) // 10)
+        rows, total = build_logs_page(page, target_id=target_id)
+    if query.message:
+        await query.message.edit_text(
+            format_logs_page(rows, page, total, target_id=target_id),
+            parse_mode=ParseMode.HTML,
+            reply_markup=logs_keyboard(page, total, target_id=target_id) if rows else None,
+        )
+    await query.answer()
+
+
+@router.message(Command("suspects"))
+async def suspects_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Только для администраторов.")
+        return
+    with connect_db() as db:
+        rows = db.execute("""SELECT s.user_id, u.username, s.risk_score, s.status, s.reason, s.updated_at
+                            FROM security_profiles s LEFT JOIN users u ON u.user_id=s.user_id
+                            WHERE s.status!='clear' ORDER BY CASE s.status WHEN 'blocked' THEN 0 ELSE 1 END, s.risk_score DESC, s.updated_at DESC LIMIT 30""").fetchall()
+    if not rows:
+        await message.answer("✅ Подозрительных профилей пока нет.")
+        return
+    lines=["🛡 <b>Анти-мультиаккаунт: очередь проверки</b>", "Баллы — сигнал для проверки, не доказательство."]
+    for uid, username, score, status, reason, updated in rows:
+        lines.append(f"\n• <code>{uid}</code> @{escape(username or 'нет_username')} — <b>{score}/100</b> · {escape(status)}\n  {escape((reason or 'Без причины')[:120])}")
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("security"))
+async def security_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Только для администраторов.")
+        return
+    parts=(message.text or "").split()
+    if len(parts)!=2 or not parts[1].lstrip('-').isdigit():
+        await message.answer("Формат: /security ID")
+        return
+    uid=int(parts[1]); score,status,reason,updated=security_profile(uid)
+    with connect_db() as db:
+        events=db.execute("SELECT event_type,points,details,created_at FROM security_events WHERE user_id=? ORDER BY id DESC LIMIT 10",(uid,)).fetchall()
+        refs=db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=?",(uid,)).fetchone()[0]
+        tickets=db.execute("SELECT tickets FROM users WHERE user_id=?",(uid,)).fetchone()
+    lines=[f"🛡 <b>Профиль безопасности</b>\nID: <code>{uid}</code>\nРиск: <b>{score}/100</b>\nСтатус: <b>{escape(status)}</b>\nПричина: {escape(reason or '—')}\nРефералов: {refs} · Билетов: {tickets[0] if tickets else 0}","\n<b>Последние события:</b>"]
+    lines += [f"• {escape(t)} (+{pts}) — {escape(d or '')} · {escape(dt)}" for t,pts,d,dt in events]
+    if not events: lines.append("Событий нет.")
+    lines.append("\nКоманды: /security_block ID причина · /security_clear ID")
+    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("security_block"))
+async def security_block_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Только для администраторов."); return
+    parts=(message.text or "").split(maxsplit=2)
+    if len(parts)<2 or not parts[1].lstrip('-').isdigit():
+        await message.answer("Формат: /security_block ID причина"); return
+    uid=int(parts[1]); reason=parts[2] if len(parts)>2 else "Ручное ограничение: требуется проверка"
+    with connect_db() as db:
+        db.execute("""INSERT INTO security_profiles(user_id,risk_score,status,reason,updated_at,updated_by)
+                      VALUES(?,100,'blocked',?,CURRENT_TIMESTAMP,?)
+                      ON CONFLICT(user_id) DO UPDATE SET status='blocked',risk_score=MAX(100,security_profiles.risk_score),reason=excluded.reason,updated_at=CURRENT_TIMESTAMP,updated_by=excluded.updated_by""",(uid,reason,message.from_user.id))
+    log_action(f"Анти-мультиаккаунт: ограничен доступ; причина: {reason}",actor_id=message.from_user.id,target_id=uid)
+    await message.answer(f"⛔ Для ID <code>{uid}</code> отключены /start, /invite и /gift. Это ограничение только внутри бота; Telegram-аккаунт или канал оно не блокирует.",parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("security_clear"))
+async def security_clear_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Только для администраторов."); return
+    parts=(message.text or "").split()
+    if len(parts)!=2 or not parts[1].lstrip('-').isdigit():
+        await message.answer("Формат: /security_clear ID"); return
+    uid=int(parts[1])
+    with connect_db() as db:
+        db.execute("""INSERT INTO security_profiles(user_id,risk_score,status,reason,updated_at,updated_by)
+                      VALUES(?,0,'clear',NULL,CURRENT_TIMESTAMP,?)
+                      ON CONFLICT(user_id) DO UPDATE SET risk_score=0,status='clear',reason=NULL,updated_at=CURRENT_TIMESTAMP,updated_by=excluded.updated_by""",(uid,message.from_user.id))
+    log_action("Анти-мультиаккаунт: ограничение снято",actor_id=message.from_user.id,target_id=uid)
+    await message.answer(f"✅ Ограничение для ID <code>{uid}</code> снято. История событий сохранена.",parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("logs_user"))
+async def logs_user_command(message: Message):
+    """Admin report: user's invite link, everyone credited through it, and related action/security logs."""
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer("Формат: /logs_user ID или /logs_user @username")
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Пользователь не найден в базе бота. Попробуй указать Telegram ID.")
+        return
+    uid, username = target
+    with connect_db() as db:
+        invite_row = db.execute("SELECT link FROM invite_links WHERE inviter_id=?", (uid,)).fetchone()
+        referral_rows = db.execute(
+            "SELECT r.referred_id, r.joined_at, u.username, u.tickets FROM referrals r "
+            "LEFT JOIN users u ON u.user_id=r.referred_id WHERE r.inviter_id=? ORDER BY r.joined_at DESC LIMIT 50",
+            (uid,),
+        ).fetchall()
+        logs = db.execute(
+            "SELECT id, actor_id, target_id, action, created_at FROM activity_logs "
+            "WHERE actor_id=? OR target_id=? ORDER BY id DESC LIMIT 15", (uid, uid)
+        ).fetchall()
+        security = db.execute(
+            "SELECT event_type, points, details, created_at FROM security_events WHERE user_id=? ORDER BY id DESC LIMIT 10",
+            (uid,),
+        ).fetchall()
+        all_referrals = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=?", (uid,)).fetchone()[0]
+    link = invite_row[0] if invite_row else None
+    name = f"@{escape(username)}" if username else "не указан"
+    lines = [
+        "🧾 <b>История пользователя и реферальных ссылок</b>",
+        f"👤 Пользователь: {name}", f"🆔 ID: <code>{uid}</code>",
+        f"🔗 Личная ссылка: {('<code>' + escape(link) + '</code>') if link else 'не найдена в базе'}",
+        f"👥 Всего засчитано приглашений: <b>{all_referrals}</b>",
+        "\n<b>Кто заходил по ссылке</b> (последние 50):"
+    ]
+    if referral_rows:
+        for rid, joined, ref_username, tickets in referral_rows:
+            ref_name = f"@{escape(ref_username)}" if ref_username else "username не сохранён"
+            lines.append(f"• <code>{rid}</code> ({ref_name}) — {escape(str(joined))}; билетов сейчас: {tickets if tickets is not None else 0}")
+    else:
+        lines.append("Пока нет засчитанных рефералов.")
+    lines.append("\n<b>Последние действия</b> (до 15):")
+    if logs:
+        for lid, actor, target_id, action, created in logs:
+            lines.append(f"• #{lid} · {escape(str(created))}: {escape('ID ' + str(actor) if actor else 'Система')}{(' → ID ' + str(target_id)) if target_id else ''} — {escape(action)}")
+    else:
+        lines.append("Записей действий нет.")
+    lines.append("\n<b>Анти-мультиаккаунт события</b> (до 10):")
+    if security:
+        for event, points, details, created in security:
+            lines.append(f"• {escape(str(created))} — {escape(event)} (+{points}): {escape(details or '')}")
+    else:
+        lines.append("Подозрительных событий нет.")
+    lines.append("\nВажно: здесь показаны только аккаунты, чьи приглашения бот засчитал. Telegram не сообщает IP или владельца аккаунта.")
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
+
+@router.message(Command("user"))
+async def user_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer("Формат: /user ID или /user @username")
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Пользователь не найден. Для поиска по @username он должен быть зарегистрирован в боте.")
+        return
+    target_id, resolved_username = target
+    with connect_db() as db:
+        user = db.execute("SELECT username, tickets FROM users WHERE user_id = ?", (target_id,)).fetchone()
+        referrals = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id = ?", (target_id,)).fetchone()[0]
+        active_referrals = get_active_referral_count(target_id)
+        wins = db.execute("SELECT COUNT(*) FROM wins WHERE user_id = ?", (target_id,)).fetchone()[0]
+        recent = db.execute("SELECT gift_name, won_at FROM wins WHERE user_id = ? ORDER BY id DESC LIMIT 5", (target_id,)).fetchall()
+        referral_rows = db.execute("SELECT referred_id, joined_at FROM referrals WHERE inviter_id = ? ORDER BY joined_at DESC LIMIT 5", (target_id,)).fetchall()
+        logs_count = db.execute("SELECT COUNT(*) FROM activity_logs WHERE target_id = ? OR actor_id = ?", (target_id, target_id)).fetchone()[0]
+        invite = db.execute("SELECT link FROM invite_links WHERE inviter_id = ?", (target_id,)).fetchone()
+        moderator = db.execute("SELECT 1 FROM bot_moderators WHERE user_id = ?", (target_id,)).fetchone() is not None
+        admin = is_admin(target_id)
+    if not user:
+        await message.answer("Пользователь ещё не зарегистрирован в боте.")
+        return
+    username, tickets = user
+    recent_text = "\n".join(f"• {escape(name)} — {escape(str(when))}" for name, when in recent) or "Побед пока нет"
+    referrals_text = "\n".join(f"• <code>{rid}</code> — {escape(str(when))}" for rid, when in referral_rows) or "Приглашений пока нет"
+    role = "👑 Администратор" if admin else ("🛡️ Модератор" if moderator else "Участник")
+    await message.answer(
+        f"👤 <b>Карточка пользователя</b>\n"
+        f"🆔 ID: <code>{target_id}</code>\n"
+        f"🔗 Username: {('@' + escape(username)) if username else 'не указан'}\n"
+        f"🎭 Роль: {role}\n"
+        f"🎟️ Билетов: <b>{tickets}</b>\n"
+        f"👥 Приглашено всего: {referrals}\n"
+        f"⚡ Активных рефералов (48 ч): {active_referrals}\n"
+        f"🎁 Выигрышей: {wins}\n"
+        f"📋 Записей в журнале с участием ID: {logs_count}\n"
+        f"🔗 Личная ссылка: {'есть' if invite else 'нет'}\n\n"
+        f"<b>Последние выигрыши</b>\n{recent_text}\n\n"
+        f"<b>Последние приглашения</b>\n{referrals_text}",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+def user_reset_keyboard(target_id: int):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎁 Удалить историю подарков", callback_data=f"ureset:{target_id}:wins")],
+        [InlineKeyboardButton(text="🎟️ Обнулить билеты", callback_data=f"ureset:{target_id}:tickets")],
+        [InlineKeyboardButton(text="🧹 Полный сброс аккаунта", callback_data=f"ureset:{target_id}:full")],
+        [InlineKeyboardButton(text="❌ Отмена", callback_data="ureset:cancel:cancel")],
+    ])
+
+
+@router.message(Command("user_reset"))
+async def user_reset_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer("Формат: /user_reset ID или /user_reset @username")
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Пользователь не найден.")
+        return
+    target_id, username = target
+    if target_id in {OWNER_ID, ADMIN_ID}:
+        await message.answer("⛔ Нельзя сбрасывать владельца или основного администратора.")
+        return
+    await message.answer(
+        f"⚠️ <b>Управление данными пользователя</b>\nID: <code>{target_id}</code>\n"
+        f"Username: {('@' + escape(username)) if username else 'не указан'}\n\nВыбери действие:",
+        parse_mode=ParseMode.HTML,
+        reply_markup=user_reset_keyboard(target_id),
+    )
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("ureset:"))
+async def user_reset_callback(query: CallbackQuery):
+    if not query.from_user or not is_admin(query.from_user.id):
+        await query.answer("⛔ Нет доступа.", show_alert=True)
+        return
+    parts = query.data.split(":")
+    if len(parts) != 3:
+        await query.answer()
+        return
+    if parts[1] == "cancel":
+        if query.message:
+            await query.message.edit_text("❌ Действие отменено.")
+        await query.answer()
+        return
+    try:
+        target_id = int(parts[1])
+    except ValueError:
+        await query.answer("Некорректный ID.")
+        return
+    action = parts[2]
+    if target_id in {OWNER_ID, ADMIN_ID}:
+        await query.answer("Нельзя сбрасывать защищённый аккаунт.", show_alert=True)
+        return
+    if action in {"wins", "tickets", "full"}:
+        labels = {
+            "wins": "удалить всю историю выигрышей",
+            "tickets": "обнулить все билеты",
+            "full": "полностью сбросить аккаунт (билеты, выигрыши и личную ссылку)",
+        }
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Да, подтвердить", callback_data=f"ureset_confirm:{target_id}:{action}"),
+            InlineKeyboardButton(text="❌ Нет", callback_data=f"ureset:cancel:cancel"),
+        ]])
+        if query.message:
+            await query.message.edit_text(
+                f"⚠️ <b>Подтверди действие</b>\nID: <code>{target_id}</code>\n\nТы собираешься {labels[action]}. Это нельзя автоматически отменить.",
+                parse_mode=ParseMode.HTML, reply_markup=keyboard,
+            )
+        await query.answer()
+        return
+    await query.answer("Неизвестное действие.")
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("ureset_confirm:"))
+async def user_reset_confirm_callback(query: CallbackQuery):
+    if not query.from_user or not is_admin(query.from_user.id):
+        await query.answer("⛔ Нет доступа.", show_alert=True)
+        return
+    parts = query.data.split(":")
+    try:
+        target_id, action = int(parts[1]), parts[2]
+    except (ValueError, IndexError):
+        await query.answer("Некорректные данные.")
+        return
+    if target_id in {OWNER_ID, ADMIN_ID}:
+        await query.answer("Нельзя сбрасывать защищённый аккаунт.", show_alert=True)
+        return
+    with connect_db() as db:
+        exists = db.execute("SELECT 1 FROM users WHERE user_id = ?", (target_id,)).fetchone()
+        if not exists:
+            await query.answer("Пользователь не найден.", show_alert=True)
+            return
+        if action == "wins":
+            db.execute("DELETE FROM wins WHERE user_id = ?", (target_id,))
+            log_action("Удалена история выигрышей", actor_id=query.from_user.id, target_id=target_id)
+            result = "История выигрышей удалена."
+        elif action == "tickets":
+            db.execute("UPDATE users SET tickets = 0 WHERE user_id = ?", (target_id,))
+            log_action("Обнулены билеты", actor_id=query.from_user.id, target_id=target_id)
+            result = "Все билеты обнулены."
+        elif action == "full":
+            db.execute("UPDATE users SET tickets = 0 WHERE user_id = ?", (target_id,))
+            db.execute("DELETE FROM wins WHERE user_id = ?", (target_id,))
+            db.execute("DELETE FROM invite_links WHERE inviter_id = ?", (target_id,))
+            # Сохраняем referrals как антиабуз-реестр: повторный вход не позволит начислить билет за того же человека.
+            log_action("Полный сброс аккаунта: билеты, выигрыши, личная ссылка", actor_id=query.from_user.id, target_id=target_id)
+            result = "Аккаунт сброшен: билеты обнулены, выигрыши и личная ссылка удалены. История рефералов сохранена для защиты от повторного начисления билетов."
+        else:
+            await query.answer("Неизвестное действие.")
+            return
+    if query.message:
+        await query.message.edit_text(f"✅ {escape(result)}\nID пользователя: <code>{target_id}</code>", parse_mode=ParseMode.HTML)
+    await query.answer("Готово")
+
+
+def resolve_ticket_target(identifier):
+    """Находит зарегистрированного участника по Telegram ID или @username."""
+    identifier = identifier.strip()
+    if identifier.startswith("@"):  # username
+        username = identifier[1:].lstrip("@").casefold()
+        if not username:
+            return None
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT user_id, username FROM users WHERE lower(username) = ? LIMIT 1",
+                (username,),
+            ).fetchone()
+        return row
+    if identifier.lstrip("-").isdigit():
+        target_id = int(identifier)
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT user_id, username FROM users WHERE user_id = ? LIMIT 1",
+                (target_id,),
+            ).fetchone()
+        return row or (target_id, None)
+    # Разрешаем username и без @ для удобства.
+    username = identifier.lstrip("@").casefold()
+    with connect_db() as db:
+        return db.execute(
+            "SELECT user_id, username FROM users WHERE lower(username) = ? LIMIT 1",
+            (username,),
+        ).fetchone()
+
+
+@router.message(Command("give_ticket"))
+async def give_ticket_command(message: Message):
+    if not is_moderator(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только модераторам и администраторам.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[2].isdigit():
+        await message.answer("Формат: /give_ticket ID/@username 5")
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Не нашёл пользователя с таким username. Он должен быть зарегистрирован в боте.")
+        return
+    target_id, username = target
+    amount = int(parts[2])
+    if amount < 1 or amount > 1000:
+        await message.answer("Можно выдать от 1 до 1000 билетов за раз.")
+        return
+    with connect_db() as db:
+        db.execute("INSERT OR IGNORE INTO users (user_id, username, tickets) VALUES (?, ?, 0)", (target_id, username))
+        db.execute("UPDATE users SET tickets = tickets + ? WHERE user_id = ?", (amount, target_id))
+    log_action(f"Выдано билетов: {amount}", actor_id=message.from_user.id, target_id=target_id)
+    target_label = f"@{escape(username)}" if username else str(target_id)
+    await message.answer(f"✅ Пользователю {target_label} (<code>{target_id}</code>) выдано {amount} билетов. Теперь у него: {get_ticket_count(target_id)}.", parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("remove_ticket"))
+async def remove_ticket_command(message: Message):
+    if not is_moderator(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только модераторам и администраторам.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) not in (2, 3) or (len(parts) == 3 and not parts[2].isdigit()):
+        await message.answer("Формат: /remove_ticket ID/@username [количество]\nНапример: /remove_ticket @username 1")
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Не нашёл пользователя с таким username. Он должен быть зарегистрирован в боте.")
+        return
+    target_id, username = target
+    amount = int(parts[2]) if len(parts) == 3 else 1
+    if amount < 1 or amount > 1000:
+        await message.answer("Можно убрать от 1 до 1000 билетов за раз.")
+        return
+    with connect_db() as db:
+        row = db.execute("SELECT tickets FROM users WHERE user_id = ?", (target_id,)).fetchone()
+        if not row:
+            await message.answer("❌ Пользователь ещё не зарегистрирован в боте.")
+            return
+        current = max(0, int(row[0] or 0))
+        removed = min(current, amount)
+        db.execute("UPDATE users SET tickets = ? WHERE user_id = ?", (current - removed, target_id))
+    log_action(f"Убрано билетов: {removed} (запрошено {amount})", actor_id=message.from_user.id, target_id=target_id)
+    target_label = f"@{escape(username)}" if username else str(target_id)
+    await message.answer(
+        f"✅ У пользователя {target_label} (<code>{target_id}</code>) убрано {removed} билетов. Осталось: {get_ticket_count(target_id)}.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(Command("addmod"))
+async def addmod_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Назначать модераторов могут только администраторы.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer("Формат: /addmod ID/@username")
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Не нашёл пользователя. Для поиска по нику он должен быть зарегистрирован в боте.")
+        return
+    target_id, username = target
+    if is_admin(target_id):
+        await message.answer("Этот пользователь уже администратор.")
+        return
+    with connect_db() as db:
+        db.execute("INSERT OR IGNORE INTO bot_moderators (user_id, granted_by) VALUES (?, ?)",
+                   (target_id, message.from_user.id))
+    log_action("Назначен модератор", actor_id=message.from_user.id, target_id=target_id)
+    label = f"@{escape(username)}" if username else str(target_id)
+    await message.answer(f"✅ {label} назначен модератором. Он может выдавать и снимать билеты, но не управлять настройками бота.")
+
+
+@router.message(Command("removemod"))
+async def removemod_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Снимать модераторов могут только администраторы.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer("Формат: /removemod ID/@username")
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Не нашёл пользователя. Для поиска по нику он должен быть зарегистрирован в боте.")
+        return
+    target_id, username = target
+    with connect_db() as db:
+        cursor = db.execute("DELETE FROM bot_moderators WHERE user_id = ?", (target_id,))
+    if cursor.rowcount:
+        log_action("Снят модератор", actor_id=message.from_user.id, target_id=target_id)
+        label = f"@{escape(username)}" if username else str(target_id)
+        await message.answer(f"✅ У {label} сняты права модератора.")
+    else:
+        await message.answer("У этого пользователя нет прав модератора.")
+
+
+@router.message(Command("giveadmin"))
+async def giveadmin_command(message: Message):
+    if not is_owner(message.from_user.id):
+        await message.answer("⛔ Выдавать права администратора может только владелец.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].lstrip("-").isdigit():
+        await message.answer("Формат: /giveadmin ID")
+        return
+    target_id = int(parts[1])
+    if target_id == OWNER_ID:
+        await message.answer("Этот аккаунт уже владелец бота.")
+        return
+    with connect_db() as db:
+        db.execute("INSERT OR IGNORE INTO bot_admins (user_id, granted_by) VALUES (?, ?)", (target_id, message.from_user.id))
+    log_action("Выданы права администратора", actor_id=message.from_user.id, target_id=target_id)
+    await message.answer(f"✅ Пользователю <code>{target_id}</code> выданы права администратора.", parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("removeadmin"))
+async def removeadmin_command(message: Message):
+    if not is_owner(message.from_user.id):
+        await message.answer("⛔ Забрать права администратора может только владелец.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].lstrip("-").isdigit():
+        await message.answer("Формат: /removeadmin ID")
+        return
+    target_id = int(parts[1])
+    if target_id in (OWNER_ID, ADMIN_ID):
+        await message.answer("⛔ Нельзя снять права владельца или основного администратора из Secrets.")
+        return
+    with connect_db() as db:
+        cursor = db.execute("DELETE FROM bot_admins WHERE user_id = ?", (target_id,))
+    if cursor.rowcount:
+        log_action("Отозваны права администратора", actor_id=message.from_user.id, target_id=target_id)
+        await message.answer(f"✅ Права администратора у <code>{target_id}</code> отозваны.", parse_mode=ParseMode.HTML)
+    else:
+        await message.answer("У этого пользователя нет дополнительных прав администратора.")
+
+
+@router.message(Command("testticket"))
+async def testticket_command(message: Message):
+    user = message.from_user
+    if not is_admin(user.id):
+        await message.answer("⛔ Эта команда доступна только администратору.")
+        return
+    with connect_db() as db:
+        db.execute("""
+            INSERT INTO users (user_id, username, tickets)
+            VALUES (?, ?, 1)
+            ON CONFLICT(user_id) DO UPDATE SET
+                username = excluded.username,
+                tickets = users.tickets + 1
+        """, (user.id, user.username))
+    log_action("Выдан тестовый билет", actor_id=user.id, target_id=user.id)
+    await message.answer(f"✅ Добавлен 1 тестовый билет. Сейчас у тебя билетов: {get_ticket_count(user.id)}.")
+
+
+@router.message(Command("setweight"))
+async def setweight_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администратору.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3:
+        await message.answer("Формат команды: /setweight nft 1\nПоследнее число — новый вес подарка.")
+        return
+    key = parts[1].lower()
+    try:
+        weight = float(parts[2])
+    except ValueError:
+        await message.answer("⚠️ Вес подарка должен быть числом.")
+        return
+    if not (weight > 0 and math.isfinite(weight)):
+        await message.answer("⚠️ Вес должен быть конечным числом больше нуля.")
+        return
+    with connect_db() as db:
+        cursor = db.execute("UPDATE gifts SET weight = ? WHERE gift_key = ?", (weight, key))
+    if cursor.rowcount == 0:
+        await message.answer("⚠️ Такой подарок не найден. Посмотри ключи в команде /admin.")
+        return
+    gift_name = next((name for gift_key, name, _, _ in GIFTS if gift_key == key), key)
+    log_action(f"Изменён вес подарка {key}: {weight:g}", actor_id=message.from_user.id)
+    await message.answer(f"✅ Базовый вес подарка «{gift_name}» теперь равен {weight:g}.")
+
+
+@router.message(Command("setbonus"))
+async def setbonus_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администратору.")
+        return
+    await message.answer(
+        "ℹ️ Процентные бонусы за приглашения отключены. "
+        "Реферальная система продолжает начислять билеты за новых участников."
+    )
+
+
+# =========================
+# ИГРА «ПОСЛЕДНИЙ КОММЕНТАРИЙ»
+# =========================
+LAST_COMMENT_SECONDS = 6 * 60 + 7
+last_comment_tasks = {}  # chat_id -> (message_id, task)
+last_comment_game_enabled = False  # игра выключена после запуска, включается админом
+last_comment_excluded_ids = set()  # ID участников, не участвующих в перебиве
+last_comment_excluded_usernames = set()  # username участников, не участвующих в перебиве
+last_comment_bot_notice_ids = {}  # chat_id -> message_id последней подсказки бота
+last_comment_locks = {}  # chat_id -> asyncio.Lock, защищает от гонок при одновременных сообщениях
+
+def get_last_comment_lock(chat_id: int):
+    lock = last_comment_locks.get(chat_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        last_comment_locks[chat_id] = lock
+    return lock
+
+
+@router.message(Command("gamechat_notplay"))
+async def gamechat_notplay_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        await message.answer("Формат: /gamechat_notplay @username или /gamechat_notplay ID")
+        return
+    target = parts[1].strip().split()[0]
+    if target.startswith("@"): 
+        username = target[1:].lower()
+        if not username:
+            await message.answer("Укажи username после @.")
+            return
+        last_comment_excluded_usernames.add(username)
+        await message.answer(f"✅ @{escape(username)} исключён из игры «Последний комментарий». Он может писать в чате, но его сообщения не будут перебивать таймер.")
+    elif target.isdigit():
+        user_id = int(target)
+        last_comment_excluded_ids.add(user_id)
+        await message.answer(f"✅ ID {user_id} исключён из игры «Последний комментарий». Его сообщения не будут перебивать таймер.")
+    else:
+        await message.answer("Формат: /gamechat_notplay @username или /gamechat_notplay ID")
+
+
+@router.message(Command("play_game"))
+async def play_game_command(message: Message):
+    global last_comment_game_enabled
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    last_comment_game_enabled = True
+    await message.answer("🟢 Игра «Последний комментарий» включена!\nТеперь в группе обсуждений действует таймер 6 минут 7 секунд.\nЧтобы победить, удержи последний комментарий без новых сообщений все 6 минут 7 секунд!")
+
+
+@router.message(Command("stop_game"))
+async def stop_game_command(message: Message):
+    global last_comment_game_enabled
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    last_comment_game_enabled = False
+    if GAME_CHAT_ID is not None:
+        current = last_comment_tasks.pop(GAME_CHAT_ID, None)
+        if current:
+            current[1].cancel()
+    await message.answer("🔴 Игра «Последний комментарий» выключена. Таймер остановлен.")
+
+
+async def finish_last_comment(chat_id: int, message: Message):
+    global last_comment_game_enabled
+    try:
+        await asyncio.sleep(LAST_COMMENT_SECONDS)
+        lock = get_last_comment_lock(chat_id)
+        async with lock:
+            current = last_comment_tasks.get(chat_id)
+            # Проверяем, что это всё ещё самый последний комментарий и игра активна.
+            if not last_comment_game_enabled or not current or current[0] != message.message_id:
+                return
+            # Убираем таймер до отправки объявления, чтобы другой таймер не объявил победителя.
+            last_comment_tasks.pop(chat_id, None)
+            player = message.from_user
+            if player:
+                if player.username:
+                    player_link = f'<a href="https://t.me/{escape(player.username, quote=True)}">{escape(player.full_name)}</a>'
+                else:
+                    player_link = f'<a href="tg://user?id={player.id}">{escape(player.full_name)}</a>'
+                try:
+                    winner_notice = await bot.send_message(
+                        chat_id=chat_id,
+                        text=(
+                            f"🏆 Поздравляем, {player_link}! Ты победил!\n"
+                            "Твой комментарий никто не перебил за 6 минут 7 секунд!"
+                        ),
+                        parse_mode=ParseMode.HTML,
+                        reply_to_message_id=message.message_id,
+                        allow_sending_without_reply=True,
+                    )
+                    try:
+                        await bot.pin_chat_message(
+                            chat_id=chat_id,
+                            message_id=winner_notice.message_id,
+                            disable_notification=True,
+                        )
+                    except Exception:
+                        logger.exception("Не удалось закрепить объявление о победителе игры")
+                except Exception:
+                    logger.exception("Не удалось объявить победителя игры «Последний комментарий»")
+            last_comment_game_enabled = False
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        logger.exception("Ошибка таймера игры «Последний комментарий»")
+
+
+# =========================
+# МИШКА ЗА АКТИВНОСТЬ В ЧАТЕ
+# =========================
+chat_activity_enabled = False  # после перезапуска выключено
+CHAT_ACTIVITY_CHANCE = 0.01  # 1% на каждое обычное сообщение
+# Веса подарков, которые разыгрываются после срабатывания 1% активности.
+# Это относительные веса, как и у случайных розыгрышей.
+CHAT_ACTIVITY_GIFTS = [
+    ("teddy", "🧸 Мишка", 99),
+    ("heart", "❤️ Сердце", 99),
+    ("rose", "🌹 Роза", 6),
+    ("mystery", "🎁 Подарок", 6),
+    ("cake", "🎂 Торт", 1),
+    ("bottle", "🍾 Шампанское", 1),
+    ("bouquet", "💐 Букет", 1),
+    ("rocket", "🚀 Ракета", 1),
+    ("ring", "💍 Кольцо", 0.1),
+    ("cup", "🏆 Кубок", 0.1),
+    ("diamond", "💎 Алмаз", 0.1),
+    ("nft", "✨ NFT", 0.0001),
+]
+
+
+@router.message(Command("Start_Chat", ignore_case=True))
+async def start_chat_activity_command(message: Message):
+    global chat_activity_enabled
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    if GAME_CHAT_ID is None:
+        await message.answer("⚠️ Не удалось определить группу обсуждений. Проверь DISCUSSION_GROUP_ID.")
+        return
+    chat_activity_enabled = True
+    await message.answer("🟢 Мишка за активность включён! У каждого обычного сообщения в группе обсуждений шанс получить мишку — 1%.")
+
+
+@router.message(Command("Stop_Chat", ignore_case=True))
+async def stop_chat_activity_command(message: Message):
+    global chat_activity_enabled
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    chat_activity_enabled = False
+    await message.answer("🔴 Мишка за активность выключен.")
+
+
+# =========================
+# СЛУЧАЙНЫЕ ПАДЕНИЯ ПОДАРКОВ В ЧАТЕ
+# =========================
+random_drop_enabled = False  # после перезапуска выключено
+random_drop_task = None
+random_drop_message_id = None
+random_drop_claimed = False
+random_drop_lock = asyncio.Lock()
+RANDOM_DROP_MIN_SECONDS = 30 * 60       # default: 30 minutes
+RANDOM_DROP_MAX_SECONDS = 5 * 60 * 60   # default: 5 hours
+
+
+def get_random_drop_interval_hours():
+    with connect_db() as db:
+        rows = dict(db.execute(
+            "SELECT key, value FROM settings WHERE key IN ('random_drop_min_hours','random_drop_max_hours')"
+        ).fetchall())
+    minimum = max(0.0, min(24.0, float(rows.get("random_drop_min_hours", "0.5"))))
+    maximum = max(minimum, min(24.0, float(rows.get("random_drop_max_hours", "5"))))
+    return minimum, maximum
+
+
+@router.message(Command("random_interval"))
+async def random_interval_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3:
+        await message.answer("Формат: /random_interval 0 24\nУкажи минимум и максимум в часах (от 0 до 24).")
+        return
+    try:
+        minimum, maximum = float(parts[1]), float(parts[2])
+    except ValueError:
+        await message.answer("⛔ Укажи два числа. Например: /random_interval 0 24")
+        return
+    if not (0 <= minimum <= maximum <= 24):
+        await message.answer("⛔ Минимум не может быть меньше 0, максимум — больше 24, минимум не может превышать максимум.")
+        return
+    with connect_db() as db:
+        db.execute("INSERT INTO settings(key,value) VALUES('random_drop_min_hours',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(minimum),))
+        db.execute("INSERT INTO settings(key,value) VALUES('random_drop_max_hours',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(maximum),))
+    log_action(f"Интервал случайных подарков установлен: {minimum:g}–{maximum:g} ч.", actor_id=message.from_user.id)
+    await message.answer(f"✅ Интервал случайных подарков установлен: от {minimum:g} до {maximum:g} часов.")
+
+
+@router.message(Command("random_play"))
+async def random_play_command(message: Message):
+    global random_drop_enabled, random_drop_task
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    if GAME_CHAT_ID is None:
+        await message.answer("⚠️ Не удалось определить группу обсуждений. Проверь DISCUSSION_GROUP_ID.")
+        return
+    random_drop_enabled = True
+    if random_drop_task is None or random_drop_task.done():
+        random_drop_task = asyncio.create_task(random_drop_scheduler())
+    minimum, maximum = get_random_drop_interval_hours()
+    await message.answer(f"🎁 Случайные выпадения включены! Интервал: от {minimum:g} до {maximum:g} часов.")
+
+
+@router.message(Command("random_stop"))
+async def random_stop_command(message: Message):
+    global random_drop_enabled, random_drop_task
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    random_drop_enabled = False
+    if random_drop_task and not random_drop_task.done():
+        random_drop_task.cancel()
+    random_drop_task = None
+    await message.answer("🛑 Случайные выпадения подарков выключены.")
+
+
+async def random_drop_scheduler():
+    global random_drop_message_id, random_drop_claimed
+    try:
+        while random_drop_enabled:
+            minimum, maximum = get_random_drop_interval_hours()
+            low, high = int(minimum * 3600), int(maximum * 3600)
+            await asyncio.sleep(random.randint(max(1, low), max(1, high)))
+            if not random_drop_enabled or GAME_CHAT_ID is None:
+                break
+            if not gifts_enabled():
+                continue
+            # Не запускаем второй дроп, если предыдущий ещё не забрали.
+            if random_drop_message_id is not None and not random_drop_claimed:
+                continue
+            await post_random_drop()
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        logger.exception("Ошибка планировщика случайных подарков")
+
+
+
+
+# Отдельные веса только для случайных розыгрышей (/random_play и /random_now).
+# Это именно веса для random.choices, а не проценты с суммой 100.
+# Список намеренно отделён от GIFTS, чтобы не менять вероятности команды /gift.
+RANDOM_DROP_GIFTS = [
+    ("teddy", "🧸 Мишка", 90),
+    ("heart", "❤️ Сердце", 90),
+    ("rose", "🌹 Роза", 20),
+    ("mystery", "🎁 Подарок", 20),
+    ("cake", "🎂 Торт", 5),
+    ("bottle", "🍾 Шампанское", 5),
+    ("bouquet", "💐 Букет", 5),
+    ("rocket", "🚀 Ракета", 5),
+    ("ring", "💍 Кольцо", 1),
+    ("diamond", "💎 Алмаз", 1),
+    ("cup", "🏆 Кубок", 1),
+    ("nft", "✨ NFT", 0.05),
+]
+
+
+async def post_random_drop():
+    """Немедленно публикует случайный подарок и делает его доступным для первого нажавшего."""
+    global random_drop_message_id, random_drop_claimed
+    if GAME_CHAT_ID is None:
+        raise RuntimeError("Не определена группа обсуждений")
+    if not gifts_enabled():
+        raise RuntimeError("Выдача подарков временно отключена")
+    gift_key, gift_name, _ = random.choices(
+        RANDOM_DROP_GIFTS,
+        weights=[item[2] for item in RANDOM_DROP_GIFTS],
+        k=1,
+    )[0]
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🎁 Забрать", callback_data=f"random_claim:{gift_key}")
+    ]])
+    posted = await bot.send_message(
+        chat_id=GAME_CHAT_ID,
+        text=f"🎁 <b>Выпал: {escape(gift_name)}!</b>\n\nНажми на «Забрать», чтобы его забрать. Кто первый нажмёт — тот и получит подарок!",
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
+    )
+    random_drop_message_id = posted.message_id
+    random_drop_claimed = False
+    return posted
+
+
+@router.message(Command("random_now"))
+async def random_now_command(message: Message):
+    if not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    if GAME_CHAT_ID is None:
+        await message.answer("⚠️ Не удалось определить группу обсуждений. Проверь DISCUSSION_GROUP_ID.")
+        return
+    if not gifts_enabled():
+        await message.answer("Глобальная выдача подарков сейчас отключена.")
+        return
+    if random_drop_message_id is not None and not random_drop_claimed:
+        await message.answer("⚠️ Предыдущий подарок ещё никто не забрал. Дождись победителя, чтобы не было двух активных подарков.")
+        return
+    try:
+        posted = await post_random_drop()
+        await message.answer(f"✅ Случайный подарок сразу опубликован в группе (сообщение {posted.message_id}).")
+    except Exception:
+        logger.exception("Не удалось вручную опубликовать случайный подарок")
+        await message.answer("❌ Не получилось опубликовать подарок. Проверь права бота в группе.")
+
+
+@router.callback_query(lambda query: bool(query.data) and query.data.startswith("random_claim:"))
+async def random_drop_claim_callback(query: CallbackQuery):
+    global random_drop_claimed
+    if not query.from_user or not query.message:
+        await query.answer("Не удалось определить участника.", show_alert=True)
+        return
+    async with random_drop_lock:
+        if query.message.chat.id != GAME_CHAT_ID or query.message.message_id != random_drop_message_id:
+            await query.answer("Этот подарок уже неактуален.", show_alert=True)
+            return
+        if random_drop_claimed:
+            await query.answer("Подарок уже забрали!", show_alert=True)
+            return
+        if not gifts_enabled():
+            await query.answer("Подарки временно недоступны.", show_alert=True)
+            return
+        random_drop_claimed = True
+        gift_key = (query.data or "").split(":", 1)[1]
+        gift = next((item for item in RANDOM_DROP_GIFTS if item[0] == gift_key), None)
+        gift_name = gift[1] if gift else "подарок"
+        user = query.from_user
+        with connect_db() as db:
+            db.execute("INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",(user.id,gift_key,gift_name))
+        if user.username:
+            user_link = f'<a href="https://t.me/{escape(user.username, quote=True)}">{escape(user.full_name)}</a>'
+        else:
+            user_link = f'<a href="tg://user?id={user.id}">{escape(user.full_name)}</a>'
+        await query.message.edit_text(
+            f"🎁 <b>{escape(gift_name)} забрал(а):</b> {user_link}\n\n📌 Администратор, выдай подарок этому участнику вручную.",
+            parse_mode=ParseMode.HTML,
+        )
+        try:
+            await bot.pin_chat_message(
+                chat_id=query.message.chat.id,
+                message_id=query.message.message_id,
+                disable_notification=True,
+            )
+        except Exception:
+            logger.exception("Не удалось закрепить сообщение о победителе случайного подарка")
+        await query.answer("🎉 Подарок твой! Сообщение закреплено для администратора.")
+
+
+
+
+# =========================
+# TIKTOK: ролики по ссылкам
+# =========================
+def tiktok_keyboard(video_id: int, chat_id: int, likes: int, votes: int):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"❤️ Лайкнуть ({likes})", callback_data=f"tt_like:{video_id}"),
+         InlineKeyboardButton(text=f"⏭ Листнуть ({votes}/3)", callback_data=f"tt_skip:{chat_id}:{video_id}")]
+    ])
+
+
+def valid_video_url(url: str) -> bool:
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url)
+        host = (parsed.netloc or "").lower().split(":")[0]
+        return parsed.scheme in ("http", "https") and (host == "tiktok.com" or host.endswith(".tiktok.com") or host in ("vm.tiktok.com", "vt.tiktok.com"))
+    except Exception:
+        return False
+
+
+async def send_tiktok_video(chat_id: int, exclude_id=None):
+    with connect_db() as db:
+        rows = db.execute("SELECT id, url FROM tiktok_videos WHERE active=1").fetchall()
+        if not rows:
+            return None
+        choices = [r for r in rows if r[0] != exclude_id] or rows
+        video_id, url = random.choice(choices)
+        likes = db.execute("SELECT COUNT(*) FROM tiktok_likes WHERE video_id=?", (video_id,)).fetchone()[0]
+        db.execute("DELETE FROM tiktok_votes WHERE chat_id=?", (chat_id,))
+
+    caption = "🎬 <b>TikTok • случайный ролик</b>\n\n❤️ Лайки сохраняются в /tiktoklike.\n⏭ Для смены видео нужно 3 голоса."
+    keyboard = tiktok_keyboard(video_id, chat_id, likes, 0)
+    sent = None
+    temp_path = None
+    # Пытаемся скачать настоящий MP4 через yt-dlp. Если TikTok не отдаёт файл,
+    # превышен лимит размера или пакет не установлен — отправляем рабочую ссылку.
+    try:
+        import tempfile
+        from pathlib import Path
+        import yt_dlp
+        temp_dir = tempfile.mkdtemp(prefix="tiktok_")
+        temp_path = os.path.join(temp_dir, "video.%(ext)s")
+        options = {
+            "outtmpl": temp_path,
+            "format": "best[ext=mp4][filesize<48000000]/best[filesize<48000000]/best",
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "socket_timeout": 15,
+            "retries": 1,
+        }
+        def download_video():
+            with yt_dlp.YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=True)
+                return ydl.prepare_filename(info)
+        downloaded = await asyncio.wait_for(asyncio.to_thread(download_video), timeout=45)
+        if downloaded and os.path.isfile(downloaded) and os.path.getsize(downloaded) < 49_000_000:
+            sent = await bot.send_video(chat_id, FSInputFile(downloaded), caption=caption,
+                                        parse_mode=ParseMode.HTML, reply_markup=keyboard)
+    except Exception as exc:
+        logger.warning("Не удалось скачать TikTok-видео, отправляю ссылку: %s", exc)
+    finally:
+        if temp_path:
+            try:
+                import glob, shutil
+                for item in glob.glob(os.path.join(os.path.dirname(temp_path), "*")):
+                    try: os.remove(item)
+                    except OSError: pass
+                shutil.rmtree(os.path.dirname(temp_path), ignore_errors=True)
+            except Exception:
+                pass
+
+    if sent is None:
+        text = f"{caption}\n\n{escape(url)}\n\n<i>Если видео не загрузилось прямо в Telegram, нажми на ссылку.</i>"
+        sent = await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML,
+                                      reply_markup=keyboard,
+                                      link_preview_options=__import__('aiogram.types', fromlist=['LinkPreviewOptions']).LinkPreviewOptions(is_disabled=False))
+    with connect_db() as db:
+        db.execute("INSERT INTO tiktok_sessions(chat_id, video_id, message_id, opened_at) VALUES(?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(chat_id) DO UPDATE SET video_id=excluded.video_id, message_id=excluded.message_id, opened_at=CURRENT_TIMESTAMP",
+                   (chat_id, video_id, sent.message_id))
+    return video_id
+
+@router.message(Command("tiktokadd"))
+async def tiktok_add_command(message: Message):
+    if not is_moderator(message.from_user.id):
+        await message.answer("⛔ Добавлять ролики могут только администраторы и модераторы.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) != 2 or not valid_video_url(parts[1].strip()):
+        await message.answer("Пришли ссылку на TikTok так:\n/tiktokadd https://www.tiktok.com/@user/video/123")
+        return
+    url = parts[1].strip()
+    with connect_db() as db:
+        try:
+            db.execute("INSERT INTO tiktok_videos(url, added_by) VALUES(?,?)", (url, message.from_user.id))
+        except sqlite3.IntegrityError:
+            await message.answer("Эта ссылка уже есть в коллекции.")
+            return
+        count = db.execute("SELECT COUNT(*) FROM tiktok_videos WHERE active=1").fetchone()[0]
+    await message.answer(f"✅ Ролик добавлен в коллекцию! Всего роликов: {count}.")
+
+
+@router.message(Command("tiktok"))
+async def tiktok_command(message: Message):
+    with connect_db() as db:
+        count = db.execute("SELECT COUNT(*) FROM tiktok_videos WHERE active=1").fetchone()[0]
+    if not count:
+        await message.answer("🎬 Коллекция TikTok пока пуста. Администратор или модератор может добавить ролик командой:\n/tiktokadd ссылка")
+        return
+    try:
+        await send_tiktok_video(message.chat.id)
+    except Exception:
+        logger.exception("Ошибка отправки TikTok-ссылки")
+        await message.answer("Не удалось отправить ролик. Попробуйте ещё раз.")
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("tt_like:"))
+async def tiktok_like_callback(query: CallbackQuery):
+    try:
+        video_id = int(query.data.split(":", 1)[1])
+    except (ValueError, IndexError):
+        await query.answer("Некорректный ролик.", show_alert=True); return
+    with connect_db() as db:
+        exists = db.execute("SELECT 1 FROM tiktok_videos WHERE id=? AND active=1", (video_id,)).fetchone()
+        if not exists:
+            await query.answer("Ролик больше недоступен.", show_alert=True); return
+        before = db.total_changes
+        db.execute("INSERT OR IGNORE INTO tiktok_likes(user_id, video_id) VALUES(?,?)", (query.from_user.id, video_id))
+        added = db.total_changes > before
+        likes = db.execute("SELECT COUNT(*) FROM tiktok_likes WHERE video_id=?", (video_id,)).fetchone()[0]
+        session = db.execute("SELECT chat_id, message_id FROM tiktok_sessions WHERE video_id=? ORDER BY opened_at DESC LIMIT 1", (video_id,)).fetchone()
+    if added and session and query.message:
+        try:
+            await query.message.edit_reply_markup(reply_markup=tiktok_keyboard(video_id, session[0], likes, 0))
+        except Exception:
+            pass
+    await query.answer("❤️ Добавлено в избранное!" if added else "Ты уже лайкнул этот ролик.", show_alert=False)
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("tt_skip:"))
+async def tiktok_skip_callback(query: CallbackQuery):
+    try:
+        _, chat_raw, video_raw = query.data.split(":")
+        chat_id, video_id = int(chat_raw), int(video_raw)
+    except (ValueError, IndexError):
+        await query.answer("Некорректные данные."); return
+    if not query.message or query.message.chat.id != chat_id:
+        await query.answer("Эта кнопка не для этого чата.", show_alert=True); return
+    with connect_db() as db:
+        session = db.execute("SELECT video_id, message_id FROM tiktok_sessions WHERE chat_id=?", (chat_id,)).fetchone()
+        if not session or session[0] != video_id or session[1] != query.message.message_id:
+            await query.answer("Это видео уже сменилось.", show_alert=True); return
+        before = db.total_changes
+        db.execute("INSERT OR IGNORE INTO tiktok_votes(chat_id, video_id, user_id) VALUES(?,?,?)", (chat_id, video_id, query.from_user.id))
+        added = db.total_changes > before
+        votes = db.execute("SELECT COUNT(*) FROM tiktok_votes WHERE chat_id=? AND video_id=?", (chat_id, video_id)).fetchone()[0]
+        likes = db.execute("SELECT COUNT(*) FROM tiktok_likes WHERE video_id=?", (video_id,)).fetchone()[0]
+    if not added:
+        await query.answer("Ты уже голосовал за это видео."); return
+    if votes < 3:
+        try:
+            await query.message.edit_reply_markup(reply_markup=tiktok_keyboard(video_id, chat_id, likes, votes))
+        except Exception:
+            pass
+        await query.answer(f"Голос принят: {votes}/3")
+        return
+    await query.answer("Набрано 3 голоса! Загружаю следующее видео.")
+    try:
+        await bot.delete_message(chat_id=chat_id, message_id=query.message.message_id)
+    except Exception:
+        pass
+    try:
+        await send_tiktok_video(chat_id, exclude_id=video_id)
+    except Exception:
+        logger.exception("Не удалось переключить TikTok-видео")
+        await bot.send_message(chat_id, "Не удалось загрузить следующий ролик. Попробуйте /tiktok.")
+
+
+@router.message(Command("tiktoklike"))
+async def tiktok_likes_command(message: Message):
+    with connect_db() as db:
+        rows = db.execute("SELECT v.url, l.liked_at FROM tiktok_likes l JOIN tiktok_videos v ON v.id=l.video_id WHERE l.user_id=? ORDER BY l.liked_at DESC LIMIT 20", (message.from_user.id,)).fetchall()
+    if not rows:
+        await message.answer("❤️ У тебя пока нет сохранённых роликов. Лайкни видео в /tiktok!")
+        return
+    lines = ["❤️ <b>Твои лайкнутые TikTok-видео</b>", ""]
+    lines.extend(f"{i}. {escape(url)}" for i, (url, _) in enumerate(rows, 1))
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
+
+
+MOSCOW_TZ = ZoneInfo("Europe/Moscow")
+
+def record_chat_activity(chat_id,user_id,username):
+    now=datetime.now(MOSCOW_TZ); day=now.date().isoformat()
+    week=(now.date()-timedelta(days=now.weekday())).isoformat(); month=now.strftime("%Y-%m")
+    with connect_db() as db:
+        db.execute("""INSERT INTO chat_activity(chat_id,user_id,username,day_key,day_count,week_key,week_count,month_key,month_count,all_count)
+        VALUES(?,?,?, ?,1, ?,1, ?,1,1) ON CONFLICT(chat_id,user_id) DO UPDATE SET username=excluded.username,
+        day_count=CASE WHEN chat_activity.day_key=excluded.day_key THEN chat_activity.day_count+1 ELSE 1 END,
+        day_key=excluded.day_key,
+        week_count=CASE WHEN chat_activity.week_key=excluded.week_key THEN chat_activity.week_count+1 ELSE 1 END,
+        week_key=excluded.week_key,
+        month_count=CASE WHEN chat_activity.month_key=excluded.month_key THEN chat_activity.month_count+1 ELSE 1 END,
+        month_key=excluded.month_key,all_count=chat_activity.all_count+1""",
+        (chat_id,user_id,username,day,week,month))
+
+@router.message(Command("top_activity"))
+@router.message(Command("top_day"))
+@router.message(Command("top_week"))
+@router.message(Command("top_month"))
+@router.message(Command("top_all"))
+@router.message(Command("top"))
+async def top_activity_command(message: Message):
+    if message.chat.type not in ("group","supergroup"):
+        await message.answer("Топ общения можно посмотреть только внутри группы."); return
+    parts=(message.text or "").split()
+    command=(parts[0].split("@")[0].lower() if parts else "/top")
+    aliases={" /top_day":"day","/top_day":"day","/top_week":"week","/top_month":"month","/top_all":"all"}
+    period=aliases.get(command, parts[1].lower() if len(parts)>1 else "week")
+    now=datetime.now(MOSCOW_TZ).date()
+    config={"day":("day_key","day_count",now.isoformat(),"сегодня"),
+            "week":("week_key","week_count",(now-timedelta(days=now.weekday())).isoformat(),"за неделю"),
+            "month":("month_key","month_count",now.strftime("%Y-%m"),"за месяц"),
+            "all":(None,"all_count",None,"за всё время")}
+    if period not in config:
+        await message.answer("Выбери период: /top day, /top week, /top month или /top all."); return
+    key_col,count_col,key,label=config[period]
+    with connect_db() as db:
+        if key_col:
+            rows=db.execute(f"SELECT user_id,{count_col} FROM chat_activity WHERE chat_id=? AND {key_col}=? ORDER BY {count_col} DESC,user_id LIMIT 10",(message.chat.id,key)).fetchall()
+        else:
+            rows=db.execute(f"SELECT user_id,{count_col} FROM chat_activity WHERE chat_id=? ORDER BY {count_col} DESC,user_id LIMIT 10",(message.chat.id,)).fetchall()
+    lines=[f"💬 <b>Топ активности этого чата — {label}</b>"]
+    if not rows: lines.append("Пока сообщений нет.")
+    for i,(uid,count) in enumerate(rows,1):
+        try:
+            member=await bot.get_chat_member(message.chat.id,uid)
+            person=member.user
+            display=(f"@{escape(person.username)}" if person.username else escape(person.full_name))
+        except Exception:
+            with connect_db() as db:
+                cached=db.execute("SELECT username FROM users WHERE user_id=?",(uid,)).fetchone()
+            display=("@"+escape(cached[0]) if cached and cached[0] else "Участник чата")
+        lines.append(f"{i}. {display} — <b>{count}</b> сообщ.")
+    lines.append("\nПериоды считаются по московскому времени. У каждой группы свой рейтинг.")
+    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
+
+@router.message(Command("top_global"))
+async def global_top_command(message: Message):
+    with connect_db() as db:
+        spent=db.execute("SELECT u.user_id,u.username,COUNT(r.id) FROM users u LEFT JOIN roulette_attempts r ON r.user_id=u.user_id GROUP BY u.user_id ORDER BY COUNT(r.id) DESC LIMIT 5").fetchall()
+        invited=db.execute("""SELECT inviter_id,COUNT(DISTINCT invited_id) FROM (
+        SELECT inviter_id,referred_id invited_id FROM referrals UNION ALL
+        SELECT inviter_id,invited_id FROM chat_invites) GROUP BY inviter_id ORDER BY COUNT(DISTINCT invited_id) DESC LIMIT 5""").fetchall()
+        wins=db.execute("SELECT user_id,gift_name FROM wins UNION ALL SELECT user_id,gift_name FROM mystery_wins").fetchall()
+        names=dict(db.execute("SELECT user_id,username FROM users").fetchall())
+    def who(uid):
+        return "@"+escape(names[uid]) if names.get(uid) else f"ID {uid}"
+    spent_lines=[f"{i}. {('@'+escape(u)) if u else f'ID {uid}'} — {n}" for i,(uid,u,n) in enumerate(spent,1)]
+    invite_lines=[f"{i}. {who(uid)} — {n}" for i,(uid,n) in enumerate(invited,1)]
+    counts={}; gifts={}
+    for uid,name in wins:
+        counts[uid]=counts.get(uid,0)+1; gifts.setdefault(uid,{})[name]=gifts.setdefault(uid,{}).get(name,0)+1
+    win_lines=[]
+    for i,(uid,n) in enumerate(sorted(counts.items(),key=lambda x:(-x[1],x[0]))[:5],1):
+        detail=", ".join(f"{escape(k)} ×{v}" for k,v in sorted(gifts[uid].items(),key=lambda x:-x[1]))
+        win_lines.append(f"{i}. {who(uid)} — <b>{n}</b>\n   {detail}")
+    lines=["🏆 <b>Общие топы Gift Chance Bot</b>","","🎟️ <b>Больше всего билетов потрачено</b>"]+spent_lines+["","👥 <b>Больше всего людей приглашено</b>"]+invite_lines+["","🎁 <b>Больше всего подарков выиграно</b>"]+(win_lines or ["Пока выигрышей нет."])
+    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
 
 @router.message(Command("chatinvite"))
 async def chat_invite_command(message: Message):
