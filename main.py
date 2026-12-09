@@ -957,7 +957,7 @@ def is_target_channel(chat):
 
 
 @router.chat_member()
-async def track_member_join(event: ChatMemberUpdated):
+async def track_referral(event: ChatMemberUpdated):
     """Единая точка обработки вступлений: Telegram передаёт chat_member только одному обработчику."""
     if is_active_member(event.old_chat_member) or not is_active_member(event.new_chat_member):
         return
