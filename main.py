@@ -958,38 +958,74 @@ def is_target_channel(chat):
 
 @router.chat_member()
 async def track_referral(event: ChatMemberUpdated):
-    if not is_target_channel(event.chat):
-        return
+    """Единая точка обработки вступлений: Telegram передаёт chat_member только одному обработчику."""
     if is_active_member(event.old_chat_member) or not is_active_member(event.new_chat_member):
         return
-    invited_user = event.new_chat_member.user
-    if invited_user.is_bot or not event.invite_link:
+    joined = event.new_chat_member.user
+    if joined.is_bot:
         return
-    used_link = event.invite_link.invite_link
-    with connect_db() as db:
-        row = db.execute("SELECT inviter_id FROM invite_links WHERE link = ?", (used_link,)).fetchone()
+    if is_target_channel(event.chat):
+        if not event.invite_link:
+            return
+        with connect_db() as db:
+            row = db.execute("SELECT inviter_id FROM invite_links WHERE link = ?",
+                             (event.invite_link.invite_link,)).fetchone()
         if not row:
             return
         inviter_id = row[0]
-        if inviter_id == invited_user.id:
-            security_event(inviter_id, "self_referral_link", 25, f"попытка засчитать собственную ссылку; user={invited_user.id}")
+        if inviter_id == joined.id:
+            security_event(inviter_id, "self_referral_link", 25,
+                           f"попытка засчитать собственную ссылку; user={joined.id}")
             return
-        # Реферал засчитывается как обычно, но аномальная скорость отмечается для ручной проверки.
-        cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
-        recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?", (inviter_id, cutoff)).fetchone()[0]
-        total = credit_referral(db, invited_user.id, inviter_id)
+        with connect_db() as db:
+            cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
+            recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
+                                (inviter_id, cutoff)).fetchone()[0]
+            total = credit_referral(db, joined.id, inviter_id)
         if total is None:
+            logger.info("Повторное приглашение: invited=%s inviter=%s", joined.id, inviter_id)
             return
+        await finish_referral_reward(joined, inviter_id, total, recent)
+        if GAME_CHAT_ID is not None:
+            await send_group_invite_notice(GAME_CHAT_ID, inviter_id, joined)
+        return
+    if event.chat.type not in ("group", "supergroup"):
+        return
+    inviter_id = None
+    if event.invite_link:
+        with connect_db() as db:
+            row = db.execute("SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=?",
+                             (event.chat.id, event.invite_link.invite_link)).fetchone()
+        if row:
+            inviter_id = row[0]
+    elif event.from_user and event.from_user.id != joined.id and not event.from_user.is_bot:
+        inviter_id = event.from_user.id
+    if not inviter_id or inviter_id == joined.id:
+        return
+    with connect_db() as db:
+        inserted = db.execute(
+            "INSERT OR IGNORE INTO chat_invites(chat_id,inviter_id,invited_id,joined_at) VALUES(?,?,?,?)",
+            (event.chat.id, inviter_id, joined.id, utc_timestamp_string())).rowcount
+        cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
+        recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
+                            (inviter_id, cutoff)).fetchone()[0]
+        total = credit_referral(db, joined.id, inviter_id) if inserted else None
+    if total is not None:
+        await finish_referral_reward(joined, inviter_id, total, recent)
+    if inserted:
+        await send_group_invite_notice(event.chat.id, inviter_id, joined)
+
+
+async def finish_referral_reward(joined_user, inviter_id, total, recent):
     referral_quest_done = False
     try:
-        referral_quest_done = complete_daily_quest(inviter_id, 'invite', 1)
+        referral_quest_done = complete_daily_quest(inviter_id, "invite", 1)
     except Exception:
         logger.exception("Не удалось обновить задание за приглашение")
-    log_action("Новый реферал; начислены билеты", actor_id=invited_user.id, target_id=inviter_id)
+    log_action("Новый реферал; начислен билет", actor_id=joined_user.id, target_id=inviter_id)
     if recent >= 4:
-        security_event(inviter_id, "referral_velocity", 20, f"{recent + 1} рефералов за последние 10 минут")
-    # Один и тот же пригласивший, получающий необычно много быстрых вступлений,
-    # отмечается для проверки; автоматического бана по одному сигналу нет.
+        security_event(inviter_id, "referral_velocity", 20,
+                       f"{recent + 1} рефералов за последние 10 минут")
     try:
         await bot.send_message(
             inviter_id,
@@ -997,12 +1033,24 @@ async def track_referral(event: ChatMemberUpdated):
             f"🎟️ Билет за приглашение начислен. Билетов сейчас: {get_ticket_count(inviter_id)}\n"
             + ("🎯 За задание /quests дополнительно начислено 2 билета!\n" if referral_quest_done else "")
             + f"👥 Всего приглашено: {total}\n"
-            f"🎫 Билетов сейчас: {get_ticket_count(inviter_id)}\n\n"
             "Испытай удачу командой /gift.",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML)
     except Exception:
-        logger.info("Не удалось отправить уведомление о реферале пользователю %s", inviter_id)
+        logger.exception("Не удалось отправить личное уведомление о приглашении пользователю %s",
+                         inviter_id)
+
+
+async def send_group_invite_notice(chat_id, inviter_id, joined_user):
+    with connect_db() as db:
+        row = db.execute("SELECT username FROM users WHERE user_id=?", (inviter_id,)).fetchone()
+    inviter_name = "@" + row[0] if row and row[0] else None
+    inviter_label = escape(inviter_name or f"ID {inviter_id}")
+    try:
+        await bot.send_message(
+            chat_id,
+            f"🎉 {inviter_label} пригласил(а) {escape(joined_user.full_name)}! Добро пожаловать!")
+    except Exception:
+        logger.exception("Не удалось опубликовать уведомление о приглашении в чате %s", chat_id)
 
 
 # =========================
@@ -2776,36 +2824,6 @@ async def chat_invite_command(message: Message):
         with connect_db() as db:
             db.execute("INSERT OR REPLACE INTO chat_invite_links(chat_id,inviter_id,link) VALUES(?,?,?)",(message.chat.id,user.id,link))
     await message.answer(f"🔗 Твоя личная ссылка для этого чата:\n{escape(link)}")
-
-@router.chat_member()
-async def track_group_invite(event: ChatMemberUpdated):
-    if event.chat.type not in ("group","supergroup") or is_active_member(event.old_chat_member) or not is_active_member(event.new_chat_member): return
-    joined=event.new_chat_member.user
-    if joined.is_bot: return
-    inviter=None
-    if event.invite_link:
-        with connect_db() as db:
-            row=db.execute("SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=?",(event.chat.id,event.invite_link.invite_link)).fetchone()
-        if row: inviter=row[0]
-    elif event.from_user and event.from_user.id!=joined.id and not event.from_user.is_bot:
-        inviter=event.from_user.id
-    if not inviter or inviter==joined.id: return
-    with connect_db() as db:
-        cur=db.execute("INSERT OR IGNORE INTO chat_invites(chat_id,inviter_id,invited_id,joined_at) VALUES(?,?,?,?)",(event.chat.id,inviter,joined.id,utc_timestamp_string()))
-    if cur.rowcount:
-        inviter_name = None
-        if event.invite_link and event.invite_link.creator.id == inviter:
-            inviter_name = event.invite_link.creator.full_name
-        elif event.from_user and event.from_user.id == inviter:
-            inviter_name = event.from_user.full_name
-        else:
-            with connect_db() as db:
-                row = db.execute("SELECT username FROM users WHERE user_id=?", (inviter,)).fetchone()
-            inviter_name = "@" + row[0] if row and row[0] else None
-        inviter_label = escape(inviter_name or f"ID {inviter}")
-        try:
-            await bot.send_message(event.chat.id,f"🎉 {inviter_label} пригласил(а) {escape(joined.full_name)}! Добро пожаловать!")
-        except Exception: logger.exception("Не удалось опубликовать приглашение в группе")
 
 @router.message()
 async def last_comment_game_handler(message: Message):
