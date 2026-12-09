@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#100b20">
+  <title>Gift Chance — Рулетка</title>
+  <link rel="stylesheet" href="/roulette/assets/style.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand-mark">GC</div>
+      <div><p class="eyebrow">GIFT CHANCE</p><h1>Рулетка подарков</h1></div>
+      <div class="ticket-pill"><span>🎟️</span><strong id="tickets">—</strong></div>
+    </header>
+
+    <section class="intro">
+      <p class="eyebrow">ТВОЙ ШАНС</p>
+      <h2>Испытай удачу</h2>
+      <p>Одна прокрутка — один билет. Результат определяется сервером до начала анимации.</p>
+    </section>
+
+    <section class="wheel-section">
+      <div class="pointer"></div>
+      <div class="wheel-wrap">
+        <div class="wheel" id="wheel">
+          <div class="sector-labels">
+            <span>🎁</span><span>МИМО</span><span>МИМО</span><span>МИМО</span><span>МИМО</span>
+            <span>МИМО</span><span>МИМО</span><span>МИМО</span><span>МИМО</span><span>🎁</span>
+          </div>
+          <div class="wheel-center">GC</div>
+        </div>
+      </div>
+      <div class="chance-row"><span>Шанс выигрыша</span><strong id="chance">20%</strong></div>
+    </section>
+
+    <button class="spin-button" id="spin" disabled>ЗАГРУЗКА…</button>
+    <p class="hint" id="status">Подключаем рулетку…</p>
+
+    <section class="result hidden" id="result">
+      <div class="result-icon" id="resultIcon">🎁</div>
+      <h2 id="resultTitle">Результат</h2>
+      <p id="resultText"></p>
+    </section>
+
+    <section class="history-section">
+      <div class="section-heading"><h2>История попыток</h2><span>ПОСЛЕДНИЕ 15</span></div>
+      <div id="history" class="history-list"><p class="empty">История пока пуста</p></div>
+    </section>
+    <footer>GIFT CHANCE <span>•</span> Удачи в игре</footer>
+  </main>
+  <script src="/roulette/assets/app.js"></script>
+</body>
+</html>

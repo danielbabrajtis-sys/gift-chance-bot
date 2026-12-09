@@ -5,6 +5,7 @@ import asyncio
 import logging
 import math
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from html import escape
 
 from aiogram import Bot, Dispatcher, Router, F
@@ -16,7 +17,7 @@ from aiogram.types import Message, ChatMemberUpdated, FSInputFile, InlineKeyboar
 from aiogram.enums import ChatMemberStatus, ParseMode
 from aiogram.types import WebAppInfo
 from aiohttp import web
-import hmac, hashlib, json, time, urllib.parse
+import hmac, hashlib, json, time, urllib.parse, re
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -30,7 +31,28 @@ ADMIN_ID = int(os.environ["ADMIN_ID"])  # Старый администрато�
 OWNER_ID = int(os.getenv("OWNER_ID", str(ADMIN_ID)))  # Добавь ID основного аккаунта в Secrets
 DISCUSSION_GROUP_ID = os.getenv("DISCUSSION_GROUP_ID")
 GAME_CHAT_ID = None  # ID привязанной группы обсуждений, определяется при запуске
-DB_NAME = "gift_chance.db"
+LEGACY_DB_NAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gift_chance.db")
+if os.getenv("DB_PATH"):
+    DB_NAME = os.environ["DB_PATH"]
+elif os.path.isdir("/data"):
+    DB_NAME = "/data/gift_chance.db"
+else:
+    DB_NAME = LEGACY_DB_NAME
+
+
+def migrate_database_to_persistent_storage():
+    """Copy the bundled legacy SQLite database once, without overwriting existing volume data."""
+    if DB_NAME == LEGACY_DB_NAME or os.path.exists(DB_NAME):
+        return
+    os.makedirs(os.path.dirname(DB_NAME) or ".", exist_ok=True)
+    if os.path.isfile(LEGACY_DB_NAME):
+        with sqlite3.connect(LEGACY_DB_NAME, timeout=30) as source:
+            with sqlite3.connect(DB_NAME, timeout=30) as destination:
+                source.backup(destination)
+        logger.info("SQLite database copied to persistent storage: %s", DB_NAME)
+    else:
+        logger.warning("No legacy SQLite database found at %s; a new database will be initialized", LEGACY_DB_NAME)
+
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
@@ -56,7 +78,8 @@ GIFTS = [
     ("nft", "✨ NFT", 1, True),
 ]
 
-GIFT_PROBABILITY = 0.25
+GIFT_PROBABILITY = 0.20
+MYSTERY_WIN_PROBABILITY = 0.01
 BOOST_COMMON_PERCENT = 0.01
 BOOST_RARE_PERCENT = 0.02
 BOOST_NFT_PERCENT = 0.10
@@ -186,8 +209,8 @@ def init_db():
                 INSERT OR IGNORE INTO gifts (gift_key, name, weight, rare)
                 VALUES (?, ?, ?, ?)
             """, (key, name, weight, int(rare)))
-            db.execute("UPDATE gifts SET name = ?, rare = ? WHERE gift_key = ?",
-                       (name, int(rare), key))
+            db.execute("UPDATE gifts SET name = ? WHERE gift_key = ?",
+                       (name, key))
 
         db.execute("""
             INSERT OR IGNORE INTO settings (key, value)
@@ -220,7 +243,27 @@ def init_db():
             CREATE TABLE IF NOT EXISTS tiktok_likes (user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, liked_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id, video_id));
             CREATE TABLE IF NOT EXISTS tiktok_sessions (chat_id INTEGER PRIMARY KEY, video_id INTEGER NOT NULL, message_id INTEGER NOT NULL, opened_at TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE IF NOT EXISTS tiktok_votes (chat_id INTEGER NOT NULL, video_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(chat_id, video_id, user_id));
+            CREATE TABLE IF NOT EXISTS chat_activity (
+                chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, username TEXT,
+                day_key TEXT NOT NULL, day_count INTEGER NOT NULL DEFAULT 0,
+                week_key TEXT NOT NULL, week_count INTEGER NOT NULL DEFAULT 0,
+                month_key TEXT NOT NULL, month_count INTEGER NOT NULL DEFAULT 0,
+                all_count INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(chat_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS chat_invite_links (
+                chat_id INTEGER NOT NULL, inviter_id INTEGER NOT NULL, link TEXT NOT NULL UNIQUE,
+                PRIMARY KEY(chat_id,inviter_id)
+            );
+            CREATE TABLE IF NOT EXISTS chat_invites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+                inviter_id INTEGER NOT NULL, invited_id INTEGER NOT NULL,
+                joined_at TEXT NOT NULL, UNIQUE(chat_id,invited_id)
+            );
         """)
+        db.execute("CREATE INDEX IF NOT EXISTS chat_activity_day ON chat_activity(chat_id,day_key,day_count)")
+        db.execute("CREATE INDEX IF NOT EXISTS chat_activity_week ON chat_activity(chat_id,week_key,week_count)")
+        db.execute("CREATE INDEX IF NOT EXISTS chat_activity_month ON chat_activity(chat_id,month_key,month_count)")
 
 
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_inventory (user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, gift_key))")
@@ -229,6 +272,15 @@ def init_db():
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('enabled','1')")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('losses_only','0')")
+        db.execute("""CREATE TABLE IF NOT EXISTS roulette_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            won INTEGER NOT NULL DEFAULT 0,
+            gift_key TEXT,
+            gift_name TEXT,
+            created_at TEXT NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS roulette_attempts_user_recent ON roulette_attempts(user_id, id DESC)")
 
 def register_user(user_id, username):
     with connect_db() as db:
@@ -320,7 +372,8 @@ def get_bonus_percent():
 
 
 def get_bonus_multiplier():
-    return get_bonus_percent() / LEGACY_BONUS_REFERENCE_PERCENT
+    # Legacy database values remain for compatibility; percentage bonuses are disabled.
+    return 1.0
 
 
 def get_gift_boost_percent(gift_key, is_rare, active_referrals, bonus_multiplier=1.0):
@@ -330,7 +383,8 @@ def get_gift_boost_percent(gift_key, is_rare, active_referrals, bonus_multiplier
         rate = BOOST_RARE_PERCENT
     else:
         rate = BOOST_COMMON_PERCENT
-    return active_referrals * rate * bonus_multiplier
+    # Referrals grant tickets only; they no longer improve gift odds.
+    return 0.0
 
 
 def gifts_enabled():
@@ -347,7 +401,11 @@ def set_gifts_enabled(enabled, actor_id=None):
 
 
 def should_award_gift(random_value):
-    return gifts_enabled() and random_value < GIFT_PROBABILITY
+    return random_value < GIFT_PROBABILITY and gifts_enabled()
+
+
+def should_award_mystery(random_value):
+    return random_value < MYSTERY_WIN_PROBABILITY and gifts_enabled()
 
 
 def normalize_gift_weights(gifts):
@@ -765,79 +823,31 @@ async def case_resolve(message: Message):
 async def case_reject(message: Message):
     await resolve_case(message, False)
 
-START_TEXT = """🎁 <b>GIFT CHANCE BOT — РОЗЫГРЫШ ПОДАРКОВ</b>
+START_TEXT = """🎁 <b>GIFT CHANCE BOT</b>
 
-Добро пожаловать! Здесь ты можешь испытать удачу и выиграть Telegram-подарок. Перед участием прочитай инструкцию — в ней объяснены правила, билеты и бонусы.
+Добро пожаловать! Здесь можно получать билеты, участвовать в розыгрышах и выигрывать подарки.
 
-🎲 <b>Как работает розыгрыш?</b>
-Каждая попытка по команде /gift расходует один билет.
+🎟️ <b>Как получить билеты?</b>
+Приглашай новых участников по своей ссылке /invite. За каждого нового участника начисляется билет. Во время X2 — два билета.
 
-• <b>75%</b> — в этот раз ничего не выпадет.
-• <b>25%</b> — ты выиграешь один из подарков из списка.
+🎡 <b>Рулетка</b>
+Одна прокрутка стоит один билет. Шанс получить подарок — 20%, шанс остаться без подарка — 80%.
 
-Реферальные бонусы не меняют эти 75% и 25%. Они немного увеличивают относительный вес подарков только внутри розыгрыша, когда подарок уже выпал.
+🎁 <b>Mystery Box</b>
+Одна бесплатная попытка каждый день. Шанс получить подарок — 1%.
 
-🎟️ <b>Как получить билет?</b>
-Пригласи нового участника по своей личной ссылке из команды /invite. Когда новый человек вступит в наш канал именно по твоей ссылке, ты получишь один билет. Повторные вступления не дают дополнительные билеты, а самому себе приглашение засчитать нельзя.
+🔥 <b>Стрики</b>
+Сохраняй серию активности и следи за своим рекордом командой /streak.
 
-🎁 <b>Какие подарки бывают?</b>
-🧸 Мишка
-❤️ Сердце
-🌹 Роза
-🎁 Сюрприз
-💍 Золотое кольцо
-💎 Бриллиант
-💐 Букет цветов
-🎂 Торт
-✨ NFT-подарок
+👤 <b>Профиль и история</b>
+/profile — твой профиль и статистика
+/stats — билеты и приглашения
+/invite — личная ссылка для друзей
+/gifts — список подарков и их веса
 
-У разных подарков разные базовые веса, поэтому шанс каждого подарка отличается. Посмотреть актуальные шансы с учётом своих бонусов можно командой /gifts.
+📢 Выигрыши публикуются в привязанном чате обсуждений. Настоящие Telegram-подарки выдаются владельцем вручную.
 
-👥 <b>Реферальные бонусы</b>
-За каждого приглашённого участника начисляется временный бонус к весам подарков:
-• обычные подарки: +0,01% за активного приглашённого;
-• редкие подарки: +0,02% за активного приглашённого;
-• NFT-подарок: +0,10% за активного приглашённого.
-
-Бонус от каждого приглашённого действует <b>48 часов</b> с момента начисления. После этого он перестаёт учитываться в бонусе, но сам приглашённый остаётся в общей статистике. Бонусы не означают прибавку в процентных пунктах к общему шансу выиграть любой подарок.
-
-📢 <b>Где появляются выигрыши?</b>
-Сообщения о выигрышах бот отправляет в привязанный к каналу чат обсуждений и пытается закрепить их там. В основной канал сообщения о выигрышах не публикуются. Если чат обсуждений не настроен или у бота нет нужных прав, публикация может не состояться.
-
-📋 <b>Команды участника</b>
-/start — открыть эту инструкцию
-/invite — получить личную ссылку и приглашать друзей
-/gift — потратить билет и испытать удачу
-/stats — посмотреть свои билеты, приглашения и бонусы
-/gifts — посмотреть актуальные шансы выпадения подарков
-
-🚀 <b>Большое обновление уже доступно</b>
-
-🏆 /season_top — топ сезона на 30 дней
-🎯 /quests — ежедневные задания и награды
-🔥 /streak — серия активности и награды за 3, 7, 14 и 30 дней
-🎁 /mystery — тайный подарок (одна бесплатная попытка в день)
-👤 /profile — твой профиль, билеты, приглашения и статистика
-✨ /mybonus — активные бонусы за топ дня и недели
-🏆 /top_day и /top_week — лидеры по приглашениям
-
-🏅 <b>Как попасть в топ-1, топ-2 и топ-3?</b>
-• <b>Топ дня</b> — приглашай новых людей по своей ссылке /invite. Учитываются подтверждённые приглашения за текущий день. Посмотреть таблицу: /top_day.
-• <b>Топ недели</b> — те же подтверждённые приглашения за последние 7 дней. Таблица: /top_week.
-• <b>Топ сезона</b> — отдельная таблица сезона длительностью 30 дней. Проверить место: /season_top. Сезонные очки учитываются отдельно; если сезон ещё не запущен, таблица появится после старта.
-• Чем больше новых участников действительно вступило по твоей ссылке, тем выше ты поднимаешься в реферальных топах. Нельзя накручивать себя или повторно засчитывать одного человека.
-• Победители топов могут получать временные бонусы к шансам — проверить свои активные бонусы можно через /mybonus. Призы топ-3 сезона объявляются отдельно и выдаются владельцем вручную.
-
-🎟️ <b>Важно для новичков</b>
-1. Нажми /invite и отправь личную ссылку другу.
-2. Когда новый участник вступит в канал по ссылке, тебе начислится билет (во время X2 — два).
-3. Используй /gift: шанс получить подарок — 25%, шанс ничего не получить — 75%.
-4. Выполняй /quests каждый день, чтобы получать билеты и дополнительные попытки /mystery.
-5. Для сохранения серии выполняй хотя бы одно ежедневное задание каждый день.
-
-📌 Призы сезона — настоящие Telegram-подарки, их победителям вручает владелец вручную. Результаты случайных розыгрышей не гарантируют редкие подарки.
-
-🍀 Начни с /invite, затем проверь /quests и /profile!"""
+Удачи! 🍀"""
 
 
 @router.message(CommandStart())
@@ -846,7 +856,13 @@ async def start_command(message: Message):
     register_user(user.id, user.username)
     if await security_block_notice(message):
         return
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🚀 Что нового готовится?", callback_data="upcoming_update")]])
+    rows = []
+    base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    roulette_url = os.getenv("ROULETTE_WEBAPP_URL", "").strip() or (base_url + "/roulette" if base_url.startswith("https://") else "")
+    if roulette_url.startswith("https://"):
+        rows.append([InlineKeyboardButton(text="🎡 Открыть рулетку", web_app=WebAppInfo(url=roulette_url))])
+    rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
+    keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML, disable_web_page_preview=True, reply_markup=keyboard)
 
 
@@ -942,38 +958,74 @@ def is_target_channel(chat):
 
 @router.chat_member()
 async def track_referral(event: ChatMemberUpdated):
-    if not is_target_channel(event.chat):
-        return
+    """Единая точка обработки вступлений: Telegram передаёт chat_member только одному обработчику."""
     if is_active_member(event.old_chat_member) or not is_active_member(event.new_chat_member):
         return
-    invited_user = event.new_chat_member.user
-    if invited_user.is_bot or not event.invite_link:
+    joined = event.new_chat_member.user
+    if joined.is_bot:
         return
-    used_link = event.invite_link.invite_link
-    with connect_db() as db:
-        row = db.execute("SELECT inviter_id FROM invite_links WHERE link = ?", (used_link,)).fetchone()
+    if is_target_channel(event.chat):
+        if not event.invite_link:
+            return
+        with connect_db() as db:
+            row = db.execute("SELECT inviter_id FROM invite_links WHERE link = ?",
+                             (event.invite_link.invite_link,)).fetchone()
         if not row:
             return
         inviter_id = row[0]
-        if inviter_id == invited_user.id:
-            security_event(inviter_id, "self_referral_link", 25, f"попытка засчитать собственную ссылку; user={invited_user.id}")
+        if inviter_id == joined.id:
+            security_event(inviter_id, "self_referral_link", 25,
+                           f"попытка засчитать собственную ссылку; user={joined.id}")
             return
-        # Реферал засчитывается как обычно, но аномальная скорость отмечается для ручной проверки.
-        cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
-        recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?", (inviter_id, cutoff)).fetchone()[0]
-        total = credit_referral(db, invited_user.id, inviter_id)
+        with connect_db() as db:
+            cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
+            recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
+                                (inviter_id, cutoff)).fetchone()[0]
+            total = credit_referral(db, joined.id, inviter_id)
         if total is None:
+            logger.info("Повторное приглашение: invited=%s inviter=%s", joined.id, inviter_id)
             return
+        await finish_referral_reward(joined, inviter_id, total, recent)
+        if GAME_CHAT_ID is not None:
+            await send_group_invite_notice(GAME_CHAT_ID, inviter_id, joined)
+        return
+    if event.chat.type not in ("group", "supergroup"):
+        return
+    inviter_id = None
+    if event.invite_link:
+        with connect_db() as db:
+            row = db.execute("SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=?",
+                             (event.chat.id, event.invite_link.invite_link)).fetchone()
+        if row:
+            inviter_id = row[0]
+    elif event.from_user and event.from_user.id != joined.id and not event.from_user.is_bot:
+        inviter_id = event.from_user.id
+    if not inviter_id or inviter_id == joined.id:
+        return
+    with connect_db() as db:
+        inserted = db.execute(
+            "INSERT OR IGNORE INTO chat_invites(chat_id,inviter_id,invited_id,joined_at) VALUES(?,?,?,?)",
+            (event.chat.id, inviter_id, joined.id, utc_timestamp_string())).rowcount
+        cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
+        recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
+                            (inviter_id, cutoff)).fetchone()[0]
+        total = credit_referral(db, joined.id, inviter_id) if inserted else None
+    if total is not None:
+        await finish_referral_reward(joined, inviter_id, total, recent)
+    if inserted:
+        await send_group_invite_notice(event.chat.id, inviter_id, joined)
+
+
+async def finish_referral_reward(joined_user, inviter_id, total, recent):
     referral_quest_done = False
     try:
-        referral_quest_done = complete_daily_quest(inviter_id, 'invite', 1)
+        referral_quest_done = complete_daily_quest(inviter_id, "invite", 1)
     except Exception:
         logger.exception("Не удалось обновить задание за приглашение")
-    log_action("Новый реферал; начислены билеты", actor_id=invited_user.id, target_id=inviter_id)
+    log_action("Новый реферал; начислен билет", actor_id=joined_user.id, target_id=inviter_id)
     if recent >= 4:
-        security_event(inviter_id, "referral_velocity", 20, f"{recent + 1} рефералов за последние 10 минут")
-    # Один и тот же пригласивший, получающий необычно много быстрых вступлений,
-    # отмечается для проверки; автоматического бана по одному сигналу нет.
+        security_event(inviter_id, "referral_velocity", 20,
+                       f"{recent + 1} рефералов за последние 10 минут")
     try:
         await bot.send_message(
             inviter_id,
@@ -981,12 +1033,24 @@ async def track_referral(event: ChatMemberUpdated):
             f"🎟️ Билет за приглашение начислен. Билетов сейчас: {get_ticket_count(inviter_id)}\n"
             + ("🎯 За задание /quests дополнительно начислено 2 билета!\n" if referral_quest_done else "")
             + f"👥 Всего приглашено: {total}\n"
-            f"🎫 Билетов сейчас: {get_ticket_count(inviter_id)}\n\n"
             "Испытай удачу командой /gift.",
-            parse_mode=ParseMode.HTML,
-        )
+            parse_mode=ParseMode.HTML)
     except Exception:
-        logger.info("Не удалось отправить уведомление о реферале пользователю %s", inviter_id)
+        logger.exception("Не удалось отправить личное уведомление о приглашении пользователю %s",
+                         inviter_id)
+
+
+async def send_group_invite_notice(chat_id, inviter_id, joined_user):
+    with connect_db() as db:
+        row = db.execute("SELECT username FROM users WHERE user_id=?", (inviter_id,)).fetchone()
+    inviter_name = "@" + row[0] if row and row[0] else None
+    inviter_label = escape(inviter_name or f"ID {inviter_id}")
+    try:
+        await bot.send_message(
+            chat_id,
+            f"🎉 {inviter_label} пригласил(а) {escape(joined_user.full_name)}! Добро пожаловать!")
+    except Exception:
+        logger.exception("Не удалось опубликовать уведомление о приглашении в чате %s", chat_id)
 
 
 # =========================
@@ -1023,57 +1087,26 @@ async def gift_command(message: Message):
     register_user(user.id, user.username)
     if await security_block_notice(message):
         return
-    if not try_consume_ticket(user.id):
+    base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    roulette_url = os.getenv("ROULETTE_WEBAPP_URL", "").strip()
+    if not roulette_url and base_url.startswith("https://"):
+        roulette_url = base_url + "/roulette"
+    if not roulette_url.startswith("https://"):
         await message.answer(
-            "🎟️ <b>У тебя пока нет билетов.</b>\n\n"
-            "Чтобы получить билет, пригласи нового участника по своей ссылке: /invite",
+            "🎡 Рулетка пока не подключена. Попробуй немного позже.",
             parse_mode=ParseMode.HTML,
         )
         return
-    if complete_daily_quest(user.id, 'gift'):
-        await message.answer("🎯 Задание «Использовать /gift» выполнено! Награда: +1 билет. Проверь /quests.")
-    if not should_award_gift(random.random()):
-        await answer_with_result_image(
-            message,
-            "Lose.jpg",
-            "🍀 <b>Увы, в этот раз подарок обошёл тебя стороной!</b>\n\n"
-            "🎟️ Один билет использован, но не расстраивайся — впереди могут быть новые победы!\n\n"
-            "👥 Приглашай друзей, получай дополнительные билеты и испытывай удачу снова. Возможно, именно следующая попытка принесёт тебе подарок! 🎁\n\n"
-            f"👥 Приглашено всего: {get_referral_count(user.id)}\n"
-            f"🎟️ Осталось билетов: {get_ticket_count(user.id)}\n\n"
-            "Чтобы получить новые билеты, используй /invite.",
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text="🎡 Открыть рулетку",
+            web_app=WebAppInfo(url=roulette_url),
         )
-        return
-    total_referrals, active_referrals, gifts = get_current_gift_weights(user.id)
-    if not gifts:
-        logger.error("Не настроены доступные подарки; пользователь %s потратил билет", user.id)
-        await message.answer("⚠️ Сейчас список подарков недоступен. Попробуй позже или сообщи администратору.")
-        return
-    normalized_weights = normalize_gift_weights(gifts)
-    if not normalized_weights:
-        logger.error("Не удалось рассчитать веса подарков; пользователь %s потратил билет", user.id)
-        await message.answer("⚠️ Сейчас список подарков недоступен. Попробуй позже или сообщи администратору.")
-        return
-    selected = random.choices(gifts, weights=normalized_weights, k=1)[0]
-    gift_key, gift_name, _weight, is_rare, _boost = selected
-    with connect_db() as db:
-        db.execute("INSERT INTO wins (user_id, gift_key, gift_name) VALUES (?, ?, ?)",
-                   (user.id, gift_key, gift_name))
-    log_action(f"Победа: {gift_name}; билет потрачен", actor_id=user.id)
-    await publish_gift_win_announcement(user, gift_name, is_rare)
-    rarity_text = "💎 Редкий подарок" if is_rare else "🎁 Обычный подарок"
-    result_image = "Win_NFT" if gift_key == "nft" else ("Win_Rare" if gift_key in {"diamond", "ring"} else "Win.jpg")
-    await answer_with_result_image(
-        message,
-        result_image,
-        "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\n\n"
-        f"🎁 Тебе выпал подарок: {gift_name}\n{rarity_text}\n\n"
-        "🔥 Отличный результат! Но почему бы не попробовать ещё раз?\n"
-        "👥 Приглашай новых участников, получай билеты и продолжай испытывать удачу. Кто знает, возможно, следующий подарок уже ждёт тебя! 🍀\n\n"
-        f"👥 Приглашено всего: {total_referrals}\n"
-        f"⚡ Активных приглашений для бонуса: {active_referrals}\n"
-        f"🎟️ Осталось билетов: {get_ticket_count(user.id)}\n\n"
-        "Информация о выигрыше также отправляется в чат обсуждений, если он настроен.",
+    ]])
+    await message.answer(
+        f"🎟️ У тебя {get_ticket_count(user.id)} билетов. Одна прокрутка стоит 1 билет.\n"
+        "Шанс выигрыша — 20%.",
+        reply_markup=keyboard,
     )
 
 
@@ -1133,17 +1166,19 @@ def complete_daily_quest(user_id, quest_key, amount=1):
 
 @router.callback_query(F.data == "upcoming_update")
 async def upcoming_update_callback(query: CallbackQuery):
-    text = ("🚀 <b>Что готовится к обновлению?</b>\n\n"
-            "🏆 Сезоны на 30 дней и таблица лидеров\n"
-            "🎯 Ежедневные задания за активность\n"
-            "🔥 Серии активности и награды за достижения\n"
-            "🎁 Тайный подарок: бесплатная попытка каждый день и дополнительные попытки за задания\n"
-            "👤 Профиль и статистика участника\n\n"
-            "Призы сезона — настоящие Telegram-подарки, которые владелец будет вручать победителям вручную.\n\n"
-            "Команды уже доступны: /quests, /streak, /mystery, /profile, /season_top. Следите за новостями о новых сезонах и призах!")
+    text = (
+        "🎁 <b>Возможности Gift Chance</b>\n\n"
+        "🎡 Рулетка — одна прокрутка за один билет, шанс выигрыша 20%.\n"
+        "🎁 Mystery Box — одна бесплатная попытка каждый день, шанс подарка 1%.\n"
+        "🔥 Стрики — награды за последовательную активность.\n"
+        "👤 Профиль — билеты, приглашения и история выигрышей.\n\n"
+        "Приглашай друзей командой /invite и получай билеты."
+    )
     if query.message:
         await query.message.answer(text, parse_mode=ParseMode.HTML)
     await query.answer()
+
+
 
 @router.message(Command("quests"))
 async def quests_command(message: Message):
@@ -1177,28 +1212,40 @@ async def mystery_command(message: Message):
     uid = message.from_user.id
     register_user(uid, message.from_user.username)
     day = today_utc()
+    already_used = False
     with connect_db() as db:
-        free_used = db.execute("SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1", (uid, day)).fetchone()[0]
-        extra = db.execute("SELECT id FROM mystery_attempts WHERE user_id=? AND day=? AND source='quest' AND used=0 ORDER BY id LIMIT 1", (uid, day)).fetchone()
-        if not free_used:
-            db.execute("INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?, 'daily',1)", (uid,day))
-        elif extra:
-            db.execute("UPDATE mystery_attempts SET used=1 WHERE id=?", (extra[0],))
+        db.execute("BEGIN IMMEDIATE")
+        free_used = db.execute(
+            "SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1",
+            (uid, day),
+        ).fetchone()[0]
+        if free_used:
+            db.rollback()
+            already_used = True
         else:
-            await message.answer("🎁 Ежедневная попытка уже использована. Выполняй задания в /quests, чтобы получать дополнительные попытки.")
-            return
-    # 90% — ничего. Только оставшиеся 10% запускают отдельный взвешенный пул подарков.
-    if random.random() >= 0.10:
+            db.execute(
+                "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?, 'daily',1)",
+                (uid, day),
+            )
+            update_streak_for_quest(db, uid, day)
+            db.commit()
+    if already_used:
         await message.answer(
-            "🎁 <b>Тайный подарок</b>\n\n"
-            "В этот раз ничего не выпало 😔\n"
-            "Попробуй снова завтра или выполни задания в /quests, чтобы получить дополнительную попытку!",
+            "🎁 Ежедневная попытка Mystery Box уже использована. Возвращайся завтра!",
             parse_mode=ParseMode.HTML,
         )
         return
 
-    # Внутри 10% шанса обычные подарки выпадают чаще, редкие — значительно реже.
-    # NFT специально оставлен почти недостижимым относительно обычных подарков.
+    # 99% — ничего. Только оставшийся 1% запускает отдельный взвешенный пул подарков.
+    if not should_award_mystery(random.random()):
+        await message.answer(
+            "🎁 <b>Mystery Box</b>\n\n"
+            "В этот раз ничего не выпало 😔\n"
+            "Попробуй снова завтра!",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
     pool = [
         ("teddy", "🧸 Мишка", 100),
         ("heart", "❤️ Сердце", 100),
@@ -1213,18 +1260,17 @@ async def mystery_command(message: Message):
         ("cup", "🏆 Кубок", 1),
         ("nft", "✨ NFT", 0.01),
     ]
-    key, name, weight = random.choices(pool, weights=[x[2] for x in pool], k=1)[0]
+    key, name, _weight = random.choices(pool, weights=[item[2] for item in pool], k=1)[0]
     with connect_db() as db:
-        db.execute("INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)", (uid,key,name,utc_timestamp_string()))
-    win_text = (
-        f"🎁 <b>Тайный подарок</b>\n\nТебе выпало: {name}\n\n"
-        "Шанс получить подарок в /mystery — 10%. Мишка и сердце встречаются чаще, "
-        "а редкие подарки и NFT имеют очень низкий шанс."
+        db.execute(
+            "INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)",
+            (uid, key, name, utc_timestamp_string()),
+        )
+    await message.answer(
+        f"🎁 <b>Mystery Box</b>\n\nТебе выпало: {name}\n\nШанс получить подарок — 1%.",
+        parse_mode=ParseMode.HTML,
     )
-    await message.answer(win_text, parse_mode=ParseMode.HTML)
 
-    # Публикуем выигрыш в привязанном чате обсуждений и закрепляем его.
-    # Изображение mystery_win.png нужно положить рядом с main.py в Replit.
     discussion_chat_id = await resolve_discussion_group_chat_id()
     if discussion_chat_id is not None:
         winner = message.from_user
@@ -1233,25 +1279,22 @@ async def mystery_command(message: Message):
             winner_link = f'<a href="https://t.me/{escape(winner.username, quote=True)}">{winner_name}</a>'
         else:
             winner_link = f'<a href="tg://user?id={winner.id}">{winner_name}</a>'
-        public_text = f"🎉 <b>Выигрыш в /mystery!</b>\nПобедитель: {winner_link}\nПодарок: {name}"
+        public_text = f"🎉 <b>Выигрыш в Mystery Box!</b>\nПобедитель: {winner_link}\nПодарок: {name}"
         try:
-            image_path = os.path.join(os.path.dirname(__file__), "mystery_win.png")
-            if os.path.exists(image_path):
-                sent = await bot.send_photo(
-                    chat_id=discussion_chat_id,
-                    photo=FSInputFile(image_path),
-                    caption=public_text,
-                    parse_mode=ParseMode.HTML,
-                )
-            else:
-                sent = await bot.send_message(
-                    chat_id=discussion_chat_id, text=public_text, parse_mode=ParseMode.HTML
-                )
+            sent = await bot.send_message(
+                chat_id=discussion_chat_id,
+                text=public_text,
+                parse_mode=ParseMode.HTML,
+            )
             await bot.pin_chat_message(
-                chat_id=discussion_chat_id, message_id=sent.message_id, disable_notification=True
+                chat_id=discussion_chat_id,
+                message_id=sent.message_id,
+                disable_notification=True,
             )
         except Exception:
-            logger.exception("Не удалось опубликовать или закрепить выигрыш /mystery")
+            logger.exception("Не удалось опубликовать или закрепить выигрыш Mystery Box")
+
+
 
 @router.message(Command("profile"))
 async def profile_command(message: Message):
@@ -1261,24 +1304,21 @@ async def profile_command(message: Message):
         refs = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=?", (uid,)).fetchone()[0]
         wins = db.execute("SELECT COUNT(*) FROM wins WHERE user_id=?", (uid,)).fetchone()[0]
         mystery_wins = db.execute("SELECT COUNT(*) FROM mystery_wins WHERE user_id=?", (uid,)).fetchone()[0]
-        season = active_season(db)
-        place = "сезон не запущен"
-        if season:
-            rank = db.execute("SELECT COUNT(*)+1 FROM season_scores WHERE season_id=? AND score>(SELECT COALESCE(score,0) FROM season_scores WHERE season_id=? AND user_id=?)", (season[0],season[0],uid)).fetchone()[0]
-            score = db.execute("SELECT score FROM season_scores WHERE season_id=? AND user_id=?", (season[0],uid)).fetchone()
-            place = f"#{rank}, очков: {score[0] if score else 0}"
+        roulette_count = db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id=?", (uid,)).fetchone()[0]
         streak = db.execute("SELECT streak,best_streak FROM user_streaks WHERE user_id=?", (uid,)).fetchone() or (0,0)
     await message.answer(
         "👤 <b>Твой профиль</b>\n\n"
         f"🆔 ID: <code>{uid}</code>\n"
         f"🎟️ Билеты: <b>{get_ticket_count(uid)}</b>\n"
         f"👥 Приглашено: <b>{refs}</b>\n"
-        f"🎁 Выигрыши /gift: <b>{wins}</b>\n"
-        f"🎲 Выигрыши /mystery: <b>{mystery_wins}</b>\n"
-        f"🔥 Серия: <b>{streak[0]}</b> дн. (рекорд: {streak[1]})\n"
-        f"🏆 Место в сезоне: <b>{escape(place)}</b>\n\n"
-        "Полезное: /invite · /gift · /quests · /streak · /mystery · /season_top",
+        f"🎡 Прокруток рулетки: <b>{roulette_count}</b>\n"
+        f"🎁 Выигрышей: <b>{wins}</b>\n"
+        f"🎲 Выигрышей Mystery Box: <b>{mystery_wins}</b>\n"
+        f"🔥 Серия: <b>{streak[0]}</b> дн. (рекорд: {streak[1]})\n\n"
+        "Полезное: /invite · /gift · /streak · /mystery",
         parse_mode=ParseMode.HTML)
+
+
 
 
 @router.message(Command("mybonus"))
@@ -1293,24 +1333,8 @@ async def mybonus_command(message: Message):
     best = max(rows, key=lambda r:(r[1],r[2]))
     await message.answer(f"✨ <b>Твой бонус</b>\nИсточник: {escape(best[0])}\nК шансу /gift: +{best[1]:g} п.п.\nК активности в чате: +{best[2]:g} п.п.\nДействует до: {escape(best[3])}\n\nБонусы топа не складываются: применяется только самый высокий активный.", parse_mode=ParseMode.HTML)
 
-@router.message(Command("top_day"))
-async def top_day_command(message: Message):
-    day = today_utc()
-    with connect_db() as db:
-        rows = db.execute("SELECT u.user_id,u.username,COUNT(r.referred_id) n FROM users u LEFT JOIN referrals r ON r.inviter_id=u.user_id AND substr(r.joined_at,1,10)=? GROUP BY u.user_id ORDER BY n DESC LIMIT 10", (day,)).fetchall()
-    lines=["🏆 <b>Топ дня по приглашениям</b>"]
-    lines += [f"{i}. {('@'+escape(u)) if u else f'ID {uid}'} — {n}" for i,(uid,u,n) in enumerate(rows,1)]
-    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
-
-@router.message(Command("top_week"))
-async def top_week_command(message: Message):
-    since=(utc_now()-timedelta(days=7)).date().isoformat()
-    with connect_db() as db:
-        rows=db.execute("SELECT u.user_id,u.username,COUNT(r.referred_id) n FROM users u LEFT JOIN referrals r ON r.inviter_id=u.user_id AND r.joined_at>=? GROUP BY u.user_id ORDER BY n DESC LIMIT 10",(since,)).fetchall()
-    lines=["🏆 <b>Топ недели по приглашениям</b>"]
-    lines += [f"{i}. {('@'+escape(u)) if u else f'ID {uid}'} — {n}" for i,(uid,u,n) in enumerate(rows,1)]
-    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
-
+# Старые команды топа по приглашениям заменены на рейтинг общения в текущем чате.
+# Команды /top_day и /top_week оставлены как короткие варианты /top day и /top week.
 @router.message(Command("season_top"))
 async def season_top_command(message: Message):
     with connect_db() as db:
@@ -1335,6 +1359,7 @@ async def event_x2_command(message: Message):
     end=utc_timestamp_string(utc_now()+timedelta(hours=int(parts[1])))
     with connect_db() as db:
         db.execute("INSERT INTO bot_events(event_key,value) VALUES('x2_tickets_end',?) ON CONFLICT(event_key) DO UPDATE SET value=excluded.value",(end,))
+        db.execute("INSERT INTO bot_events(event_key,value) VALUES('x2_weekend_auto','manual') ON CONFLICT(event_key) DO UPDATE SET value='manual'")
     log_action(f"Запущено событие X2 билетов на {parts[1]} ч.",actor_id=message.from_user.id)
     await message.answer(f"✅ Событие X2 билетов включено до {escape(end)} UTC.")
 
@@ -1357,25 +1382,22 @@ async def stats_command(message: Message):
     user_id = message.from_user.id
     register_user(user_id, message.from_user.username)
     referrals = get_referral_count(user_id)
-    active_referrals = get_active_referral_count(user_id)
-    bonus_multiplier = get_bonus_multiplier()
     tickets = get_ticket_count(user_id)
     with connect_db() as db:
         wins_count = db.execute("SELECT COUNT(*) FROM wins WHERE user_id = ?", (user_id,)).fetchone()[0]
+        roulette_count = db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id = ?", (user_id,)).fetchone()[0]
     await message.answer(
         "📊 <b>Твоя статистика</b>\n\n"
         f"👥 Всего приглашено: {referrals}\n"
-        f"⚡ Приглашений, дающих бонус сейчас: {active_referrals}\n"
         f"🎟️ Билетов доступно: {tickets}\n"
+        f"🎡 Прокруток рулетки: {roulette_count}\n"
         f"🎁 Выигрышей записано: {wins_count}\n\n"
-        "📈 <b>Текущие бонусы к весам подарков</b>\n"
-        f"Обычные подарки: +{active_referrals * BOOST_COMMON_PERCENT * bonus_multiplier:.2f}%\n"
-        f"Редкие подарки: +{active_referrals * BOOST_RARE_PERCENT * bonus_multiplier:.2f}%\n"
-        f"NFT-подарок: +{active_referrals * BOOST_NFT_PERCENT * bonus_multiplier:.2f}%\n\n"
-        "Каждый бонус действует 48 часов после начисления. Эти значения влияют на относительные веса подарков, а не прибавляются напрямую к общему шансу 25%.\n\n"
-        "Твоя ссылка: /invite\nАктуальные шансы: /gifts",
+        "Приглашения дают билеты. Процентных бонусов к шансам больше нет.\n\n"
+        "Твоя ссылка: /invite",
         parse_mode=ParseMode.HTML,
     )
+
+
 
 
 # =========================
@@ -1385,20 +1407,20 @@ async def stats_command(message: Message):
 async def gifts_command(message: Message):
     user_id = message.from_user.id
     register_user(user_id, message.from_user.username)
-    total_referrals, active_referrals, gifts = get_current_gift_weights(user_id)
+    total_referrals, _active_referrals, gifts = get_current_gift_weights(user_id)
     total_weight = math.fsum(item[2] for item in gifts)
     if total_weight <= 0:
         await message.answer("⚠️ Сейчас не удалось рассчитать шансы подарков. Сообщи администратору.")
         return
 
     lines = [
-        "🎟️ <b>Команда /gift</b>",
-        "Шанс получить любой подарок: <b>25%</b>",
-        "Шанс ничего не получить: <b>75%</b>",
+        "🎡 <b>Рулетка</b>",
+        "Шанс получить любой подарок: <b>20%</b>",
+        "Шанс ничего не получить: <b>80%</b>",
     ]
     for _key, name, weight, _is_rare, _boost in gifts:
         actual_chance = GIFT_PROBABILITY * weight / total_weight * 100
-        lines.append(f"{escape(name)} — <b>{actual_chance:.4f}%</b> на одну попытку")
+        lines.append(f"{escape(name)} — <b>{actual_chance:.4f}%</b> на одну прокрутку")
 
     random_total = math.fsum(item[2] for item in RANDOM_DROP_GIFTS)
     lines.extend(["", "🎁 <b>Случайный подарок в чате</b>",
@@ -1416,13 +1438,14 @@ async def gifts_command(message: Message):
         lines.append(f"{escape(name)} — <b>{conditional:.5f}%</b> при срабатывании (≈ {per_message:.5f}% на сообщение)")
 
     lines.extend([
-        "", "🎮 <b>Игра «Последний комментарий»</b>",
-        "Побеждает автор последнего комментария, если его не перебьют в течение <b>6 минут 7 секунд</b>.",
+        "", "🎁 <b>Mystery Box</b>",
+        "Шанс получить подарок: <b>1%</b>",
         "", f"👥 Всего приглашено: {total_referrals}",
-        f"⚡ Активных приглашений для бонуса: {active_referrals}",
-        "Бонусы за приглашения действуют 48 часов. Шансы /gift учитывают общий шанс выпадения подарка 25%."
+        "За новых участников начисляются билеты. Дополнительных процентных бонусов нет."
     ])
     await message.answer("🍀 <b>Шансы всех событий</b>\n\n" + "\n".join(lines), parse_mode=ParseMode.HTML)
+
+
 
 
 # =========================
@@ -1472,25 +1495,20 @@ async def admin_command(message: Message):
         "/addmod ID/@username — назначить модератора (только админы)\n"
         "/removemod ID/@username — снять модератора (только админы)\n"
         "/testticket — выдать себе тестовый билет (только админы)\n"
-        "🏆 <b>Топы и сезоны</b>\n"
-        "/top_day — топ приглашений за день\n"
-        "/top_week — топ приглашений за 7 дней\n"
-        "/season_top — топ текущего сезона\n"
-        "/season_start — запустить новый сезон на 30 дней (владелец)\n"
         "🎉 <b>События</b>\n"
         "/event_x2 48 — включить X2 билетов за приглашения на 48 часов (владелец)\n"
-        "📊 /mybonus — проверить активный бонус за топ\n"
         "/play_game — включить игру «Последний комментарий»\n"
         "/gamechat_notplay @username или ID — исключить из перебива\n"
         "/stop_game — выключить игру и таймер\n"
         "/random_play — включить случайные выпадения подарков\n"
         "/random_stop — выключить случайные выпадения подарков\n"
         "/random_now — немедленно вызвать случайный подарок\n"
+        "/random_interval 0 24 — установить интервал случайных подарков в часах\n"
         "/Start_Chat — включить мишку за активность (1%)\n"
         "/Stop_Chat — выключить мишку за активность\n"
         "/stats — личная статистика\n"
         "/setweight nft 1 — изменить вес подарка\n"
-        "/setbonus 0.5 — изменить множитель бонусов\n\n"
+        "\n"
         "<b>Ключи подарков:</b> teddy, heart, rose, mystery, ring, diamond, bouquet, cake, nft"
         + owner_note,
         parse_mode=ParseMode.HTML,
@@ -2145,29 +2163,9 @@ async def setbonus_command(message: Message):
     if not is_admin(message.from_user.id):
         await message.answer("⛔ Эта команда доступна только администратору.")
         return
-    parts = (message.text or "").split()
-    if len(parts) != 2:
-        await message.answer("Формат команды: /setbonus 0.5\nЗначение 0.5 сохраняет стандартные бонусы.")
-        return
-    try:
-        bonus_percent = float(parts[1])
-    except ValueError:
-        await message.answer("⚠️ Множитель бонусов должен быть числом.")
-        return
-    if not math.isfinite(bonus_percent) or not 0 <= bonus_percent <= 100:
-        await message.answer("⚠️ Укажи значение от 0 до 100.")
-        return
-    with connect_db() as db:
-        db.execute("""
-            INSERT INTO settings (key, value) VALUES ('bonus_percent', ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """, (str(bonus_percent),))
-    multiplier = bonus_percent / LEGACY_BONUS_REFERENCE_PERCENT
-    log_action(f"Изменён множитель бонусов: {bonus_percent:g}", actor_id=message.from_user.id)
     await message.answer(
-        f"✅ Множитель бонусов установлен: {bonus_percent:g}.\n"
-        f"Текущий множитель относительно стандартных значений: {multiplier:g}×.\n"
-        "При значении 0.5 используются стандартные бонусы: 0,01% / 0,02% / 0,10% за активного приглашённого."
+        "ℹ️ Процентные бонусы за приглашения отключены. "
+        "Реферальная система продолжает начислять билеты за новых участников."
     )
 
 
@@ -2339,8 +2337,42 @@ random_drop_task = None
 random_drop_message_id = None
 random_drop_claimed = False
 random_drop_lock = asyncio.Lock()
-RANDOM_DROP_MIN_SECONDS = 30 * 60       # от 30 минут
-RANDOM_DROP_MAX_SECONDS = 5 * 60 * 60   # до 5 часов
+RANDOM_DROP_MIN_SECONDS = 30 * 60       # default: 30 minutes
+RANDOM_DROP_MAX_SECONDS = 5 * 60 * 60   # default: 5 hours
+
+
+def get_random_drop_interval_hours():
+    with connect_db() as db:
+        rows = dict(db.execute(
+            "SELECT key, value FROM settings WHERE key IN ('random_drop_min_hours','random_drop_max_hours')"
+        ).fetchall())
+    minimum = max(0.0, min(24.0, float(rows.get("random_drop_min_hours", "0.5"))))
+    maximum = max(minimum, min(24.0, float(rows.get("random_drop_max_hours", "5"))))
+    return minimum, maximum
+
+
+@router.message(Command("random_interval"))
+async def random_interval_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3:
+        await message.answer("Формат: /random_interval 0 24\nУкажи минимум и максимум в часах (от 0 до 24).")
+        return
+    try:
+        minimum, maximum = float(parts[1]), float(parts[2])
+    except ValueError:
+        await message.answer("⛔ Укажи два числа. Например: /random_interval 0 24")
+        return
+    if not (0 <= minimum <= maximum <= 24):
+        await message.answer("⛔ Минимум не может быть меньше 0, максимум — больше 24, минимум не может превышать максимум.")
+        return
+    with connect_db() as db:
+        db.execute("INSERT INTO settings(key,value) VALUES('random_drop_min_hours',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(minimum),))
+        db.execute("INSERT INTO settings(key,value) VALUES('random_drop_max_hours',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(maximum),))
+    log_action(f"Интервал случайных подарков установлен: {minimum:g}–{maximum:g} ч.", actor_id=message.from_user.id)
+    await message.answer(f"✅ Интервал случайных подарков установлен: от {minimum:g} до {maximum:g} часов.")
 
 
 @router.message(Command("random_play"))
@@ -2355,7 +2387,8 @@ async def random_play_command(message: Message):
     random_drop_enabled = True
     if random_drop_task is None or random_drop_task.done():
         random_drop_task = asyncio.create_task(random_drop_scheduler())
-    await message.answer("🎁 Случайные выпадения подарков включены! Следующий подарок появится в случайное время — от 30 минут до 5 часов.")
+    minimum, maximum = get_random_drop_interval_hours()
+    await message.answer(f"🎁 Случайные выпадения включены! Интервал: от {minimum:g} до {maximum:g} часов.")
 
 
 @router.message(Command("random_stop"))
@@ -2375,9 +2408,13 @@ async def random_drop_scheduler():
     global random_drop_message_id, random_drop_claimed
     try:
         while random_drop_enabled:
-            await asyncio.sleep(random.randint(RANDOM_DROP_MIN_SECONDS, RANDOM_DROP_MAX_SECONDS))
+            minimum, maximum = get_random_drop_interval_hours()
+            low, high = int(minimum * 3600), int(maximum * 3600)
+            await asyncio.sleep(random.randint(max(1, low), max(1, high)))
             if not random_drop_enabled or GAME_CHAT_ID is None:
                 break
+            if not gifts_enabled():
+                continue
             # Не запускаем второй дроп, если предыдущий ещё не забрали.
             if random_drop_message_id is not None and not random_drop_claimed:
                 continue
@@ -2414,6 +2451,8 @@ async def post_random_drop():
     global random_drop_message_id, random_drop_claimed
     if GAME_CHAT_ID is None:
         raise RuntimeError("Не определена группа обсуждений")
+    if not gifts_enabled():
+        raise RuntimeError("Выдача подарков временно отключена")
     gift_key, gift_name, _ = random.choices(
         RANDOM_DROP_GIFTS,
         weights=[item[2] for item in RANDOM_DROP_GIFTS],
@@ -2441,6 +2480,9 @@ async def random_now_command(message: Message):
     if GAME_CHAT_ID is None:
         await message.answer("⚠️ Не удалось определить группу обсуждений. Проверь DISCUSSION_GROUP_ID.")
         return
+    if not gifts_enabled():
+        await message.answer("Глобальная выдача подарков сейчас отключена.")
+        return
     if random_drop_message_id is not None and not random_drop_claimed:
         await message.answer("⚠️ Предыдущий подарок ещё никто не забрал. Дождись победителя, чтобы не было двух активных подарков.")
         return
@@ -2465,11 +2507,16 @@ async def random_drop_claim_callback(query: CallbackQuery):
         if random_drop_claimed:
             await query.answer("Подарок уже забрали!", show_alert=True)
             return
+        if not gifts_enabled():
+            await query.answer("Подарки временно недоступны.", show_alert=True)
+            return
         random_drop_claimed = True
         gift_key = (query.data or "").split(":", 1)[1]
         gift = next((item for item in RANDOM_DROP_GIFTS if item[0] == gift_key), None)
         gift_name = gift[1] if gift else "подарок"
         user = query.from_user
+        with connect_db() as db:
+            db.execute("INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",(user.id,gift_key,gift_name))
         if user.username:
             user_link = f'<a href="https://t.me/{escape(user.username, quote=True)}">{escape(user.full_name)}</a>'
         else:
@@ -2681,12 +2728,118 @@ async def tiktok_likes_command(message: Message):
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 
+
+MOSCOW_TZ = ZoneInfo("Europe/Moscow")
+
+def record_chat_activity(chat_id,user_id,username):
+    now=datetime.now(MOSCOW_TZ); day=now.date().isoformat()
+    week=(now.date()-timedelta(days=now.weekday())).isoformat(); month=now.strftime("%Y-%m")
+    with connect_db() as db:
+        db.execute("""INSERT INTO chat_activity(chat_id,user_id,username,day_key,day_count,week_key,week_count,month_key,month_count,all_count)
+        VALUES(?,?,?, ?,1, ?,1, ?,1,1) ON CONFLICT(chat_id,user_id) DO UPDATE SET username=excluded.username,
+        day_count=CASE WHEN chat_activity.day_key=excluded.day_key THEN chat_activity.day_count+1 ELSE 1 END,
+        day_key=excluded.day_key,
+        week_count=CASE WHEN chat_activity.week_key=excluded.week_key THEN chat_activity.week_count+1 ELSE 1 END,
+        week_key=excluded.week_key,
+        month_count=CASE WHEN chat_activity.month_key=excluded.month_key THEN chat_activity.month_count+1 ELSE 1 END,
+        month_key=excluded.month_key,all_count=chat_activity.all_count+1""",
+        (chat_id,user_id,username,day,week,month))
+
+@router.message(Command("top_activity"))
+@router.message(Command("top_day"))
+@router.message(Command("top_week"))
+@router.message(Command("top_month"))
+@router.message(Command("top_all"))
+@router.message(Command("top"))
+async def top_activity_command(message: Message):
+    if message.chat.type not in ("group","supergroup"):
+        await message.answer("Топ общения можно посмотреть только внутри группы."); return
+    parts=(message.text or "").split()
+    command=(parts[0].split("@")[0].lower() if parts else "/top")
+    aliases={" /top_day":"day","/top_day":"day","/top_week":"week","/top_month":"month","/top_all":"all"}
+    period=aliases.get(command, parts[1].lower() if len(parts)>1 else "week")
+    now=datetime.now(MOSCOW_TZ).date()
+    config={"day":("day_key","day_count",now.isoformat(),"сегодня"),
+            "week":("week_key","week_count",(now-timedelta(days=now.weekday())).isoformat(),"за неделю"),
+            "month":("month_key","month_count",now.strftime("%Y-%m"),"за месяц"),
+            "all":(None,"all_count",None,"за всё время")}
+    if period not in config:
+        await message.answer("Выбери период: /top day, /top week, /top month или /top all."); return
+    key_col,count_col,key,label=config[period]
+    with connect_db() as db:
+        if key_col:
+            rows=db.execute(f"SELECT user_id,{count_col} FROM chat_activity WHERE chat_id=? AND {key_col}=? ORDER BY {count_col} DESC,user_id LIMIT 10",(message.chat.id,key)).fetchall()
+        else:
+            rows=db.execute(f"SELECT user_id,{count_col} FROM chat_activity WHERE chat_id=? ORDER BY {count_col} DESC,user_id LIMIT 10",(message.chat.id,)).fetchall()
+    lines=[f"💬 <b>Топ активности этого чата — {label}</b>"]
+    if not rows: lines.append("Пока сообщений нет.")
+    for i,(uid,count) in enumerate(rows,1):
+        try:
+            member=await bot.get_chat_member(message.chat.id,uid)
+            person=member.user
+            display=(f"@{escape(person.username)}" if person.username else escape(person.full_name))
+        except Exception:
+            with connect_db() as db:
+                cached=db.execute("SELECT username FROM users WHERE user_id=?",(uid,)).fetchone()
+            display=("@"+escape(cached[0]) if cached and cached[0] else "Участник чата")
+        lines.append(f"{i}. {display} — <b>{count}</b> сообщ.")
+    lines.append("\nПериоды считаются по московскому времени. У каждой группы свой рейтинг.")
+    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
+
+@router.message(Command("top_global"))
+async def global_top_command(message: Message):
+    with connect_db() as db:
+        spent=db.execute("SELECT u.user_id,u.username,COUNT(r.id) FROM users u LEFT JOIN roulette_attempts r ON r.user_id=u.user_id GROUP BY u.user_id ORDER BY COUNT(r.id) DESC LIMIT 5").fetchall()
+        invited=db.execute("""SELECT inviter_id,COUNT(DISTINCT invited_id) FROM (
+        SELECT inviter_id,referred_id invited_id FROM referrals UNION ALL
+        SELECT inviter_id,invited_id FROM chat_invites) GROUP BY inviter_id ORDER BY COUNT(DISTINCT invited_id) DESC LIMIT 5""").fetchall()
+        wins=db.execute("SELECT user_id,gift_name FROM wins UNION ALL SELECT user_id,gift_name FROM mystery_wins").fetchall()
+        names=dict(db.execute("SELECT user_id,username FROM users").fetchall())
+    def who(uid):
+        return "@"+escape(names[uid]) if names.get(uid) else f"ID {uid}"
+    spent_lines=[f"{i}. {('@'+escape(u)) if u else f'ID {uid}'} — {n}" for i,(uid,u,n) in enumerate(spent,1)]
+    invite_lines=[f"{i}. {who(uid)} — {n}" for i,(uid,n) in enumerate(invited,1)]
+    counts={}; gifts={}
+    for uid,name in wins:
+        counts[uid]=counts.get(uid,0)+1; gifts.setdefault(uid,{})[name]=gifts.setdefault(uid,{}).get(name,0)+1
+    win_lines=[]
+    for i,(uid,n) in enumerate(sorted(counts.items(),key=lambda x:(-x[1],x[0]))[:5],1):
+        detail=", ".join(f"{escape(k)} ×{v}" for k,v in sorted(gifts[uid].items(),key=lambda x:-x[1]))
+        win_lines.append(f"{i}. {who(uid)} — <b>{n}</b>\n   {detail}")
+    lines=["🏆 <b>Общие топы Gift Chance Bot</b>","","🎟️ <b>Больше всего билетов потрачено</b>"]+spent_lines+["","👥 <b>Больше всего людей приглашено</b>"]+invite_lines+["","🎁 <b>Больше всего подарков выиграно</b>"]+(win_lines or ["Пока выигрышей нет."])
+    await message.answer("\n".join(lines),parse_mode=ParseMode.HTML)
+
+@router.message(Command("chatinvite"))
+async def chat_invite_command(message: Message):
+    user=message.from_user
+    if not user or message.chat.type not in ("group","supergroup"):
+        await message.answer("Используй /chatinvite внутри группы."); return
+    with connect_db() as db:
+        row=db.execute("SELECT link FROM chat_invite_links WHERE chat_id=? AND inviter_id=?",(message.chat.id,user.id)).fetchone()
+    if row: link=row[0]
+    else:
+        try: link=(await bot.create_chat_invite_link(chat_id=message.chat.id,name=f"ref-{user.id}")).invite_link
+        except Exception:
+            await message.answer("Не удалось создать ссылку. Проверь права бота на приглашение участников."); return
+        with connect_db() as db:
+            db.execute("INSERT OR REPLACE INTO chat_invite_links(chat_id,inviter_id,link) VALUES(?,?,?)",(message.chat.id,user.id,link))
+    await message.answer(f"🔗 Твоя личная ссылка для этого чата:\n{escape(link)}")
+
 @router.message()
 async def last_comment_game_handler(message: Message):
     # Работает только в группе обсуждений, только на обычные сообщения людей.
     if message.chat.type not in ("group", "supergroup"):
         return
+    user = message.from_user
+    if not user or user.is_bot or (message.text or "").lstrip().startswith("/"):
+        return
+    try:
+        record_chat_activity(message.chat.id,user.id,user.username)
+    except Exception:
+        logger.exception("Не удалось записать активность чата")
     if GAME_CHAT_ID is None or message.chat.id != GAME_CHAT_ID:
+        return
+    if not (message.text or message.caption):
         return
     user = message.from_user
     if not user or user.is_bot:
@@ -2705,13 +2858,15 @@ async def last_comment_game_handler(message: Message):
         logger.exception("Не удалось обновить прогресс ежедневного задания чата")
 
     # За активность — отдельно от игры последнего комментария.
-    if chat_activity_enabled and random.random() < CHAT_ACTIVITY_CHANCE:
+    if gifts_enabled() and chat_activity_enabled and random.random() < CHAT_ACTIVITY_CHANCE:
         gift_key, gift_name, _weight = random.choices(
             CHAT_ACTIVITY_GIFTS, weights=[item[2] for item in CHAT_ACTIVITY_GIFTS], k=1
         )[0]
         user_link = (f'<a href="https://t.me/{escape(user.username, quote=True)}">{escape(user.full_name)}</a>'
                      if user.username else f'<a href="tg://user?id={user.id}">{escape(user.full_name)}</a>')
         image_name = "Win_NFT" if gift_key == "nft" else ("Win_Rare" if gift_key in {"diamond", "ring"} else "Win_Chat")
+        with connect_db() as db:
+            db.execute("INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",(user.id,gift_key,gift_name))
         activity_win_message = await answer_with_result_image(
             message, image_name,
             f"🎉 <b>Подарок за активность!</b>\n\n{user_link}, тебе выпал {gift_name} за общение в чате!",
@@ -2851,22 +3006,31 @@ def upgrader_setting(key, default="0"):
     return row[0] if row else default
 
 def verify_webapp_init_data(init_data):
-    if not init_data or not BOT_TOKEN:
+    if not isinstance(init_data, str) or not init_data or not BOT_TOKEN:
         return None
     try:
-        data = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
-        received_hash = data.pop("hash", None)
-        if not received_hash:
+        pairs = urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
+        if len(pairs) != len({key for key, _value in pairs}):
             return None
-        check_string = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
-        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
-        calculated = hmac.new(secret, check_string.encode(), hashlib.sha256).hexdigest()
+        data = dict(pairs)
+        received_hash = data.pop("hash", None)
+        if not received_hash or not re.fullmatch(r"[0-9a-fA-F]{64}", received_hash):
+            return None
+        check_string = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
+        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
+        calculated = hmac.new(secret, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(calculated, received_hash):
             return None
-        if int(time.time()) - int(data.get("auth_date", "0")) > 86400:
+        auth_date = int(data["auth_date"])
+        now = int(time.time())
+        if auth_date > now + 60 or now - auth_date > 86400:
             return None
-        return json.loads(data["user"])
-    except Exception:
+        user = json.loads(data["user"])
+        if not isinstance(user, dict) or isinstance(user.get("id"), bool):
+            return None
+        user["id"] = int(user["id"])
+        return user if user["id"] > 0 else None
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return None
 
 async def upgrader_index(request):
@@ -2888,6 +3052,8 @@ async def upgrader_api(request):
         gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
         return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1"})
     if request.path.endswith("/upgrade"):
+        if not gifts_enabled():
+            return web.json_response({"error":"Выдача подарков временно отключена."}, status=403)
         if upgrader_setting("enabled","1") != "1":
             return web.json_response({"error":"Апгрейдер временно отключён."}, status=403)
         try: body = await request.json(); source = str(body.get("source")); target = str(body.get("target"))
@@ -2926,9 +3092,124 @@ async def upgrader_api(request):
         return web.json_response({"ok":True,"message":"Заявка отправлена владельцу на ручную проверку."})
     return web.json_response({"error":"Неизвестный запрос."},status=404)
 
+async def roulette_index(request):
+    return web.FileResponse(os.path.join(ROULETTE_WEB_DIR, "index.html"))
+
+
+async def roulette_api(request):
+    init_data = request.headers.get("X-Telegram-Init-Data", "")
+    user = verify_webapp_init_data(init_data)
+    if not user:
+        return web.json_response({"error": "Открой рулетку через Telegram-бота."}, status=401)
+    uid = int(user["id"])
+    if security_blocked(uid):
+        return web.json_response({"error": "Доступ к функциям бота временно ограничен."}, status=403)
+
+    if request.path.endswith("/state"):
+        with connect_db() as db:
+            row = db.execute("SELECT tickets FROM users WHERE user_id=?", (uid,)).fetchone()
+            tickets = row[0] if row else 0
+            attempts = db.execute(
+                "SELECT won,gift_name,created_at FROM roulette_attempts "
+                "WHERE user_id=? ORDER BY id DESC LIMIT 15", (uid,)
+            ).fetchall()
+            gifts = db.execute(
+                "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
+            ).fetchall()
+        history = [
+            {"won": bool(won), "giftName": gift_name or "Ничего", "date": created_at}
+            for won, gift_name, created_at in attempts
+        ]
+        return web.json_response({
+            "tickets": tickets,
+            "winChance": int(GIFT_PROBABILITY * 100),
+            "history": history,
+            "gifts": [{"key": key, "name": name, "rare": bool(rare)} for key, name, weight, rare in gifts],
+        })
+
+    if request.path.endswith("/spin") and request.method == "POST":
+        selected = None
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                "UPDATE users SET tickets=tickets-1 WHERE user_id=? AND tickets>0",
+                (uid,),
+            )
+            if cursor.rowcount != 1:
+                db.rollback()
+                return web.json_response({"error": "У тебя закончились билеты. Пригласи друзей, чтобы получить новые."}, status=400)
+
+            won = gifts_enabled() and random.random() < GIFT_PROBABILITY
+            if won:
+                rows = db.execute(
+                    "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
+                ).fetchall()
+                valid = [row for row in rows if math.isfinite(float(row[2])) and float(row[2]) > 0]
+                if valid:
+                    selected = random.choices(valid, weights=[float(row[2]) for row in valid], k=1)[0]
+                else:
+                    won = False
+
+            gift_key = selected[0] if selected else None
+            gift_name = selected[1] if selected else None
+            created_at = utc_timestamp_string()
+            db.execute(
+                "INSERT INTO roulette_attempts(user_id,won,gift_key,gift_name,created_at) VALUES(?,?,?,?,?)",
+                (uid, int(won), gift_key, gift_name, created_at),
+            )
+            if won:
+                db.execute(
+                    "INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",
+                    (uid, gift_key, gift_name),
+                )
+            remaining = db.execute("SELECT tickets FROM users WHERE user_id=?", (uid,)).fetchone()[0]
+            db.commit()
+
+        if won:
+            display_name = escape(str(user.get("first_name") or "Игрок"))
+            username = user.get("username")
+            if username:
+                player = f'<a href="https://t.me/{escape(str(username), quote=True)}">{display_name}</a>'
+            else:
+                player = f'<a href="tg://user?id={uid}">{display_name}</a>'
+            try:
+                discussion_id = await resolve_discussion_group_chat_id()
+                if discussion_id is not None:
+                    rare_text = "Редкий подарок" if bool(selected[3]) else "Обычный подарок"
+                    sent = await bot.send_message(
+                        chat_id=discussion_id,
+                        text=f"🎉 <b>Новый выигрыш в рулетке!</b>\n👤 Участник: {player}\n🎁 Подарок: {escape(gift_name)}\n💎 {rare_text}",
+                        parse_mode=ParseMode.HTML,
+                    )
+                    await bot.pin_chat_message(
+                        chat_id=discussion_id, message_id=sent.message_id, disable_notification=True
+                    )
+            except Exception:
+                logger.exception("Не удалось опубликовать выигрыш из рулетки")
+            log_action(f"Выигрыш в рулетке: {gift_name}; билет потрачен", actor_id=uid)
+
+        return web.json_response({
+            "won": bool(won),
+            "giftKey": gift_key,
+            "giftName": gift_name,
+            "tickets": remaining,
+            "wheelIndex": random.choice((0, 9)) if won else random.randint(1, 8),
+            "message": f"Тебе выпало: {gift_name}" if won else "В этот раз ничего не выпало. Попробуй ещё раз!",
+        })
+
+    return web.json_response({"error": "Неизвестный запрос."}, status=404)
+
+
+ROULETTE_WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "roulette_web")
+
+
 async def start_upgrader_web_server():
     app = web.Application()
     app.router.add_get("/", upgrader_index)
+    app.router.add_get("/roulette", roulette_index)
+    app.router.add_get("/api/roulette/state", roulette_api)
+    app.router.add_post("/api/roulette/spin", roulette_api)
+    app.router.add_static("/roulette/assets/", ROULETTE_WEB_DIR, show_index=False)
     app.router.add_get("/api/state", upgrader_api)
     app.router.add_post("/api/upgrade", upgrader_api)
     app.router.add_post("/api/claim", upgrader_api)
@@ -2988,11 +3269,54 @@ async def upgrader_fair_command(message: Message):
     await message.answer("✅ Обычные шансы восстановлены.")
 
 
+VILNIUS_TZ = ZoneInfo("Europe/Vilnius")
+
+
+async def weekend_x2_scheduler():
+    """Automatically enable ticket X2 from Saturday 00:00 until Monday 00:00 in Vilnius."""
+    while True:
+        now_utc = datetime.now(timezone.utc)
+        local_now = now_utc.astimezone(VILNIUS_TZ)
+        with connect_db() as db:
+            marker = db.execute("SELECT value FROM bot_events WHERE event_key='x2_weekend_auto'").fetchone()
+            marker_value = marker[0] if marker else "0"
+            if local_now.weekday() in (5, 6):
+                if marker_value not in ("1", "manual"):
+                    days_to_monday = 7 - local_now.weekday()
+                    monday = (local_now + timedelta(days=days_to_monday)).replace(
+                        hour=0, minute=0, second=0, microsecond=0
+                    )
+                    end_utc = monday.astimezone(timezone.utc).isoformat()
+                    db.execute(
+                        "INSERT INTO bot_events(event_key,value) VALUES('x2_tickets_end',?) "
+                        "ON CONFLICT(event_key) DO UPDATE SET value=excluded.value",
+                        (end_utc,),
+                    )
+                    db.execute(
+                        "INSERT INTO bot_events(event_key,value) VALUES('x2_weekend_auto','1') "
+                        "ON CONFLICT(event_key) DO UPDATE SET value='1'"
+                    )
+                    logger.info("Автоматический X2 билетов включён до %s", end_utc)
+            elif marker_value == "1":
+                db.execute(
+                    "INSERT INTO bot_events(event_key,value) VALUES('x2_tickets_end',?) "
+                    "ON CONFLICT(event_key) DO UPDATE SET value=excluded.value",
+                    (now_utc.isoformat(),),
+                )
+                db.execute("UPDATE bot_events SET value='0' WHERE event_key='x2_weekend_auto'")
+                logger.info("Автоматический X2 билетов выключен")
+            elif marker_value == "manual":
+                # A manual X2 has its own end time; do not shorten it at Monday midnight.
+                db.execute("UPDATE bot_events SET value='0' WHERE event_key='x2_weekend_auto'")
+        await asyncio.sleep(60)
+
+
 # =========================
 # ЗАПУСК БОТА
 # =========================
 async def main():
     global GAME_CHAT_ID
+    migrate_database_to_persistent_storage()
     init_db()
     GAME_CHAT_ID = await resolve_discussion_group_chat_id()
     logger.info("Бот запущен")
@@ -3002,26 +3326,23 @@ async def main():
             BotCommand(command="start", description="Инструкция и правила"),
             BotCommand(command="profile", description="Мой профиль и статистика"),
             BotCommand(command="invite", description="Личная ссылка и билеты"),
-            BotCommand(command="gift", description="Испытать удачу"),
-            BotCommand(command="quests", description="Ежедневные задания"),
+            BotCommand(command="gift", description="Рулетка за билет"),
             BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="upgrader", description="ABUM Upgrader Mini App"),
             BotCommand(command="stats", description="Статистика"),
+            BotCommand(command="top", description="Топ активности: day/week/month/all"),
+            BotCommand(command="top_global", description="Общие рейтинги всех игроков"),
+            BotCommand(command="chatinvite", description="Ссылка приглашения в группу"),
             BotCommand(command="gifts", description="Шансы подарков"),
-            BotCommand(command="top_day", description="Топ приглашений за день"),
-            BotCommand(command="top_week", description="Топ приглашений за неделю"),
-            BotCommand(command="season_top", description="Топ сезона"),
-            BotCommand(command="mybonus", description="Мои бонусы"),
             BotCommand(command="report", description="Жалоба или обжалование"),
             BotCommand(command="cancel", description="Отменить обращение"),
-            BotCommand(command="tiktok", description="Случайный TikTok-ролик"),
-            BotCommand(command="tiktoklike", description="Мои лайкнутые ролики"),
         ]
         await bot.set_my_commands(public_commands)
         admin_commands = public_commands + [
             BotCommand(command="admin", description="Панель управления"),
-            BotCommand(command="admins", description="Команды управления, топы и события"),
+            BotCommand(command="admins", description="Команды управления и события"),
+            BotCommand(command="top_global", description="Общие рейтинги всех игроков"),
             BotCommand(command="cases", description="Список обращений"),
             BotCommand(command="case_view", description="Открыть обращение по ID"),
             BotCommand(command="case_resolve", description="Ответить на обращение"),
@@ -3031,12 +3352,7 @@ async def main():
             BotCommand(command="give_ticket", description="Выдать билеты"),
             BotCommand(command="remove_ticket", description="Убрать билеты"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
-            BotCommand(command="season_start", description="Запустить сезон на 30 дней"),
-            BotCommand(command="top_day", description="Посмотреть топ приглашений за день"),
-            BotCommand(command="top_week", description="Посмотреть топ приглашений за неделю"),
-            BotCommand(command="season_top", description="Посмотреть топ сезона"),
-            BotCommand(command="mybonus", description="Проверить бонусы за топ"),
-            BotCommand(command="tiktokadd", description="Добавить TikTok-ссылку"),
+            BotCommand(command="random_interval", description="Интервал случайных подарков"),
         ]
         for manager_id in {ADMIN_ID, OWNER_ID}:
             try:
@@ -3062,9 +3378,15 @@ async def main():
     except Exception:
         logger.exception("Не удалось обновить меню команд Telegram")
     web_runner = await start_upgrader_web_server()
+    weekend_task = asyncio.create_task(weekend_x2_scheduler())
     try:
         await dp.start_polling(bot)
     finally:
+        weekend_task.cancel()
+        try:
+            await weekend_task
+        except asyncio.CancelledError:
+            pass
         await web_runner.cleanup()
 
 
