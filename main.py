@@ -2896,7 +2896,7 @@ async def roulette_api(request):
         # Telegram Android WebView has been observed sending this POST with an
         # empty body despite fetch() receiving a JSON object. Prefer the
         # query-string selection, which is not dependent on request body transport.
-        selected_cells = normalize_roulette_cells(request.query.get("green_cells"))
+        selected_cells = normalize_roulette_cells(getattr(request, "query", {}).get("green_cells"))
         if selected_cells is None:
             try:
                 try:
