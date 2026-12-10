@@ -64,7 +64,7 @@ function updateControls() {
   if (state && !state.enabled) $("disabledNotice").classList.remove("hidden");
 }
 
-async function animateToCell(target) {
+async function animateToCell(target, won) {
   const cells = [...document.querySelectorAll(".cell")];
   const start = cells.findIndex(cell => cell.classList.contains("active"));
   const first = start < 0 ? 0 : start;
@@ -78,7 +78,7 @@ async function animateToCell(target) {
   }
   cells.forEach(cell => cell.classList.remove("active"));
   cells[target]?.classList.add("landed");
-  cells[target]?.classList.add("win-cell");
+  cells[target]?.classList.add(won ? "win-cell" : "lose-cell");
 }
 
 async function load() {
@@ -113,7 +113,7 @@ $("spin").addEventListener("click", async () => {
 
   try {
     const result = await api("/api/spin", "POST", { green_cells: selected });
-    await animateToCell(result.cell);
+    await animateToCell(result.cell, result.won);
     state.tickets = result.tickets;
     state.referrals = result.referrals;
     state.activeReferrals = result.activeReferrals;
