@@ -831,7 +831,7 @@ START_TEXT = """🎁 <b>GIFT CHANCE BOT — РОЗЫГРЫШ ПОДАРКОВ</b
 Добро пожаловать! Здесь ты можешь испытать удачу и выиграть Telegram-подарок. Перед участием прочитай инструкцию — в ней объяснены правила, билеты и бонусы.
 
 🎲 <b>Как работает розыгрыш?</b>
-Каждая попытка по команде /gift расходует один билет.
+Каждая попытка в рулетке расходует один билет. Команда /gift также открывает рулетку.
 
 • <b>75%</b> — в этот раз ничего не выпадет.
 • <b>25%</b> — ты выиграешь один из подарков из списка.
@@ -943,7 +943,7 @@ async def invite_command(message: Message):
     await message.answer(
         "🔗 <b>Твоя личная ссылка для приглашения:</b>\n\n"
         f"{escape(invite_url)}\n\n"
-        "Отправь её другу. Когда новый участник вступит в канал по этой ссылке, ты получишь один билет для попытки в /gift.\n\n"
+        "Отправь её другу. Когда новый участник вступит в канал по этой ссылке, ты получишь один билет для попытки в рулетке.\n\n"
         "Важно: засчитываются только новые участники, а пригласить самого себя нельзя.",
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
@@ -3059,7 +3059,7 @@ async def upgrader_command(message: Message):
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
     url = os.getenv("WEBAPP_URL", "").strip()
     if not url.startswith("https://"):
-        await message.answer("⚠️ Mini App ещё не подключён: добавь публичный HTTPS-адрес Replit в Secrets как WEBAPP_URL.")
+        await message.answer("⚠️ Mini App ещё не подключён: укажи публичный HTTPS-адрес Mini App в переменной WEBAPP_URL.")
         return
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🎰 Открыть ABUM Рулетку", web_app=WebAppInfo(url=url))]])
     await message.answer("🎰 <b>ABUM РУЛЕТКА</b>\n\nТрать билеты, выбирай две зелёные клетки и испытывай удачу. Подарки и шансы остались прежними.", parse_mode=ParseMode.HTML, reply_markup=keyboard)
@@ -3115,11 +3115,12 @@ async def main():
             BotCommand(command="start", description="Инструкция и правила"),
             BotCommand(command="profile", description="Мой профиль и статистика"),
             BotCommand(command="invite", description="Личная ссылка и билеты"),
-            BotCommand(command="gift", description="Испытать удачу"),
+            BotCommand(command="gift", description="Открыть рулетку"),
             BotCommand(command="quests", description="Ежедневные задания"),
             BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
-            BotCommand(command="upgrader", description="ABUM Upgrader Mini App"),
+            BotCommand(command="roulette", description="Открыть ABUM Рулетку"),
+            BotCommand(command="upgrader", description="ABUM Рулетка"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
             BotCommand(command="top_day", description="Топ приглашений за день"),
