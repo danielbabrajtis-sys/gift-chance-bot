@@ -221,18 +221,15 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(sum(outcomes), 1)
         self.assertEqual(main.get_ticket_count(101), 0)
 
-    def test_nothing_drop_consumes_ticket_without_win_or_announcement(self):
+    def test_gift_command_opens_roulette_without_spending_ticket(self):
         self.add_tickets(102, 2)
         user = SimpleNamespace(id=102, username="test_user", full_name="Test User")
         message = FakeMessage(user)
-        publisher = AsyncMock()
 
-        with patch.object(main, "publish_gift_win_announcement", publisher), \
-             patch.object(main.random, "random", return_value=0.75), \
-             patch.object(main.random, "choices") as choices:
+        with patch.dict(os.environ, {"WEBAPP_URL": "https://mini.example"}):
             asyncio.run(main.gift_command(message))
 
-        self.assertEqual(main.get_ticket_count(102), 1)
+        self.assertEqual(main.get_ticket_count(102), 2)
         with main.connect_db() as db:
             self.assertEqual(
                 db.execute(
@@ -240,65 +237,18 @@ class GiftLogicTests(unittest.TestCase):
                 ).fetchone()[0],
                 0,
             )
-        publisher.assert_not_awaited()
-        choices.assert_not_called()
-        self.assertTrue(any("Nothing dropped" in reply for reply in message.replies))
+        self.assertTrue(any("ABUM РУЛЕТКА" in reply for reply in message.replies))
 
-    def test_awarded_gift_commits_then_announces_and_pins(self):
+    def test_gift_command_without_webapp_url_does_not_spend_ticket(self):
         self.add_tickets(103, 2)
-        user = SimpleNamespace(id=103, username="winner_103", full_name="Winner & Co")
+        user = SimpleNamespace(id=103, username="test_user", full_name="Test User")
         message = FakeMessage(user)
 
-        class RecordingBot:
-            def __init__(self):
-                self.sent = []
-                self.pinned = []
-
-            async def get_chat(self, chat_id):
-                self.asserted_channel = chat_id
-                return SimpleNamespace(id=-1001, linked_chat_id=-1002)
-
-            async def send_message(self, *, chat_id, text, parse_mode):
-                with main.connect_db() as db:
-                    self.asserted_ticket_count = db.execute(
-                        "SELECT tickets FROM users WHERE user_id = 103"
-                    ).fetchone()[0]
-                    self.asserted_win_count = db.execute(
-                        "SELECT COUNT(*) FROM wins WHERE user_id = 103"
-                    ).fetchone()[0]
-                self.sent.append((chat_id, text, parse_mode))
-                return SimpleNamespace(message_id=7001)
-
-            async def pin_chat_message(self, *, chat_id, message_id):
-                self.pinned.append((chat_id, message_id))
-
-        fake_bot = RecordingBot()
-        main.bot = fake_bot
-        main.CHANNEL_ID = "@offline_test"
-        selected = []
-
-        def choose(population, weights, k):
-            self.assertAlmostEqual(math.fsum(weights), 1.0)
-            selected.extend(weights)
-            return [next(gift for gift in population if gift[0] == "ring")]
-
-        with patch.object(main.random, "random", return_value=0.1), \
-             patch.object(main.random, "choices", side_effect=choose):
+        with patch.dict(os.environ, {"WEBAPP_URL": ""}):
             asyncio.run(main.gift_command(message))
 
-        self.assertEqual(main.get_ticket_count(103), 1)
-        self.assertEqual(fake_bot.asserted_channel, "@offline_test")
-        self.assertEqual(fake_bot.asserted_ticket_count, 1)
-        self.assertEqual(fake_bot.asserted_win_count, 1)
-        self.assertEqual(fake_bot.sent[0][0], -1002)
-        self.assertEqual(fake_bot.sent[0][2], main.ParseMode.HTML)
-        self.assertIn(
-            '<a href="https://t.me/winner_103">@winner_103</a>',
-            fake_bot.sent[0][1],
-        )
-        self.assertIn("Rarity: Rare", fake_bot.sent[0][1])
-        self.assertEqual(fake_bot.pinned, [(-1002, 7001)])
-        self.assertTrue(selected)
+        self.assertEqual(main.get_ticket_count(103), 2)
+        self.assertTrue(any("WEBAPP_URL" in reply for reply in message.replies))
 
     def test_init_db_preserves_existing_rows_and_commands(self):
         with main.connect_db() as db:
