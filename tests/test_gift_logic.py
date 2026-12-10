@@ -252,18 +252,25 @@ class GiftLogicTests(unittest.TestCase):
             headers={"X-Telegram-Init-Data": "valid"},
             path="/api/roulette/spin",
             method="POST",
+            json=AsyncMock(return_value={"green_cells": [0, 9]}),
         )
+        fake_random = SimpleNamespace(random=lambda: 0.9, choice=lambda values: values[0])
         with patch.object(main, "verify_webapp_init_data", return_value={"id": 103, "first_name": "Test"}), \
-             patch.object(main.random, "random", return_value=0.9):
+             patch.object(main.random, "SystemRandom", return_value=fake_random), \
+             patch.object(main, "complete_daily_quest", return_value=False), \
+             patch.object(main, "publish_roulette_result", new=AsyncMock()):
             response = asyncio.run(main.roulette_api(request))
         payload = json.loads(response.text)
         self.assertFalse(payload["won"])
+        self.assertNotIn(payload["cell"], [0, 9])
         self.assertEqual(payload["tickets"], 0)
         self.assertEqual(main.get_ticket_count(103), 0)
         with main.connect_db() as db:
-            self.assertEqual(db.execute(
-                "SELECT COUNT(*) FROM roulette_attempts WHERE user_id=103"
-            ).fetchone()[0], 1)
+            row = db.execute(
+                "SELECT selected_cells,result_cell FROM roulette_attempts WHERE user_id=103"
+            ).fetchone()
+        self.assertEqual(json.loads(row[0]), [0, 9])
+        self.assertNotIn(row[1], [0, 9])
 
     def test_roulette_spin_records_server_selected_win(self):
         self.add_tickets(104, 1)
@@ -271,20 +278,43 @@ class GiftLogicTests(unittest.TestCase):
             headers={"X-Telegram-Init-Data": "valid"},
             path="/api/roulette/spin",
             method="POST",
+            json=AsyncMock(return_value={"green_cells": [2, 7]}),
         )
         selected = ("teddy", "🧸 Мишка", 80.0, 0)
+        fake_random = SimpleNamespace(
+            random=lambda: 0.1,
+            choices=lambda population, weights, k: [selected],
+            choice=lambda values: values[0],
+        )
+        publisher = AsyncMock()
         with patch.object(main, "verify_webapp_init_data", return_value={"id": 104, "first_name": "Test"}), \
-             patch.object(main.random, "random", return_value=0.1), \
-             patch.object(main.random, "choices", return_value=[selected]):
+             patch.object(main.random, "SystemRandom", return_value=fake_random), \
+             patch.object(main, "complete_daily_quest", return_value=False), \
+             patch.object(main, "publish_roulette_result", publisher):
             response = asyncio.run(main.roulette_api(request))
         payload = json.loads(response.text)
         self.assertTrue(payload["won"])
         self.assertEqual(payload["giftKey"], "teddy")
+        self.assertIn(payload["cell"], [2, 7])
         self.assertEqual(payload["tickets"], 0)
+        publisher.assert_awaited_once()
         with main.connect_db() as db:
             self.assertEqual(db.execute(
                 "SELECT COUNT(*) FROM wins WHERE user_id=104 AND gift_key='teddy'"
             ).fetchone()[0], 1)
+
+    def test_roulette_rejects_bad_cell_selection_without_spending_ticket(self):
+        self.add_tickets(105, 1)
+        request = SimpleNamespace(
+            headers={"X-Telegram-Init-Data": "valid"},
+            path="/api/roulette/spin",
+            method="POST",
+            json=AsyncMock(return_value={"green_cells": [2, 2]}),
+        )
+        with patch.object(main, "verify_webapp_init_data", return_value={"id": 105, "first_name": "Test"}):
+            response = asyncio.run(main.roulette_api(request))
+        self.assertEqual(response.status, 400)
+        self.assertEqual(main.get_ticket_count(105), 1)
 
     def test_random_drop_interval_can_be_set_from_zero_to_24_hours(self):
         message = FakeMessage(
