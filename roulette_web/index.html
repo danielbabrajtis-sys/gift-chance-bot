@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#100b20">
   <title>Gift Chance — Рулетка</title>
-  <link rel="stylesheet" href="/roulette/assets/style.css?v=roulette-20261210-6">
+  <link rel="stylesheet" href="/roulette/assets/style.css?v=roulette-20261210-7">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
@@ -18,18 +18,18 @@
 
     <section class="intro">
       <p class="eyebrow">ТВОЙ ШАНС</p>
-      <h2>Выбери две зелёные клетки</h2>
-      <p>Отметь любые две клетки из десяти, подтверди выбор и запускай рулетку. Одна попытка стоит один билет.</p>
+      <h2>Сделай ставку на два сектора</h2>
+      <p>Нажми на любые два сектора колеса, подтверди ставку и запускай вращение. Одна попытка стоит один билет.</p>
     </section>
 
     <section class="game-panel">
-      <div id="cells" class="cells" aria-label="Десять клеток рулетки"></div>
+      <div class="wheel-stage"><div class="wheel-pointer" aria-hidden="true"></div><div id="wheelRotor" class="wheel-rotor"></div></div>
       <p class="selection-hint" id="selectionHelp">Выбрано: 0 из 2</p>
-      <button class="confirm-button" id="confirm" disabled>ПОДТВЕРДИТЬ КЛЕТКИ</button>
+      <button class="confirm-button" id="confirm" disabled>ПОДТВЕРДИТЬ СТАВКУ</button>
       <button class="spin-button hidden" id="spin" disabled>🎡 КРУТИТЬ ЗА 1 БИЛЕТ</button>
       <button class="again-button hidden" id="again">ВЫБРАТЬ КЛЕТКИ ЗАНОВО</button>
       <p class="hint" id="status">Подключаем рулетку…</p>
-      <p class="odds-note">Шанс выигрыша остаётся прежним — <strong id="chance">20%</strong>. Выбор клеток не меняет вероятность: результат определяет сервер.</p>
+      <p class="odds-note">Шанс выигрыша — <strong id="chance">20%</strong>. Результат честно определяет сервер, а колесо показывает выпавший сектор.<p class="gift-switch-note" id="giftSwitchNote">Проверяем статус подарков…</p></p>
     </section>
 
     <section class="result hidden" id="result">
