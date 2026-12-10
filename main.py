@@ -2829,7 +2829,7 @@ async def roulette_index(request):
 
 def normalize_roulette_cells(body):
     """Accept the documented JSON payload plus older Mini App field aliases."""
-    if isinstance(body, list):
+    if isinstance(body, (list, str)):
         raw_cells = body
     elif isinstance(body, dict):
         raw_cells = None
