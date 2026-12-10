@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 import os
 import random
@@ -249,6 +250,73 @@ class GiftLogicTests(unittest.TestCase):
 
         self.assertEqual(main.get_ticket_count(103), 2)
         self.assertTrue(any("WEBAPP_URL" in reply for reply in message.replies))
+
+    def test_roulette_spin_keeps_existing_gift_chance_and_awards_prize(self):
+        self.add_tickets(104, 1)
+        publisher = AsyncMock()
+
+        class FakeRequest:
+            path = "/api/spin"
+            headers = {"X-Telegram-Init-Data": "valid"}
+
+            async def json(self):
+                return {"green_cells": [1, 8]}
+
+        user_data = {"id": 104, "first_name": "Winner", "username": "winner104"}
+        with patch.object(main, "verify_webapp_init_data", return_value=user_data), \
+             patch.object(main, "should_award_gift", return_value=True), \
+             patch.object(
+                 main,
+                 "get_current_gift_weights",
+                 return_value=(0, 0, [("teddy", "🧸 Мишка", 1.0, False, 0.0)]),
+             ), \
+             patch.object(main, "normalize_gift_weights", return_value=[1.0]), \
+             patch.object(main, "publish_roulette_result", publisher):
+            response = asyncio.run(main.upgrader_api(FakeRequest()))
+
+        result = json.loads(response.text)
+        self.assertTrue(result["won"])
+        self.assertIn(result["cell"], [1, 8])
+        self.assertEqual(result["gift"], "🧸 Мишка")
+        self.assertEqual(main.get_ticket_count(104), 1)  # daily gift quest awards its existing +1 ticket
+        publisher.assert_awaited_once()
+        with main.connect_db() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM wins WHERE user_id=104").fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id=104").fetchone()[0],
+                1,
+            )
+
+    def test_chat_member_invite_credits_ticket_once_and_notifies_inviter(self):
+        inviter_id = 905
+        referred_id = 906
+        with main.connect_db() as db:
+            db.execute(
+                "INSERT INTO invite_links(inviter_id,link) VALUES(?,?)",
+                (inviter_id, "https://t.me/+ref-test"),
+            )
+        sender = AsyncMock()
+        main.bot = SimpleNamespace(send_message=sender)
+        event = SimpleNamespace(
+            chat=SimpleNamespace(username="offline_test", id=-1001),
+            old_chat_member=SimpleNamespace(status=main.ChatMemberStatus.LEFT),
+            new_chat_member=SimpleNamespace(
+                status=main.ChatMemberStatus.MEMBER,
+                user=SimpleNamespace(id=referred_id, is_bot=False),
+            ),
+            invite_link=SimpleNamespace(invite_link="https://t.me/+ref-test"),
+        )
+
+        with patch.object(main, "complete_daily_quest", return_value=False):
+            asyncio.run(main.track_referral(event))
+            asyncio.run(main.track_referral(event))
+
+        self.assertEqual(main.get_ticket_count(inviter_id), 1)
+        self.assertEqual(main.get_referral_count(inviter_id), 1)
+        sender.assert_awaited_once()
 
     def test_init_db_preserves_existing_rows_and_commands(self):
         with main.connect_db() as db:
