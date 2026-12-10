@@ -927,7 +927,7 @@ async def start_command(message: Message):
         return
     rows = []
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
-    roulette_url = os.getenv("ROULETTE_WEBAPP_URL", "").strip() or (base_url + "/roulette" if base_url.startswith("https://") else "")
+    roulette_url = (base_url + "/roulette-v6?build=20261210-6") if base_url.startswith("https://") else ""
     if roulette_url.startswith("https://"):
         rows.append([InlineKeyboardButton(text="🎡 Открыть рулетку", web_app=WebAppInfo(url=roulette_url))])
     rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
@@ -1178,9 +1178,9 @@ async def gift_command(message: Message):
     if await security_block_notice(message):
         return
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
-    roulette_url = os.getenv("ROULETTE_WEBAPP_URL", "").strip()
-    if not roulette_url and base_url.startswith("https://"):
-        roulette_url = base_url + "/roulette"
+    # Always issue a versioned, never-before-used Mini App URL.
+    # Telegram Android may keep an old WebView alive even after asset cache headers change.
+    roulette_url = (base_url + "/roulette-v6?build=20261210-6") if base_url.startswith("https://") else ""
     if not roulette_url.startswith("https://"):
         await message.answer(
             "🎡 Рулетка пока не подключена. Попробуй немного позже.",
@@ -3025,6 +3025,7 @@ async def start_upgrader_web_server():
     app.router.add_get("/", roulette_index)
     app.router.add_get("/index.html", roulette_index)
     app.router.add_get("/roulette", roulette_index)
+    app.router.add_get("/roulette-v6", roulette_index)
     app.router.add_get("/api/roulette/state", roulette_api)
     app.router.add_post("/api/roulette/spin", roulette_api)
     app.router.add_post("/api/roulette/spin/{cells}", roulette_api)
