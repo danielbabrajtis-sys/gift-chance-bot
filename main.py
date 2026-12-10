@@ -281,6 +281,11 @@ def init_db():
             created_at TEXT NOT NULL
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS roulette_attempts_user_recent ON roulette_attempts(user_id, id DESC)")
+        roulette_columns = {row[1] for row in db.execute("PRAGMA table_info(roulette_attempts)")}
+        if "selected_cells" not in roulette_columns:
+            db.execute("ALTER TABLE roulette_attempts ADD COLUMN selected_cells TEXT")
+        if "result_cell" not in roulette_columns:
+            db.execute("ALTER TABLE roulette_attempts ADD COLUMN result_cell INTEGER")
 
 def register_user(user_id, username):
     with connect_db() as db:
@@ -535,6 +540,70 @@ async def publish_gift_win_announcement(user, gift_name, is_rare):
         await bot.pin_chat_message(chat_id=discussion_chat_id, message_id=sent_message.message_id)
     except Exception:
         logger.warning("Не удалось закрепить сообщение о выигрыше в чате обсуждений.")
+
+async def publish_roulette_result(user_id, first_name, username, won, gift_name=None, is_rare=False, gift_key=None):
+    """Публикует картинку результата рулетки; закрепляет только выигрыш."""
+    discussion_chat_id = await resolve_discussion_group_chat_id()
+    if discussion_chat_id is None:
+        return
+
+    display_name = escape(str(first_name or "Игрок"))
+    if username:
+        safe_username = escape(str(username))
+        safe_href = escape(str(username), quote=True)
+        player = f'{display_name} (<a href="https://t.me/{safe_href}">@{safe_username}</a>)'
+    else:
+        player = f'<a href="tg://user?id={int(user_id)}">{display_name}</a>'
+
+    if won:
+        image_name = "Win_NFT.jpg" if gift_key == "nft" else (
+            "Win_Rare.jpg" if gift_key in {"diamond", "ring"} else "Win.jpg"
+        )
+        rarity = "💎 Редкий подарок" if is_rare else "🎁 Обычный подарок"
+        caption = (
+            "🎉 <b>НОВЫЙ ВЫИГРЫШ В РУЛЕТКЕ!</b>\n"
+            f"👤 Победитель: {player}\n"
+            f"🎁 Подарок: <b>{escape(str(gift_name or 'Подарок'))}</b>\n"
+            f"{rarity}\n\n"
+            "Поздравляем с победой! 🍀"
+        )
+    else:
+        image_name = "Lose.jpg"
+        caption = (
+            "😿 <b>В этот раз рулетка не принесла подарок.</b>\n"
+            f"👤 Участник: {player}\n\n"
+            "Не расстраивайся — впереди новые попытки. Удачи в следующий раз! 🍀"
+        )
+
+    image_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), image_name)
+    try:
+        if os.path.isfile(image_path):
+            sent = await bot.send_photo(
+                chat_id=discussion_chat_id,
+                photo=FSInputFile(image_path),
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            logger.warning("Изображение результата рулетки не найдено: %s", image_name)
+            sent = await bot.send_message(
+                chat_id=discussion_chat_id,
+                text=caption,
+                parse_mode=ParseMode.HTML,
+            )
+    except Exception:
+        logger.exception("Не удалось опубликовать результат рулетки")
+        return
+
+    if won:
+        try:
+            await bot.pin_chat_message(
+                chat_id=discussion_chat_id,
+                message_id=sent.message_id,
+                disable_notification=True,
+            )
+        except Exception:
+            logger.exception("Не удалось закрепить выигрыш рулетки")
 
 
 # =========================
@@ -881,7 +950,9 @@ async def invite_command(message: Message):
         invite_url = row[0]
     else:
         try:
-            invite = await bot.create_chat_invite_link(chat_id=CHANNEL_ID, name=f"ref-{user.id}")
+            invite = await bot.create_chat_invite_link(
+                chat_id=CHANNEL_ID, name=f"ref-{user.id}", creates_join_request=False
+            )
         except Exception:
             await message.answer(
                 "⚠️ <b>Не удалось создать ссылку.</b>\n\n"
@@ -966,6 +1037,11 @@ async def track_referral(event: ChatMemberUpdated):
         return
     if is_target_channel(event.chat):
         if not event.invite_link:
+            logger.warning(
+                "Участник %s вступил в канал без invite_link; реферал не засчитан. "
+                "Проверь, что бот администратор канала и получает chat_member updates.",
+                joined.id,
+            )
             return
         with connect_db() as db:
             row = db.execute("SELECT inviter_id FROM invite_links WHERE link = ?",
@@ -3110,24 +3186,40 @@ async def roulette_api(request):
             row = db.execute("SELECT tickets FROM users WHERE user_id=?", (uid,)).fetchone()
             tickets = row[0] if row else 0
             attempts = db.execute(
-                "SELECT won,gift_name,created_at FROM roulette_attempts "
+                "SELECT won,gift_name,created_at,result_cell FROM roulette_attempts "
                 "WHERE user_id=? ORDER BY id DESC LIMIT 15", (uid,)
             ).fetchall()
             gifts = db.execute(
                 "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
             ).fetchall()
         history = [
-            {"won": bool(won), "giftName": gift_name or "Ничего", "date": created_at}
-            for won, gift_name, created_at in attempts
+            {"won": bool(won), "giftName": gift_name or "Ничего", "date": created_at,
+             "cell": result_cell}
+            for won, gift_name, created_at, result_cell in attempts
         ]
         return web.json_response({
             "tickets": tickets,
-            "winChance": int(GIFT_PROBABILITY * 100),
+            "winChance": int(GIFT_PROBABILITY * 100) if gifts_enabled() else 0,
             "history": history,
             "gifts": [{"key": key, "name": name, "rare": bool(rare)} for key, name, weight, rare in gifts],
         })
 
     if request.path.endswith("/spin") and request.method == "POST":
+        try:
+            body = await request.json()
+            selected_cells = body.get("green_cells")
+        except Exception:
+            return web.json_response({"error": "Некорректный запрос."}, status=400)
+
+        if (
+            not isinstance(selected_cells, list)
+            or len(selected_cells) != 2
+            or any(type(cell) is not int or cell < 0 or cell > 9 for cell in selected_cells)
+            or selected_cells[0] == selected_cells[1]
+        ):
+            return web.json_response({"error": "Выбери ровно две разные клетки."}, status=400)
+
+        secure_random = random.SystemRandom()
         selected = None
         with connect_db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -3137,68 +3229,80 @@ async def roulette_api(request):
             )
             if cursor.rowcount != 1:
                 db.rollback()
-                return web.json_response({"error": "У тебя закончились билеты. Пригласи друзей, чтобы получить новые."}, status=400)
+                return web.json_response(
+                    {"error": "У тебя закончились билеты. Пригласи друзей, чтобы получить новые."},
+                    status=400,
+                )
 
-            won = gifts_enabled() and random.random() < GIFT_PROBABILITY
+            won = gifts_enabled() and secure_random.random() < GIFT_PROBABILITY
             if won:
                 rows = db.execute(
                     "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
                 ).fetchall()
-                valid = [row for row in rows if math.isfinite(float(row[2])) and float(row[2]) > 0]
+                valid = [
+                    row for row in rows
+                    if math.isfinite(float(row[2])) and float(row[2]) > 0
+                ]
                 if valid:
-                    selected = random.choices(valid, weights=[float(row[2]) for row in valid], k=1)[0]
+                    selected = secure_random.choices(
+                        valid, weights=[float(row[2]) for row in valid], k=1
+                    )[0]
                 else:
                     won = False
 
             gift_key = selected[0] if selected else None
             gift_name = selected[1] if selected else None
+            is_rare = bool(selected[3]) if selected else False
+            if won:
+                result_cell = secure_random.choice(selected_cells)
+            else:
+                result_cell = secure_random.choice(
+                    [cell for cell in range(10) if cell not in selected_cells]
+                )
+
             created_at = utc_timestamp_string()
             db.execute(
-                "INSERT INTO roulette_attempts(user_id,won,gift_key,gift_name,created_at) VALUES(?,?,?,?,?)",
-                (uid, int(won), gift_key, gift_name, created_at),
+                "INSERT INTO roulette_attempts(user_id,won,gift_key,gift_name,created_at,selected_cells,result_cell) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (uid, int(won), gift_key, gift_name, created_at,
+                 json.dumps(selected_cells), result_cell),
             )
             if won:
                 db.execute(
                     "INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",
                     (uid, gift_key, gift_name),
                 )
-            remaining = db.execute("SELECT tickets FROM users WHERE user_id=?", (uid,)).fetchone()[0]
             db.commit()
 
-        if won:
-            display_name = escape(str(user.get("first_name") or "Игрок"))
-            username = user.get("username")
-            if username:
-                player = f'<a href="https://t.me/{escape(str(username), quote=True)}">{display_name}</a>'
-            else:
-                player = f'<a href="tg://user?id={uid}">{display_name}</a>'
-            try:
-                discussion_id = await resolve_discussion_group_chat_id()
-                if discussion_id is not None:
-                    rare_text = "Редкий подарок" if bool(selected[3]) else "Обычный подарок"
-                    sent = await bot.send_message(
-                        chat_id=discussion_id,
-                        text=f"🎉 <b>Новый выигрыш в рулетке!</b>\n👤 Участник: {player}\n🎁 Подарок: {escape(gift_name)}\n💎 {rare_text}",
-                        parse_mode=ParseMode.HTML,
-                    )
-                    await bot.pin_chat_message(
-                        chat_id=discussion_id, message_id=sent.message_id, disable_notification=True
-                    )
-            except Exception:
-                logger.exception("Не удалось опубликовать выигрыш из рулетки")
-            log_action(f"Выигрыш в рулетке: {gift_name}; билет потрачен", actor_id=uid)
+        try:
+            quest_completed = complete_daily_quest(uid, "gift")
+        except Exception:
+            logger.exception("Не удалось обновить ежедневное задание за рулетку")
+            quest_completed = False
+
+        log_action(
+            f"Выигрыш в рулетке: {gift_name}; билет потрачен" if won
+            else "Проигрыш в рулетке; билет потрачен",
+            actor_id=uid,
+        )
+        await publish_roulette_result(
+            uid, user.get("first_name", "Игрок"), user.get("username"),
+            bool(won), gift_name, is_rare, gift_key
+        )
 
         return web.json_response({
             "won": bool(won),
             "giftKey": gift_key,
             "giftName": gift_name,
-            "tickets": remaining,
-            "wheelIndex": random.choice((0, 9)) if won else random.randint(1, 8),
+            "tickets": get_ticket_count(uid),
+            "cell": result_cell,
+            "wheelIndex": result_cell,
+            "selectedCells": selected_cells,
+            "questCompleted": quest_completed,
             "message": f"Тебе выпало: {gift_name}" if won else "В этот раз ничего не выпало. Попробуй ещё раз!",
         })
 
     return web.json_response({"error": "Неизвестный запрос."}, status=404)
-
 
 ROULETTE_WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "roulette_web")
 
@@ -3380,7 +3484,7 @@ async def main():
     web_runner = await start_upgrader_web_server()
     weekend_task = asyncio.create_task(weekend_x2_scheduler())
     try:
-        await dp.start_polling(bot)
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         weekend_task.cancel()
         try:
