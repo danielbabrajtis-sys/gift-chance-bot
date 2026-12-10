@@ -100,7 +100,7 @@ async function load() {
 
 async function animateToCell(target, won) {
   const cells = [...document.querySelectorAll(".cell")];
-  const steps = 22 + target;
+  const steps = 20 + target;
   for (let step = 0; step <= steps; step++) {
     const index = step % 10;
     cells.forEach(cell => cell.classList.remove("active"));
