@@ -28,7 +28,7 @@ p{color:#a9a0bb;font-size:13px;line-height:1.5}
 .cell.chosen .cell-number,.cell.chosen .cell-label{color:#d2ffe7}
 .cell.active{transform:scale(1.06);border-color:#f6d77c;box-shadow:0 0 20px #f6d77c88}
 .cell.landed{border-color:#fff;box-shadow:0 0 24px #fff8}
-.cell.win-cell{background:linear-gradient(145deg,#1d8a57,#105d3a);border-color:#6bf0a9}
+.cell.win-cell{background:linear-gradient(145deg,#1d8a57,#105d3a);border-color:#6bf0a9}.cell.lose-cell{background:linear-gradient(145deg,#8b2844,#50182d);border-color:#ff7798}
 .hint{text-align:center;color:#c5b7dc;font-size:12px;font-weight:800;margin:15px 0}
 .primary,.secondary{width:100%;border:0;border-radius:14px;padding:16px;font-weight:900;letter-spacing:.5px;color:#fff;background:linear-gradient(100deg,#7d39db,#a14df5);box-shadow:0 8px 25px #7d39db44}
 .primary:disabled{opacity:.42}
