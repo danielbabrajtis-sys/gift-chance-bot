@@ -246,6 +246,19 @@ class GiftLogicTests(unittest.TestCase):
         self.assertTrue(any("3 билетов" in reply for reply in message.replies))
         self.assertIn("20%", message.replies[-1])
 
+    def test_primary_mini_app_root_serves_roulette_instead_of_upgrader(self):
+        response = asyncio.run(main.upgrader_index(SimpleNamespace()))
+        self.assertEqual(Path(response._path).parent.name, "roulette_web")
+        self.assertEqual(Path(response._path).name, "index.html")
+
+    def test_registering_user_updates_daily_streak_without_quests(self):
+        main.register_user(777, "streak_user")
+        with main.connect_db() as db:
+            row = db.execute(
+                "SELECT last_day, streak, best_streak FROM user_streaks WHERE user_id=777"
+            ).fetchone()
+        self.assertEqual(row, (main.today_utc(), 1, 1))
+
     def test_roulette_spin_spends_ticket_and_records_miss(self):
         self.add_tickets(103, 1)
         request = SimpleNamespace(
@@ -257,7 +270,6 @@ class GiftLogicTests(unittest.TestCase):
         fake_random = SimpleNamespace(random=lambda: 0.9, choice=lambda values: values[0])
         with patch.object(main, "verify_webapp_init_data", return_value={"id": 103, "first_name": "Test"}), \
              patch.object(main.random, "SystemRandom", return_value=fake_random), \
-             patch.object(main, "complete_daily_quest", return_value=False), \
              patch.object(main, "publish_roulette_result", new=AsyncMock()):
             response = asyncio.run(main.roulette_api(request))
         payload = json.loads(response.text)
@@ -289,7 +301,6 @@ class GiftLogicTests(unittest.TestCase):
         publisher = AsyncMock()
         with patch.object(main, "verify_webapp_init_data", return_value={"id": 104, "first_name": "Test"}), \
              patch.object(main.random, "SystemRandom", return_value=fake_random), \
-             patch.object(main, "complete_daily_quest", return_value=False), \
              patch.object(main, "publish_roulette_result", publisher):
             response = asyncio.run(main.roulette_api(request))
         payload = json.loads(response.text)
