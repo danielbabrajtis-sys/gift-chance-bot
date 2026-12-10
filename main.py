@@ -1157,7 +1157,7 @@ async def answer_with_result_image(message: Message, image_name: str, caption: s
 # =========================
 # ПОПЫТКА / ПОДАРОК
 # =========================
-@router.message(Command("gift"))
+@router.message(Command("gift", "roulette", "upgrader"))
 async def gift_command(message: Message):
     user = message.from_user
     register_user(user.id, user.username)
@@ -3110,7 +3110,8 @@ def verify_webapp_init_data(init_data):
         return None
 
 async def upgrader_index(request):
-    return web.FileResponse(os.path.join(UPGRADER_WEB_DIR, "index.html"))
+    # Legacy root entry point now opens the replacement roulette Mini App.
+    return await roulette_index(request)
 
 async def upgrader_api(request):
     user = verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data", ""))
@@ -3169,7 +3170,10 @@ async def upgrader_api(request):
     return web.json_response({"error":"Неизвестный запрос."},status=404)
 
 async def roulette_index(request):
-    return web.FileResponse(os.path.join(ROULETTE_WEB_DIR, "index.html"))
+    return web.FileResponse(
+        os.path.join(ROULETTE_WEB_DIR, "index.html"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
 
 
 async def roulette_api(request):
@@ -3309,15 +3313,13 @@ ROULETTE_WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rou
 
 async def start_upgrader_web_server():
     app = web.Application()
-    app.router.add_get("/", upgrader_index)
+    # The roulette is now the primary Mini App at both the root URL and /roulette.
+    app.router.add_get("/", roulette_index)
+    app.router.add_get("/index.html", roulette_index)
     app.router.add_get("/roulette", roulette_index)
     app.router.add_get("/api/roulette/state", roulette_api)
     app.router.add_post("/api/roulette/spin", roulette_api)
     app.router.add_static("/roulette/assets/", ROULETTE_WEB_DIR, show_index=False)
-    app.router.add_get("/api/state", upgrader_api)
-    app.router.add_post("/api/upgrade", upgrader_api)
-    app.router.add_post("/api/claim", upgrader_api)
-    app.router.add_static("/", UPGRADER_WEB_DIR, show_index=False)
     runner = web.AppRunner(app)
     await runner.setup()
     port = int(os.getenv("PORT", "8080"))
@@ -3326,52 +3328,7 @@ async def start_upgrader_web_server():
     logger.info("ABUM Upgrader Mini App web server started on port %s", port)
     return runner
 
-@router.message(Command("upgrader"))
-async def upgrader_command(message: Message):
-    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
-    url = os.getenv("WEBAPP_URL", "").strip()
-    if not url.startswith("https://"):
-        await message.answer("⚠️ Mini App ещё не подключён: добавь публичный HTTPS-адрес Replit в Secrets как WEBAPP_URL.")
-        return
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⚡ Открыть ABUM Upgrader", web_app=WebAppInfo(url=url))]])
-    await message.answer("⚡ <b>ABUM UPGRADER</b>\n\nВыбирай предмет, повышай его уровень и собирай коллекцию. Победы и поражения рассчитываются сервером.", parse_mode=ParseMode.HTML, reply_markup=keyboard)
-
-@router.message(Command("upgrader_give"))
-async def upgrader_give_command(message: Message):
-    if not message.from_user or not is_admin(message.from_user.id):
-        await message.answer("⛔ Только администратор может выдавать виртуальные предметы."); return
-    parts=(message.text or "").split()
-    if len(parts)!=4 or not parts[1].isdigit() or parts[2] not in UPGRADER_GIFTS or not parts[3].isdigit() or int(parts[3])<1 or int(parts[3])>10000:
-        await message.answer("Формат: /upgrader_give USER_ID gift_key количество\nКлючи: "+", ".join(UPGRADER_GIFTS)); return
-    uid,key,qty=int(parts[1]),parts[2],int(parts[3])
-    with connect_db() as db:
-        db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,?) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+excluded.quantity",(uid,key,qty))
-    await message.answer(f"✅ Начислено: {UPGRADER_GIFTS[key][0]} {UPGRADER_GIFTS[key][1]} × {qty}\nID игрока: {uid}")
-
-@router.message(Command("upgrader_on"))
-async def upgrader_on_command(message: Message):
-    if not message.from_user or not is_admin(message.from_user.id): await message.answer("⛔ Нет доступа."); return
-    with connect_db() as db: db.execute("INSERT INTO upgrader_settings(key,value) VALUES('enabled','1') ON CONFLICT(key) DO UPDATE SET value='1'")
-    await message.answer("✅ ABUM Upgrader включён.")
-
-@router.message(Command("upgrader_off"))
-async def upgrader_off_command(message: Message):
-    if not message.from_user or not is_admin(message.from_user.id): await message.answer("⛔ Нет доступа."); return
-    with connect_db() as db: db.execute("INSERT INTO upgrader_settings(key,value) VALUES('enabled','0') ON CONFLICT(key) DO UPDATE SET value='0'")
-    await message.answer("⛔ ABUM Upgrader отключён.")
-
-@router.message(Command("upgrader_losses_only"))
-async def upgrader_losses_only_command(message: Message):
-    if not message.from_user or not is_admin(message.from_user.id): await message.answer("⛔ Нет доступа."); return
-    with connect_db() as db: db.execute("INSERT INTO upgrader_settings(key,value) VALUES('losses_only','1') ON CONFLICT(key) DO UPDATE SET value='1'")
-    await message.answer("⚠️ Режим только поражений включён. Если шанс отображается игроку, он должен быть предупреждён о специальном режиме.")
-
-@router.message(Command("upgrader_fair"))
-async def upgrader_fair_command(message: Message):
-    if not message.from_user or not is_admin(message.from_user.id): await message.answer("⛔ Нет доступа."); return
-    with connect_db() as db: db.execute("INSERT INTO upgrader_settings(key,value) VALUES('losses_only','0') ON CONFLICT(key) DO UPDATE SET value='0'")
-    await message.answer("✅ Обычные шансы восстановлены.")
-
+# Legacy ABUM Upgrader commands are retired; /upgrader now opens the roulette via gift_command.
 
 VILNIUS_TZ = ZoneInfo("Europe/Vilnius")
 
@@ -3433,7 +3390,7 @@ async def main():
             BotCommand(command="gift", description="Рулетка за билет"),
             BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
-            BotCommand(command="upgrader", description="ABUM Upgrader Mini App"),
+            BotCommand(command="roulette", description="Открыть рулетку подарков"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="top", description="Топ активности: day/week/month/all"),
             BotCommand(command="top_global", description="Общие рейтинги всех игроков"),
