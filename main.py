@@ -2827,6 +2827,39 @@ async def roulette_index(request):
     )
 
 
+def normalize_roulette_cells(body):
+    """Accept the documented JSON payload plus older Mini App field aliases."""
+    if isinstance(body, list):
+        raw_cells = body
+    elif isinstance(body, dict):
+        raw_cells = None
+        for key in ("green_cells", "selected_cells", "selectedCells", "cells"):
+            if key in body:
+                raw_cells = body[key]
+                break
+    else:
+        return None
+
+    if isinstance(raw_cells, str):
+        try:
+            raw_cells = json.loads(raw_cells)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            raw_cells = re.split(r"[,;\s]+", raw_cells.strip())
+
+    if not isinstance(raw_cells, list):
+        return None
+
+    cells = []
+    for value in raw_cells:
+        if type(value) is int:
+            cells.append(value)
+        elif isinstance(value, str) and value.strip().isdigit():
+            cells.append(int(value.strip()))
+        else:
+            return None
+    return cells
+
+
 async def roulette_api(request):
     init_data = request.headers.get("X-Telegram-Init-Data", "")
     user = verify_webapp_init_data(init_data)
@@ -2861,10 +2894,25 @@ async def roulette_api(request):
 
     if request.path.endswith("/spin") and request.method == "POST":
         try:
-            body = await request.json()
-            selected_cells = body.get("green_cells")
-        except Exception:
-            return web.json_response({"error": "Некорректный запрос."}, status=400)
+            # Telegram WebView/proxies may alter the JSON content-type header.
+            # The body is still JSON, so do not reject it on content-type alone.
+            try:
+                body = await request.json(content_type=None)
+            except TypeError:
+                # Compatibility with lightweight request mocks used in tests.
+                body = await request.json()
+            selected_cells = normalize_roulette_cells(body)
+        except Exception as error:
+            logger.warning(
+                "Rejected unreadable roulette payload: content_type=%s content_length=%s error=%s",
+                getattr(request, "content_type", "unknown"),
+                getattr(request, "content_length", "unknown"),
+                type(error).__name__,
+            )
+            return web.json_response(
+                {"error": "Не удалось прочитать выбор клеток. Обнови мини-приложение и попробуй снова."},
+                status=400,
+            )
 
         if (
             not isinstance(selected_cells, list)

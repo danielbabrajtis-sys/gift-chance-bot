@@ -314,6 +314,13 @@ class GiftLogicTests(unittest.TestCase):
                 "SELECT COUNT(*) FROM wins WHERE user_id=104 AND gift_key='teddy'"
             ).fetchone()[0], 1)
 
+    def test_roulette_payload_accepts_legacy_cell_field_aliases_and_numeric_strings(self):
+        self.assertEqual(main.normalize_roulette_cells({"green_cells": [1, 8]}), [1, 8])
+        self.assertEqual(main.normalize_roulette_cells({"selected_cells": ["2", "7"]}), [2, 7])
+        self.assertEqual(main.normalize_roulette_cells({"selectedCells": "[3, 9]"}), [3, 9])
+        self.assertEqual(main.normalize_roulette_cells([0, 6]), [0, 6])
+        self.assertIsNone(main.normalize_roulette_cells({"source": "old-upgrader"}))
+
     def test_roulette_rejects_bad_cell_selection_without_spending_ticket(self):
         self.add_tickets(105, 1)
         request = SimpleNamespace(

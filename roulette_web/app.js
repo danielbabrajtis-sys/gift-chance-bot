@@ -12,14 +12,16 @@ let spinning = false;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function api(path, method = "GET", body = null) {
-  const response = await fetch(path, {
-    method,
-    headers: {
-      "X-Telegram-Init-Data": initData,
-      "Content-Type": "application/json"
-    },
-    body: body ? JSON.stringify(body) : undefined
-  });
+  const headers = {
+    "X-Telegram-Init-Data": initData,
+    "Accept": "application/json"
+  };
+  const options = { method, headers, cache: "no-store" };
+  if (body !== null && body !== undefined) {
+    headers["Content-Type"] = "application/json; charset=utf-8";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Не удалось выполнить запрос.");
   return data;
@@ -133,7 +135,10 @@ async function spin() {
   renderCells();
 
   try {
-    const data = await api("/api/roulette/spin", "POST", { green_cells: selected });
+    const data = await api("/api/roulette/spin", "POST", {
+      green_cells: selected,
+      selected_cells: selected
+    });
     await animateToCell(data.cell, data.won);
     state.tickets = data.tickets;
     showResult(data);
