@@ -2826,6 +2826,15 @@ async def roulette_index(request):
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
     )
 
+async def roulette_asset(request):
+    filename = request.match_info.get("filename", "")
+    if filename not in {"app.js", "style.css"}:
+        raise web.HTTPNotFound()
+    return web.FileResponse(
+        os.path.join(ROULETTE_WEB_DIR, filename),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
 
 def normalize_roulette_cells(body):
     """Accept the documented JSON payload plus older Mini App field aliases."""
@@ -2892,11 +2901,16 @@ async def roulette_api(request):
             "gifts": [{"key": key, "name": name, "rare": bool(rare)} for key, name, weight, rare in gifts],
         })
 
-    if request.path.endswith("/spin") and request.method == "POST":
+    if request.path.startswith("/api/roulette/spin") and request.method == "POST":
         # Telegram Android WebView has been observed sending this POST with an
         # empty body despite fetch() receiving a JSON object. Prefer the
         # query-string selection, which is not dependent on request body transport.
-        selected_cells = normalize_roulette_cells(getattr(request, "query", {}).get("green_cells"))
+        # Prefer cell IDs embedded in the path. This avoids both POST-body
+        # loss and query-string handling quirks in Telegram's Android WebView.
+        path_cells = getattr(request, "match_info", {}).get("cells")
+        selected_cells = normalize_roulette_cells(path_cells) if path_cells is not None else None
+        if selected_cells is None:
+            selected_cells = normalize_roulette_cells(getattr(request, "query", {}).get("green_cells"))
         if selected_cells is None:
             try:
                 try:
@@ -3013,6 +3027,8 @@ async def start_upgrader_web_server():
     app.router.add_get("/roulette", roulette_index)
     app.router.add_get("/api/roulette/state", roulette_api)
     app.router.add_post("/api/roulette/spin", roulette_api)
+    app.router.add_post("/api/roulette/spin/{cells}", roulette_api)
+    app.router.add_get("/roulette/assets/{filename}", roulette_asset)
     app.router.add_static("/roulette/assets/", ROULETTE_WEB_DIR, show_index=False)
     runner = web.AppRunner(app)
     await runner.setup()
