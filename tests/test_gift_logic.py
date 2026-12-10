@@ -113,8 +113,8 @@ class GiftLogicTests(unittest.TestCase):
         total, active, gifts = main.get_current_gift_weights(77, now=now)
         by_key = {gift[0]: gift for gift in gifts}
         self.assertEqual((total, active), (10, 10))
-        self.assertAlmostEqual(by_key["teddy"][2], 50 * 1.001)
-        self.assertAlmostEqual(by_key["ring"][2], 10 * 1.002)
+        self.assertAlmostEqual(by_key["teddy"][2], 80 * 1.001)
+        self.assertAlmostEqual(by_key["ring"][2], 2 * 1.002)
         self.assertAlmostEqual(by_key["nft"][2], 1 * 1.01)
         self.assertEqual(
             main.get_gift_boost_percent("nft", True, 10),
@@ -128,7 +128,7 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(main.get_bonus_multiplier(), 2.0)
         _, _, scaled = main.get_current_gift_weights(77, now=now)
         scaled_by_key = {gift[0]: gift for gift in scaled}
-        self.assertAlmostEqual(scaled_by_key["teddy"][2], 50 * 1.002)
+        self.assertAlmostEqual(scaled_by_key["teddy"][2], 80 * 1.002)
 
     def test_active_referrals_expire_independently_and_persist(self):
         now = datetime(2026, 10, 13, 12, tzinfo=timezone.utc)
@@ -331,7 +331,7 @@ class GiftLogicTests(unittest.TestCase):
                 "VALUES (502, 501, '2026-10-13 11:00:00')"
             )
             db.execute(
-                "UPDATE gifts SET weight = 123.5, rare = 1 WHERE gift_key = 'teddy'"
+                "UPDATE gifts SET weight = 123.5 WHERE gift_key = 'teddy'"
             )
             db.execute(
                 "UPDATE settings SET value = '2.5' WHERE key = 'bonus_percent'"
@@ -361,7 +361,7 @@ class GiftLogicTests(unittest.TestCase):
         asyncio.run(main.setbonus_command(message))
         self.assertEqual(main.get_bonus_percent(), 1.0)
         self.assertEqual(main.get_bonus_multiplier(), 2.0)
-        self.assertTrue(any("2x" in reply for reply in message.replies))
+        self.assertTrue(any("2×" in reply for reply in message.replies))
 
 
 class FakeMessage:
