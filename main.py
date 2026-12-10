@@ -2889,6 +2889,10 @@ async def roulette_api(request):
             gifts = db.execute(
                 "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
             ).fetchall()
+            gift_switch = db.execute(
+                "SELECT value FROM settings WHERE key='gift_drops_enabled'"
+            ).fetchone()
+            gift_drops_enabled = gift_switch is None or gift_switch[0] == '1'
         history = [
             {"won": bool(won), "giftName": gift_name or "Ничего", "date": created_at,
              "cell": result_cell}
@@ -2896,7 +2900,8 @@ async def roulette_api(request):
         ]
         return web.json_response({
             "tickets": tickets,
-            "winChance": int(GIFT_PROBABILITY * 100) if gifts_enabled() else 0,
+            "winChance": int(GIFT_PROBABILITY * 100) if gift_drops_enabled else 0,
+            "giftsEnabled": gift_drops_enabled,
             "history": history,
             "gifts": [{"key": key, "name": name, "rare": bool(rare)} for key, name, weight, rare in gifts],
         })
@@ -2953,7 +2958,11 @@ async def roulette_api(request):
                     status=400,
                 )
 
-            won = gifts_enabled() and secure_random.random() < GIFT_PROBABILITY
+            gift_switch = db.execute(
+                "SELECT value FROM settings WHERE key='gift_drops_enabled'"
+            ).fetchone()
+            gift_drops_enabled = gift_switch is None or gift_switch[0] == '1'
+            won = gift_drops_enabled and secure_random.random() < GIFT_PROBABILITY
             if won:
                 rows = db.execute(
                     "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
@@ -3008,6 +3017,7 @@ async def roulette_api(request):
             "giftKey": gift_key,
             "giftName": gift_name,
             "tickets": get_ticket_count(uid),
+            "giftsEnabled": gift_drops_enabled,
             "cell": result_cell,
             "wheelIndex": result_cell,
             "selectedCells": selected_cells,
