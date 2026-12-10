@@ -135,10 +135,10 @@ async function spin() {
   renderCells();
 
   try {
-    const data = await api("/api/roulette/spin", "POST", {
-      green_cells: selected,
-      selected_cells: selected
-    });
+    // Send the two chosen cells in the URL: Telegram Android WebView
+    // has been observed dropping fetch POST bodies (Content-Length: 0).
+    const selection = encodeURIComponent(selected.join(","));
+    const data = await api(`/api/roulette/spin?green_cells=${selection}`, "POST");
     await animateToCell(data.cell, data.won);
     state.tickets = data.tickets;
     showResult(data);
