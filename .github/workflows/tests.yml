@@ -2,8 +2,13 @@ name: Tests
 
 on:
   push:
-    branches: ["**"]
+    branches:
+      - main
+      - roulette-miniapp
   pull_request:
+    branches:
+      - main
+  workflow_dispatch:
 
 jobs:
   unit-tests:
