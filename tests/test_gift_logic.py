@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 import os
 import random
@@ -112,8 +113,8 @@ class GiftLogicTests(unittest.TestCase):
         total, active, gifts = main.get_current_gift_weights(77, now=now)
         by_key = {gift[0]: gift for gift in gifts}
         self.assertEqual((total, active), (10, 10))
-        self.assertAlmostEqual(by_key["teddy"][2], 50 * 1.001)
-        self.assertAlmostEqual(by_key["ring"][2], 10 * 1.002)
+        self.assertAlmostEqual(by_key["teddy"][2], 80 * 1.001)
+        self.assertAlmostEqual(by_key["ring"][2], 2 * 1.002)
         self.assertAlmostEqual(by_key["nft"][2], 1 * 1.01)
         self.assertEqual(
             main.get_gift_boost_percent("nft", True, 10),
@@ -127,7 +128,7 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(main.get_bonus_multiplier(), 2.0)
         _, _, scaled = main.get_current_gift_weights(77, now=now)
         scaled_by_key = {gift[0]: gift for gift in scaled}
-        self.assertAlmostEqual(scaled_by_key["teddy"][2], 50 * 1.002)
+        self.assertAlmostEqual(scaled_by_key["teddy"][2], 80 * 1.002)
 
     def test_active_referrals_expire_independently_and_persist(self):
         now = datetime(2026, 10, 13, 12, tzinfo=timezone.utc)
@@ -221,18 +222,15 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(sum(outcomes), 1)
         self.assertEqual(main.get_ticket_count(101), 0)
 
-    def test_nothing_drop_consumes_ticket_without_win_or_announcement(self):
+    def test_gift_command_opens_roulette_without_spending_ticket(self):
         self.add_tickets(102, 2)
         user = SimpleNamespace(id=102, username="test_user", full_name="Test User")
         message = FakeMessage(user)
-        publisher = AsyncMock()
 
-        with patch.object(main, "publish_gift_win_announcement", publisher), \
-             patch.object(main.random, "random", return_value=0.75), \
-             patch.object(main.random, "choices") as choices:
+        with patch.dict(os.environ, {"WEBAPP_URL": "https://mini.example"}):
             asyncio.run(main.gift_command(message))
 
-        self.assertEqual(main.get_ticket_count(102), 1)
+        self.assertEqual(main.get_ticket_count(102), 2)
         with main.connect_db() as db:
             self.assertEqual(
                 db.execute(
@@ -240,65 +238,85 @@ class GiftLogicTests(unittest.TestCase):
                 ).fetchone()[0],
                 0,
             )
-        publisher.assert_not_awaited()
-        choices.assert_not_called()
-        self.assertTrue(any("Nothing dropped" in reply for reply in message.replies))
+        self.assertTrue(any("ABUM РУЛЕТКА" in reply for reply in message.replies))
 
-    def test_awarded_gift_commits_then_announces_and_pins(self):
+    def test_gift_command_without_webapp_url_does_not_spend_ticket(self):
         self.add_tickets(103, 2)
-        user = SimpleNamespace(id=103, username="winner_103", full_name="Winner & Co")
+        user = SimpleNamespace(id=103, username="test_user", full_name="Test User")
         message = FakeMessage(user)
 
-        class RecordingBot:
-            def __init__(self):
-                self.sent = []
-                self.pinned = []
-
-            async def get_chat(self, chat_id):
-                self.asserted_channel = chat_id
-                return SimpleNamespace(id=-1001, linked_chat_id=-1002)
-
-            async def send_message(self, *, chat_id, text, parse_mode):
-                with main.connect_db() as db:
-                    self.asserted_ticket_count = db.execute(
-                        "SELECT tickets FROM users WHERE user_id = 103"
-                    ).fetchone()[0]
-                    self.asserted_win_count = db.execute(
-                        "SELECT COUNT(*) FROM wins WHERE user_id = 103"
-                    ).fetchone()[0]
-                self.sent.append((chat_id, text, parse_mode))
-                return SimpleNamespace(message_id=7001)
-
-            async def pin_chat_message(self, *, chat_id, message_id):
-                self.pinned.append((chat_id, message_id))
-
-        fake_bot = RecordingBot()
-        main.bot = fake_bot
-        main.CHANNEL_ID = "@offline_test"
-        selected = []
-
-        def choose(population, weights, k):
-            self.assertAlmostEqual(math.fsum(weights), 1.0)
-            selected.extend(weights)
-            return [next(gift for gift in population if gift[0] == "ring")]
-
-        with patch.object(main.random, "random", return_value=0.1), \
-             patch.object(main.random, "choices", side_effect=choose):
+        with patch.dict(os.environ, {"WEBAPP_URL": ""}):
             asyncio.run(main.gift_command(message))
 
-        self.assertEqual(main.get_ticket_count(103), 1)
-        self.assertEqual(fake_bot.asserted_channel, "@offline_test")
-        self.assertEqual(fake_bot.asserted_ticket_count, 1)
-        self.assertEqual(fake_bot.asserted_win_count, 1)
-        self.assertEqual(fake_bot.sent[0][0], -1002)
-        self.assertEqual(fake_bot.sent[0][2], main.ParseMode.HTML)
-        self.assertIn(
-            '<a href="https://t.me/winner_103">@winner_103</a>',
-            fake_bot.sent[0][1],
+        self.assertEqual(main.get_ticket_count(103), 2)
+        self.assertTrue(any("WEBAPP_URL" in reply for reply in message.replies))
+
+    def test_roulette_spin_keeps_existing_gift_chance_and_awards_prize(self):
+        self.add_tickets(104, 1)
+        publisher = AsyncMock()
+
+        class FakeRequest:
+            path = "/api/spin"
+            headers = {"X-Telegram-Init-Data": "valid"}
+
+            async def json(self):
+                return {"green_cells": [1, 8]}
+
+        user_data = {"id": 104, "first_name": "Winner", "username": "winner104"}
+        with patch.object(main, "verify_webapp_init_data", return_value=user_data), \
+             patch.object(main, "should_award_gift", return_value=True), \
+             patch.object(
+                 main,
+                 "get_current_gift_weights",
+                 return_value=(0, 0, [("teddy", "🧸 Мишка", 1.0, False, 0.0)]),
+             ), \
+             patch.object(main, "normalize_gift_weights", return_value=[1.0]), \
+             patch.object(main, "publish_roulette_result", publisher):
+            response = asyncio.run(main.upgrader_api(FakeRequest()))
+
+        result = json.loads(response.text)
+        self.assertTrue(result["won"])
+        self.assertIn(result["cell"], [1, 8])
+        self.assertEqual(result["gift"], "🧸 Мишка")
+        self.assertEqual(main.get_ticket_count(104), 1)  # daily gift quest awards its existing +1 ticket
+        publisher.assert_awaited_once()
+        with main.connect_db() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM wins WHERE user_id=104").fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id=104").fetchone()[0],
+                1,
+            )
+
+    def test_chat_member_invite_credits_ticket_once_and_notifies_inviter(self):
+        inviter_id = 905
+        referred_id = 906
+        with main.connect_db() as db:
+            db.execute(
+                "INSERT INTO invite_links(inviter_id,link) VALUES(?,?)",
+                (inviter_id, "https://t.me/+ref-test"),
+            )
+        sender = AsyncMock()
+        main.bot = SimpleNamespace(send_message=sender)
+        event = SimpleNamespace(
+            chat=SimpleNamespace(username="offline_test", id=-1001),
+            old_chat_member=SimpleNamespace(status=main.ChatMemberStatus.LEFT),
+            new_chat_member=SimpleNamespace(
+                status=main.ChatMemberStatus.MEMBER,
+                user=SimpleNamespace(id=referred_id, is_bot=False),
+            ),
+            invite_link=SimpleNamespace(invite_link="https://t.me/+ref-test"),
         )
-        self.assertIn("Rarity: Rare", fake_bot.sent[0][1])
-        self.assertEqual(fake_bot.pinned, [(-1002, 7001)])
-        self.assertTrue(selected)
+
+        with patch.object(main, "complete_daily_quest", return_value=False):
+            asyncio.run(main.track_referral(event))
+            asyncio.run(main.track_referral(event))
+
+        self.assertEqual(main.get_ticket_count(inviter_id), 1)
+        self.assertEqual(main.get_referral_count(inviter_id), 1)
+        sender.assert_awaited_once()
 
     def test_init_db_preserves_existing_rows_and_commands(self):
         with main.connect_db() as db:
@@ -313,7 +331,7 @@ class GiftLogicTests(unittest.TestCase):
                 "VALUES (502, 501, '2026-10-13 11:00:00')"
             )
             db.execute(
-                "UPDATE gifts SET weight = 123.5, rare = 1 WHERE gift_key = 'teddy'"
+                "UPDATE gifts SET weight = 123.5 WHERE gift_key = 'teddy'"
             )
             db.execute(
                 "UPDATE settings SET value = '2.5' WHERE key = 'bonus_percent'"
@@ -343,7 +361,7 @@ class GiftLogicTests(unittest.TestCase):
         asyncio.run(main.setbonus_command(message))
         self.assertEqual(main.get_bonus_percent(), 1.0)
         self.assertEqual(main.get_bonus_multiplier(), 2.0)
-        self.assertTrue(any("2x" in reply for reply in message.replies))
+        self.assertTrue(any("2×" in reply for reply in message.replies))
 
 
 class FakeMessage:

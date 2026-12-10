@@ -227,6 +227,15 @@ def init_db():
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, source_key TEXT NOT NULL, target_key TEXT NOT NULL, chance REAL NOT NULL, won INTEGER NOT NULL, created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.execute("""CREATE TABLE IF NOT EXISTS roulette_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            selected_cells TEXT NOT NULL,
+            result_cell INTEGER NOT NULL,
+            won INTEGER NOT NULL,
+            gift_key TEXT,
+            created_at TEXT NOT NULL
+        )""")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('enabled','1')")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('losses_only','0')")
 
@@ -477,6 +486,58 @@ async def publish_gift_win_announcement(user, gift_name, is_rare):
         await bot.pin_chat_message(chat_id=discussion_chat_id, message_id=sent_message.message_id)
     except Exception:
         logger.warning("Не удалось закрепить сообщение о выигрыше в чате обсуждений.")
+
+async def publish_roulette_result(user_id, first_name, username, won, gift_name=None, is_rare=False, gift_key=None):
+    """Публикует результат рулетки: победу закрепляет, проигрыш — нет."""
+    discussion_chat_id = await resolve_discussion_group_chat_id()
+    if discussion_chat_id is None:
+        return
+    display_name = escape(first_name or "Игрок")
+    if username:
+        safe_username = escape(username)
+        safe_href = escape(username, quote=True)
+        player = f'{display_name} (<a href="https://t.me/{safe_href}">@{safe_username}</a>)'
+    else:
+        player = f'<a href="tg://user?id={int(user_id)}">{display_name}</a>'
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    if won:
+        image_name = "Win_NFT.jpg" if gift_key == "nft" else (
+            "Win_Rare.jpg" if gift_key in {"diamond", "ring"} else "Win.jpg"
+        )
+        rarity = "💎 Редкий подарок" if is_rare else "🎁 Обычный подарок"
+        caption = (
+            "🎉 <b>НОВЫЙ ВЫИГРЫШ В РУЛЕТКЕ!</b>\n"
+            f"👤 Победитель: {player}\n"
+            f"🎁 Подарок: <b>{escape(gift_name or 'Подарок')}</b>\n"
+            f"{rarity}\n\n"
+            "Поздравляем с победой! 🍀"
+        )
+    else:
+        image_name = "Lose.jpg"
+        caption = (
+            "😿 <b>В этот раз рулетка не принесла подарок.</b>\n"
+            f"👤 Участник: {player}\n\n"
+            "Не расстраивайся — впереди новые попытки. Удачи в следующий раз! 🍀"
+        )
+    image_path = os.path.join(base_dir, image_name)
+    try:
+        if os.path.isfile(image_path):
+            sent_message = await bot.send_photo(
+                chat_id=discussion_chat_id, photo=FSInputFile(image_path),
+                caption=caption, parse_mode=ParseMode.HTML,
+            )
+        else:
+            sent_message = await bot.send_message(
+                chat_id=discussion_chat_id, text=caption, parse_mode=ParseMode.HTML
+            )
+    except Exception:
+        logger.exception("Не удалось опубликовать результат рулетки в чате обсуждений")
+        return
+    if won:
+        try:
+            await bot.pin_chat_message(chat_id=discussion_chat_id, message_id=sent_message.message_id)
+        except Exception:
+            logger.warning("Не удалось закрепить выигрыш рулетки в чате обсуждений")
 
 
 # =========================
@@ -770,7 +831,7 @@ START_TEXT = """🎁 <b>GIFT CHANCE BOT — РОЗЫГРЫШ ПОДАРКОВ</b
 Добро пожаловать! Здесь ты можешь испытать удачу и выиграть Telegram-подарок. Перед участием прочитай инструкцию — в ней объяснены правила, билеты и бонусы.
 
 🎲 <b>Как работает розыгрыш?</b>
-Каждая попытка по команде /gift расходует один билет.
+Каждая попытка в рулетке расходует один билет. Команда /gift также открывает рулетку.
 
 • <b>75%</b> — в этот раз ничего не выпадет.
 • <b>25%</b> — ты выиграешь один из подарков из списка.
@@ -807,7 +868,7 @@ START_TEXT = """🎁 <b>GIFT CHANCE BOT — РОЗЫГРЫШ ПОДАРКОВ</b
 📋 <b>Команды участника</b>
 /start — открыть эту инструкцию
 /invite — получить личную ссылку и приглашать друзей
-/gift — потратить билет и испытать удачу
+/roulette — открыть мини-приложение с рулеткой
 /stats — посмотреть свои билеты, приглашения и бонусы
 /gifts — посмотреть актуальные шансы выпадения подарков
 
@@ -831,7 +892,7 @@ START_TEXT = """🎁 <b>GIFT CHANCE BOT — РОЗЫГРЫШ ПОДАРКОВ</b
 🎟️ <b>Важно для новичков</b>
 1. Нажми /invite и отправь личную ссылку другу.
 2. Когда новый участник вступит в канал по ссылке, тебе начислится билет (во время X2 — два).
-3. Используй /gift: шанс получить подарок — 25%, шанс ничего не получить — 75%.
+3. Используй /roulette: шанс получить подарок остаётся прежним — 25%, шанс ничего не получить — 75%.
 4. Выполняй /quests каждый день, чтобы получать билеты и дополнительные попытки /mystery.
 5. Для сохранения серии выполняй хотя бы одно ежедневное задание каждый день.
 
@@ -865,7 +926,9 @@ async def invite_command(message: Message):
         invite_url = row[0]
     else:
         try:
-            invite = await bot.create_chat_invite_link(chat_id=CHANNEL_ID, name=f"ref-{user.id}")
+            invite = await bot.create_chat_invite_link(
+                chat_id=CHANNEL_ID, name=f"ref-{user.id}", creates_join_request=False
+            )
         except Exception:
             await message.answer(
                 "⚠️ <b>Не удалось создать ссылку.</b>\n\n"
@@ -880,7 +943,7 @@ async def invite_command(message: Message):
     await message.answer(
         "🔗 <b>Твоя личная ссылка для приглашения:</b>\n\n"
         f"{escape(invite_url)}\n\n"
-        "Отправь её другу. Когда новый участник вступит в канал по этой ссылке, ты получишь один билет для попытки в /gift.\n\n"
+        "Отправь её другу. Когда новый участник вступит в канал по этой ссылке, ты получишь один билет для попытки в рулетке.\n\n"
         "Важно: засчитываются только новые участники, а пригласить самого себя нельзя.",
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
@@ -947,7 +1010,14 @@ async def track_referral(event: ChatMemberUpdated):
     if is_active_member(event.old_chat_member) or not is_active_member(event.new_chat_member):
         return
     invited_user = event.new_chat_member.user
-    if invited_user.is_bot or not event.invite_link:
+    if invited_user.is_bot:
+        return
+    if not event.invite_link:
+        logger.warning(
+            "Новый участник %s вступил в канал без invite_link; реферал не может быть определён. "
+            "Проверь права бота на приглашение участников и способ вступления.",
+            invited_user.id,
+        )
         return
     used_link = event.invite_link.invite_link
     with connect_db() as db:
@@ -982,7 +1052,7 @@ async def track_referral(event: ChatMemberUpdated):
             + ("🎯 За задание /quests дополнительно начислено 2 билета!\n" if referral_quest_done else "")
             + f"👥 Всего приглашено: {total}\n"
             f"🎫 Билетов сейчас: {get_ticket_count(inviter_id)}\n\n"
-            "Испытай удачу командой /gift.",
+            "Испытай удачу в рулетке командой /roulette.",
             parse_mode=ParseMode.HTML,
         )
     except Exception:
@@ -1017,63 +1087,25 @@ async def answer_with_result_image(message: Message, image_name: str, caption: s
 # =========================
 # ПОПЫТКА / ПОДАРОК
 # =========================
-@router.message(Command("gift"))
+@router.message(Command("gift", "roulette"))
 async def gift_command(message: Message):
     user = message.from_user
     register_user(user.id, user.username)
     if await security_block_notice(message):
         return
-    if not try_consume_ticket(user.id):
-        await message.answer(
-            "🎟️ <b>У тебя пока нет билетов.</b>\n\n"
-            "Чтобы получить билет, пригласи нового участника по своей ссылке: /invite",
-            parse_mode=ParseMode.HTML,
-        )
+    url = os.getenv("WEBAPP_URL", "").strip()
+    if not url.startswith("https://"):
+        await message.answer("⚠️ Рулетка пока не подключена: проверь HTTPS-адрес WEBAPP_URL в настройках запуска.")
         return
-    if complete_daily_quest(user.id, 'gift'):
-        await message.answer("🎯 Задание «Использовать /gift» выполнено! Награда: +1 билет. Проверь /quests.")
-    if not should_award_gift(random.random()):
-        await answer_with_result_image(
-            message,
-            "Lose.jpg",
-            "🍀 <b>Увы, в этот раз подарок обошёл тебя стороной!</b>\n\n"
-            "🎟️ Один билет использован, но не расстраивайся — впереди могут быть новые победы!\n\n"
-            "👥 Приглашай друзей, получай дополнительные билеты и испытывай удачу снова. Возможно, именно следующая попытка принесёт тебе подарок! 🎁\n\n"
-            f"👥 Приглашено всего: {get_referral_count(user.id)}\n"
-            f"🎟️ Осталось билетов: {get_ticket_count(user.id)}\n\n"
-            "Чтобы получить новые билеты, используй /invite.",
-        )
-        return
-    total_referrals, active_referrals, gifts = get_current_gift_weights(user.id)
-    if not gifts:
-        logger.error("Не настроены доступные подарки; пользователь %s потратил билет", user.id)
-        await message.answer("⚠️ Сейчас список подарков недоступен. Попробуй позже или сообщи администратору.")
-        return
-    normalized_weights = normalize_gift_weights(gifts)
-    if not normalized_weights:
-        logger.error("Не удалось рассчитать веса подарков; пользователь %s потратил билет", user.id)
-        await message.answer("⚠️ Сейчас список подарков недоступен. Попробуй позже или сообщи администратору.")
-        return
-    selected = random.choices(gifts, weights=normalized_weights, k=1)[0]
-    gift_key, gift_name, _weight, is_rare, _boost = selected
-    with connect_db() as db:
-        db.execute("INSERT INTO wins (user_id, gift_key, gift_name) VALUES (?, ?, ?)",
-                   (user.id, gift_key, gift_name))
-    log_action(f"Победа: {gift_name}; билет потрачен", actor_id=user.id)
-    await publish_gift_win_announcement(user, gift_name, is_rare)
-    rarity_text = "💎 Редкий подарок" if is_rare else "🎁 Обычный подарок"
-    result_image = "Win_NFT" if gift_key == "nft" else ("Win_Rare" if gift_key in {"diamond", "ring"} else "Win.jpg")
-    await answer_with_result_image(
-        message,
-        result_image,
-        "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\n\n"
-        f"🎁 Тебе выпал подарок: {gift_name}\n{rarity_text}\n\n"
-        "🔥 Отличный результат! Но почему бы не попробовать ещё раз?\n"
-        "👥 Приглашай новых участников, получай билеты и продолжай испытывать удачу. Кто знает, возможно, следующий подарок уже ждёт тебя! 🍀\n\n"
-        f"👥 Приглашено всего: {total_referrals}\n"
-        f"⚡ Активных приглашений для бонуса: {active_referrals}\n"
-        f"🎟️ Осталось билетов: {get_ticket_count(user.id)}\n\n"
-        "Информация о выигрыше также отправляется в чат обсуждений, если он настроен.",
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🎰 Открыть рулетку", web_app=WebAppInfo(url=url))
+    ]])
+    await message.answer(
+        "🎰 <b>ABUM РУЛЕТКА</b>\n\n"
+        "Один билет — одна попытка. Выбери две зелёные клетки и запусти рулетку. "
+        "Подарки и шансы остались прежними.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
     )
 
 
@@ -1153,7 +1185,7 @@ async def quests_command(message: Message):
     with connect_db() as db:
         rows = db.execute("SELECT quest_key, progress, claimed FROM daily_quest_progress WHERE user_id=? AND day=? ORDER BY quest_key", (uid, day)).fetchall()
         mystery_extra = db.execute("SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='quest' AND used=0", (uid, day)).fetchone()[0]
-    labels = {'gift':'Использовать /gift один раз — 1 билет', 'chat':'Написать 20 сообщений в чате — 2 билета', 'invite':'Пригласить нового участника — 2 билета'}
+    labels = {'gift':'Запустить рулетку один раз — 1 билет', 'chat':'Написать 20 сообщений в чате — 2 билета', 'invite':'Пригласить нового участника — 2 билета'}
     progress = {r[0]:r[1:] for r in rows}
     lines = ["🎯 <b>Ежедневные задания</b>", "Задания обновляются каждый день (UTC)."]
     for key, label in labels.items():
@@ -1273,11 +1305,11 @@ async def profile_command(message: Message):
         f"🆔 ID: <code>{uid}</code>\n"
         f"🎟️ Билеты: <b>{get_ticket_count(uid)}</b>\n"
         f"👥 Приглашено: <b>{refs}</b>\n"
-        f"🎁 Выигрыши /gift: <b>{wins}</b>\n"
+        f"🎁 Выигрыши в рулетке: <b>{wins}</b>\n"
         f"🎲 Выигрыши /mystery: <b>{mystery_wins}</b>\n"
         f"🔥 Серия: <b>{streak[0]}</b> дн. (рекорд: {streak[1]})\n"
         f"🏆 Место в сезоне: <b>{escape(place)}</b>\n\n"
-        "Полезное: /invite · /gift · /quests · /streak · /mystery · /season_top",
+        "Полезное: /invite · /roulette · /quests · /streak · /mystery · /season_top",
         parse_mode=ParseMode.HTML)
 
 
@@ -1392,7 +1424,7 @@ async def gifts_command(message: Message):
         return
 
     lines = [
-        "🎟️ <b>Команда /gift</b>",
+        "🎟️ <b>Рулетка /roulette</b>",
         "Шанс получить любой подарок: <b>25%</b>",
         "Шанс ничего не получить: <b>75%</b>",
     ]
@@ -1420,7 +1452,7 @@ async def gifts_command(message: Message):
         "Побеждает автор последнего комментария, если его не перебьют в течение <b>6 минут 7 секунд</b>.",
         "", f"👥 Всего приглашено: {total_referrals}",
         f"⚡ Активных приглашений для бонуса: {active_referrals}",
-        "Бонусы за приглашения действуют 48 часов. Шансы /gift учитывают общий шанс выпадения подарка 25%."
+        "Бонусы за приглашения действуют 48 часов. Шансы рулетки учитывают общий шанс выпадения подарка 25%."
     ])
     await message.answer("🍀 <b>Шансы всех событий</b>\n\n" + "\n".join(lines), parse_mode=ParseMode.HTML)
 
@@ -1665,7 +1697,7 @@ async def security_block_command(message: Message):
                       VALUES(?,100,'blocked',?,CURRENT_TIMESTAMP,?)
                       ON CONFLICT(user_id) DO UPDATE SET status='blocked',risk_score=MAX(100,security_profiles.risk_score),reason=excluded.reason,updated_at=CURRENT_TIMESTAMP,updated_by=excluded.updated_by""",(uid,reason,message.from_user.id))
     log_action(f"Анти-мультиаккаунт: ограничен доступ; причина: {reason}",actor_id=message.from_user.id,target_id=uid)
-    await message.answer(f"⛔ Для ID <code>{uid}</code> отключены /start, /invite и /gift. Это ограничение только внутри бота; Telegram-аккаунт или канал оно не блокирует.",parse_mode=ParseMode.HTML)
+    await message.answer(f"⛔ Для ID <code>{uid}</code> отключены /start, /invite и /roulette. Это ограничение только внутри бота; Telegram-аккаунт или канал оно не блокирует.",parse_mode=ParseMode.HTML)
 
 
 @router.message(Command("security_clear"))
@@ -2886,7 +2918,89 @@ async def upgrader_api(request):
         history = [{"source":a,"target":b,"chance":c,"won":bool(w),"date":d} for a,b,c,w,d in attempts]
         claim_list = [{"id":i,"key":k,"quantity":q,"status":s,"date":d} for i,k,q,s,d in claims]
         gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
-        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1"})
+        return web.json_response({
+            "user": {"id": uid, "name": user.get("first_name", "Игрок")},
+            "tickets": get_ticket_count(uid),
+            "referrals": get_referral_count(uid),
+            "activeReferrals": get_active_referral_count(uid),
+            "winChance": GIFT_PROBABILITY if gifts_enabled() else 0,
+            "enabled": gifts_enabled(),
+        })
+    if request.path.endswith("/spin"):
+        try:
+            body = await request.json()
+            selected_cells = body.get("green_cells")
+        except Exception:
+            return web.json_response({"error": "Некорректный запрос."}, status=400)
+        if (
+            not isinstance(selected_cells, list)
+            or len(selected_cells) != 2
+            or any(type(cell) is not int or cell < 0 or cell > 9 for cell in selected_cells)
+            or selected_cells[0] == selected_cells[1]
+        ):
+            return web.json_response({"error": "Выбери ровно две разные клетки."}, status=400)
+        if not try_consume_ticket(uid):
+            return web.json_response({"error": "У тебя закончились билеты. Пригласи участника через /invite."}, status=400)
+
+        try:
+            quest_completed = complete_daily_quest(uid, "gift")
+        except Exception:
+            logger.exception("Не удалось обновить ежедневное задание за рулетку")
+            quest_completed = False
+
+        secure_random = random.SystemRandom()
+        won = should_award_gift(secure_random.random())
+        selected_gift = None
+        total_referrals = get_referral_count(uid)
+        active_referrals = get_active_referral_count(uid)
+
+        if won:
+            total_referrals, active_referrals, gifts = get_current_gift_weights(uid)
+            normalized_weights = normalize_gift_weights(gifts)
+            if not gifts or not normalized_weights:
+                with connect_db() as db:
+                    db.execute("UPDATE users SET tickets=tickets+1 WHERE user_id=?", (uid,))
+                return web.json_response({"error": "Список подарков временно недоступен. Билет возвращён."}, status=503)
+            selected_gift = secure_random.choices(gifts, weights=normalized_weights, k=1)[0]
+            gift_key, gift_name, _weight, is_rare, _boost = selected_gift
+            with connect_db() as db:
+                db.execute(
+                    "INSERT INTO wins (user_id, gift_key, gift_name) VALUES (?, ?, ?)",
+                    (uid, gift_key, gift_name),
+                )
+            log_action(f"Победа в рулетке: {gift_name}; билет потрачен", actor_id=uid)
+            result_cell = secure_random.choice(selected_cells)
+            await publish_roulette_result(
+                uid, user.get("first_name", "Игрок"), user.get("username"),
+                True, gift_name, is_rare, gift_key
+            )
+        else:
+            gift_key = None
+            gift_name = None
+            is_rare = False
+            losing_cells = [cell for cell in range(10) if cell not in selected_cells]
+            result_cell = secure_random.choice(losing_cells)
+            log_action("Поражение в рулетке; билет потрачен", actor_id=uid)
+            await publish_roulette_result(
+                uid, user.get("first_name", "Игрок"), user.get("username"), False
+            )
+
+        with connect_db() as db:
+            db.execute(
+                "INSERT INTO roulette_attempts(user_id,selected_cells,result_cell,won,gift_key,created_at) VALUES(?,?,?,?,?,?)",
+                (uid, json.dumps(selected_cells), result_cell, int(won), gift_key, utc_timestamp_string()),
+            )
+        return web.json_response({
+            "won": won,
+            "cell": result_cell,
+            "gift": gift_name,
+            "isRare": is_rare,
+            "tickets": get_ticket_count(uid),
+            "referrals": total_referrals,
+            "activeReferrals": active_referrals,
+            "questCompleted": quest_completed,
+            "message": ("Поздравляем! Тебе выпал подарок: " + gift_name) if won else "В этот раз без подарка. Попробуй удачу снова!",
+        })
     if request.path.endswith("/upgrade"):
         if upgrader_setting("enabled","1") != "1":
             return web.json_response({"error":"Апгрейдер временно отключён."}, status=403)
@@ -2930,8 +3044,7 @@ async def start_upgrader_web_server():
     app = web.Application()
     app.router.add_get("/", upgrader_index)
     app.router.add_get("/api/state", upgrader_api)
-    app.router.add_post("/api/upgrade", upgrader_api)
-    app.router.add_post("/api/claim", upgrader_api)
+    app.router.add_post("/api/spin", upgrader_api)
     app.router.add_static("/", UPGRADER_WEB_DIR, show_index=False)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -2946,10 +3059,10 @@ async def upgrader_command(message: Message):
     from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
     url = os.getenv("WEBAPP_URL", "").strip()
     if not url.startswith("https://"):
-        await message.answer("⚠️ Mini App ещё не подключён: добавь публичный HTTPS-адрес Replit в Secrets как WEBAPP_URL.")
+        await message.answer("⚠️ Mini App ещё не подключён: укажи публичный HTTPS-адрес Mini App в переменной WEBAPP_URL.")
         return
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⚡ Открыть ABUM Upgrader", web_app=WebAppInfo(url=url))]])
-    await message.answer("⚡ <b>ABUM UPGRADER</b>\n\nВыбирай предмет, повышай его уровень и собирай коллекцию. Победы и поражения рассчитываются сервером.", parse_mode=ParseMode.HTML, reply_markup=keyboard)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🎰 Открыть ABUM Рулетку", web_app=WebAppInfo(url=url))]])
+    await message.answer("🎰 <b>ABUM РУЛЕТКА</b>\n\nТрать билеты, выбирай две зелёные клетки и испытывай удачу. Подарки и шансы остались прежними.", parse_mode=ParseMode.HTML, reply_markup=keyboard)
 
 @router.message(Command("upgrader_give"))
 async def upgrader_give_command(message: Message):
@@ -3002,11 +3115,12 @@ async def main():
             BotCommand(command="start", description="Инструкция и правила"),
             BotCommand(command="profile", description="Мой профиль и статистика"),
             BotCommand(command="invite", description="Личная ссылка и билеты"),
-            BotCommand(command="gift", description="Испытать удачу"),
+            BotCommand(command="gift", description="Открыть рулетку"),
             BotCommand(command="quests", description="Ежедневные задания"),
             BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
-            BotCommand(command="upgrader", description="ABUM Upgrader Mini App"),
+            BotCommand(command="roulette", description="Открыть ABUM Рулетку"),
+            BotCommand(command="upgrader", description="ABUM Рулетка"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
             BotCommand(command="top_day", description="Топ приглашений за день"),
@@ -3063,7 +3177,7 @@ async def main():
         logger.exception("Не удалось обновить меню команд Telegram")
     web_runner = await start_upgrader_web_server()
     try:
-        await dp.start_polling(bot)
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         await web_runner.cleanup()
 

@@ -1,1 +1,47 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#090711"><title>ABUM Upgrader</title><script src="https://telegram.org/js/telegram-web-app.js"></script><link rel="stylesheet" href="style.css"></head><body><div class="app"><header><div class="logo">ABUM<span>UPGRADER</span></div><div id="user" class="user">Загрузка…</div></header><nav><button class="tab active" data-tab="game">⚡ Апгрейд</button><button class="tab" data-tab="inventory">🎒 Инвентарь</button><button class="tab" data-tab="history">📜 История</button></nav><main id="game" class="panel"><div class="hero"><div class="eyebrow">UPGRADE YOUR GIFTS</div><h1>Прокачай <span>удачу</span></h1><p>Ставь предмет. Забирай предмет выше.</p></div><div class="arena"><div class="itembox"><small>ТВОЙ ПРЕДМЕТ</small><div id="sourceIcon" class="itemicon">🎁</div><strong id="sourceName">Выбери предмет</strong><select id="source"></select></div><div class="bolt">➜</div><div class="itembox target"><small>ЦЕЛЬ</small><div id="targetIcon" class="itemicon">💎</div><strong id="targetName">Выбери цель</strong><select id="target"></select></div></div><div class="chance"><div class="chancehead"><span>ШАНС УСПЕХА</span><b id="chance">—</b></div><div class="bar"><i id="bar"></i></div></div><button id="upgrade" class="primary">⚡ ЗАПУСТИТЬ АПГРЕЙД</button><div id="result" class="result hidden"></div><p class="disclaimer">При поражении поставленный предмет сгорает. Результат определяется сервером. Шанс показывается до запуска.</p></main><main id="inventory" class="panel hidden"><h2>🎒 Инвентарь</h2><div id="items" class="cards"></div><button id="claim" class="secondary">🎁 Запросить выдачу подарков</button><p class="disclaimer">Выдача настоящих подарков проверяется владельцем вручную.</p></main><main id="history" class="panel hidden"><h2>📜 История попыток</h2><div id="historyList" class="history"></div></main><footer>ABUM • PLAY SMART</footer></div><script src="app.js"></script></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#090711">
+  <title>ABUM Roulette</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="logo">ABUM<span>ROULETTE</span></div>
+      <div id="user" class="user">Загрузка…</div>
+    </header>
+
+    <section class="stats">
+      <div class="stat"><span>🎟️ БИЛЕТЫ</span><strong id="tickets">—</strong></div>
+      <div class="stat"><span>👥 ПРИГЛАШЕНО</span><strong id="referrals">—</strong></div>
+      <div class="stat"><span>🍀 ШАНС ПОБЕДЫ</span><strong id="chance">25%</strong></div>
+    </section>
+
+    <main class="panel">
+      <div class="hero">
+        <div class="eyebrow">ТВОЯ УДАЧА — ТВОЙ ВЫБОР</div>
+        <h1>Выбери <span>2 клетки</span></h1>
+        <p>Отметь две клетки, которые станут зелёными, подтверди выбор и запускай рулетку.</p>
+      </div>
+
+      <div id="cells" class="cells" aria-label="Десять клеток рулетки"></div>
+      <div id="selectionHelp" class="hint">Выбрано: 0 из 2</div>
+
+      <button id="confirm" class="primary" disabled>ПОДТВЕРДИТЬ КЛЕТКИ</button>
+      <button id="spin" class="primary spin hidden" disabled>🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ</button>
+      <button id="again" class="secondary hidden">ВЫБРАТЬ КЛЕТКИ ЗАНОВО</button>
+
+      <div id="result" class="result hidden" aria-live="polite"></div>
+      <p class="disclaimer">Одна попытка стоит один билет. Шанс получить подарок — прежние 25%, шанс проигрыша — 75%. Выбор зелёных клеток не меняет вероятность: результат определяет сервер.</p>
+      <p id="disabledNotice" class="notice hidden">Выпадение подарков временно отключено администрацией.</p>
+    </main>
+
+    <footer>ABUM • PLAY SMART</footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
