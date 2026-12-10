@@ -76,9 +76,6 @@ function updateControls() {
   $("spin").disabled = !confirmed || spinning || !state || state.tickets < 1;
   $("tickets").textContent = state ? state.tickets : "—";
   $("chance").textContent = state ? state.winChance + "%" : "—";
-  $("giftSwitchNote").textContent = state && !state.giftsEnabled
-    ? "🎁 Подарки отключены администратором. Рулетка крутится, но выигрыш сейчас невозможен."
-    : "🎁 Подарки включены. Удачи!";
 }
 
 function renderHistory(items) {
