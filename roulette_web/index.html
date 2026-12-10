@@ -18,26 +18,19 @@
 
     <section class="intro">
       <p class="eyebrow">ТВОЙ ШАНС</p>
-      <h2>Испытай удачу</h2>
-      <p>Одна прокрутка — один билет. Результат определяется сервером до начала анимации.</p>
+      <h2>Выбери две зелёные клетки</h2>
+      <p>Отметь любые две клетки из десяти, подтверди выбор и запускай рулетку. Одна попытка стоит один билет.</p>
     </section>
 
-    <section class="wheel-section">
-      <div class="pointer"></div>
-      <div class="wheel-wrap">
-        <div class="wheel" id="wheel">
-          <div class="sector-labels">
-            <span>🎁</span><span>МИМО</span><span>МИМО</span><span>МИМО</span><span>МИМО</span>
-            <span>МИМО</span><span>МИМО</span><span>МИМО</span><span>МИМО</span><span>🎁</span>
-          </div>
-          <div class="wheel-center">GC</div>
-        </div>
-      </div>
-      <div class="chance-row"><span>Шанс выигрыша</span><strong id="chance">20%</strong></div>
+    <section class="game-panel">
+      <div id="cells" class="cells" aria-label="Десять клеток рулетки"></div>
+      <p class="selection-hint" id="selectionHelp">Выбрано: 0 из 2</p>
+      <button class="confirm-button" id="confirm" disabled>ПОДТВЕРДИТЬ КЛЕТКИ</button>
+      <button class="spin-button hidden" id="spin" disabled>🎡 КРУТИТЬ ЗА 1 БИЛЕТ</button>
+      <button class="again-button hidden" id="again">ВЫБРАТЬ КЛЕТКИ ЗАНОВО</button>
+      <p class="hint" id="status">Подключаем рулетку…</p>
+      <p class="odds-note">Шанс выигрыша остаётся прежним — <strong id="chance">20%</strong>. Выбор клеток не меняет вероятность: результат определяет сервер.</p>
     </section>
-
-    <button class="spin-button" id="spin" disabled>ЗАГРУЗКА…</button>
-    <p class="hint" id="status">Подключаем рулетку…</p>
 
     <section class="result hidden" id="result">
       <div class="result-icon" id="resultIcon">🎁</div>
