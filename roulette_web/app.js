@@ -1,3 +1,4 @@
+// Gift Chance roulette build 2026-12-10-5
 const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
@@ -138,7 +139,7 @@ async function spin() {
     // Send the two chosen cells in the URL: Telegram Android WebView
     // has been observed dropping fetch POST bodies (Content-Length: 0).
     const selection = encodeURIComponent(selected.join(","));
-    const data = await api(`/api/roulette/spin?green_cells=${selection}`, "POST");
+    const data = await api(`/api/roulette/spin/${selection}`, "POST");
     await animateToCell(data.cell, data.won);
     state.tickets = data.tickets;
     showResult(data);
