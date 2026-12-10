@@ -1092,6 +1092,25 @@ async def track_referral(event: ChatMemberUpdated):
         await send_group_invite_notice(event.chat.id, inviter_id, joined)
 
 
+async def finish_referral_reward(joined_user, inviter_id, total, recent):
+    log_action("Новый реферал; начислен билет", actor_id=joined_user.id, target_id=inviter_id)
+    if recent >= 4:
+        security_event(inviter_id, "referral_velocity", 20,
+                       f"{recent + 1} рефералов за последние 10 минут")
+    try:
+        await bot.send_message(
+            inviter_id,
+            "🎉 <b>По твоей ссылке вступил новый участник!</b>\n\n"
+            f"🎟️ Билет за приглашение начислен. Билетов сейчас: {get_ticket_count(inviter_id)}\n"
+            f"👥 Всего приглашено: {total}\n"
+            "Испытай удачу в рулетке командой /gift.",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        logger.exception("Не удалось отправить личное уведомление о приглашении пользователю %s",
+                         inviter_id)
+
+
 async def send_group_invite_notice(chat_id, inviter_id, joined_user):
     with connect_db() as db:
         row = db.execute("SELECT username FROM users WHERE user_id=?", (inviter_id,)).fetchone()
