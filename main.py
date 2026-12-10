@@ -2844,7 +2844,7 @@ def normalize_roulette_cells(body):
         try:
             raw_cells = json.loads(raw_cells)
         except (TypeError, ValueError, json.JSONDecodeError):
-            raw_cells = re.split(r"[,;\\s]+", raw_cells.strip())
+            raw_cells = re.split(r"[,;\s]+", raw_cells.strip())
 
     if not isinstance(raw_cells, list):
         return None
