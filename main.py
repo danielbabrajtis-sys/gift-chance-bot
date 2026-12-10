@@ -1305,11 +1305,11 @@ async def profile_command(message: Message):
         f"🆔 ID: <code>{uid}</code>\n"
         f"🎟️ Билеты: <b>{get_ticket_count(uid)}</b>\n"
         f"👥 Приглашено: <b>{refs}</b>\n"
-        f"🎁 Выигрыши /gift: <b>{wins}</b>\n"
+        f"🎁 Выигрыши в рулетке: <b>{wins}</b>\n"
         f"🎲 Выигрыши /mystery: <b>{mystery_wins}</b>\n"
         f"🔥 Серия: <b>{streak[0]}</b> дн. (рекорд: {streak[1]})\n"
         f"🏆 Место в сезоне: <b>{escape(place)}</b>\n\n"
-        "Полезное: /invite · /gift · /quests · /streak · /mystery · /season_top",
+        "Полезное: /invite · /roulette · /quests · /streak · /mystery · /season_top",
         parse_mode=ParseMode.HTML)
 
 
@@ -1424,7 +1424,7 @@ async def gifts_command(message: Message):
         return
 
     lines = [
-        "🎟️ <b>Команда /gift</b>",
+        "🎟️ <b>Рулетка /roulette</b>",
         "Шанс получить любой подарок: <b>25%</b>",
         "Шанс ничего не получить: <b>75%</b>",
     ]
@@ -1452,7 +1452,7 @@ async def gifts_command(message: Message):
         "Побеждает автор последнего комментария, если его не перебьют в течение <b>6 минут 7 секунд</b>.",
         "", f"👥 Всего приглашено: {total_referrals}",
         f"⚡ Активных приглашений для бонуса: {active_referrals}",
-        "Бонусы за приглашения действуют 48 часов. Шансы /gift учитывают общий шанс выпадения подарка 25%."
+        "Бонусы за приглашения действуют 48 часов. Шансы рулетки учитывают общий шанс выпадения подарка 25%."
     ])
     await message.answer("🍀 <b>Шансы всех событий</b>\n\n" + "\n".join(lines), parse_mode=ParseMode.HTML)
 
@@ -1697,7 +1697,7 @@ async def security_block_command(message: Message):
                       VALUES(?,100,'blocked',?,CURRENT_TIMESTAMP,?)
                       ON CONFLICT(user_id) DO UPDATE SET status='blocked',risk_score=MAX(100,security_profiles.risk_score),reason=excluded.reason,updated_at=CURRENT_TIMESTAMP,updated_by=excluded.updated_by""",(uid,reason,message.from_user.id))
     log_action(f"Анти-мультиаккаунт: ограничен доступ; причина: {reason}",actor_id=message.from_user.id,target_id=uid)
-    await message.answer(f"⛔ Для ID <code>{uid}</code> отключены /start, /invite и /gift. Это ограничение только внутри бота; Telegram-аккаунт или канал оно не блокирует.",parse_mode=ParseMode.HTML)
+    await message.answer(f"⛔ Для ID <code>{uid}</code> отключены /start, /invite и /roulette. Это ограничение только внутри бота; Telegram-аккаунт или канал оно не блокирует.",parse_mode=ParseMode.HTML)
 
 
 @router.message(Command("security_clear"))
