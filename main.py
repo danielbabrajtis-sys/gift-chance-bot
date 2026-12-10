@@ -2893,26 +2893,28 @@ async def roulette_api(request):
         })
 
     if request.path.endswith("/spin") and request.method == "POST":
-        try:
-            # Telegram WebView/proxies may alter the JSON content-type header.
-            # The body is still JSON, so do not reject it on content-type alone.
+        # Telegram Android WebView has been observed sending this POST with an
+        # empty body despite fetch() receiving a JSON object. Prefer the
+        # query-string selection, which is not dependent on request body transport.
+        selected_cells = normalize_roulette_cells(request.query.get("green_cells"))
+        if selected_cells is None:
             try:
-                body = await request.json(content_type=None)
-            except TypeError:
-                # Compatibility with lightweight request mocks used in tests.
-                body = await request.json()
-            selected_cells = normalize_roulette_cells(body)
-        except Exception as error:
-            logger.warning(
-                "Rejected unreadable roulette payload: content_type=%s content_length=%s error=%s",
-                getattr(request, "content_type", "unknown"),
-                getattr(request, "content_length", "unknown"),
-                type(error).__name__,
-            )
-            return web.json_response(
-                {"error": "Не удалось прочитать выбор клеток. Обнови мини-приложение и попробуй снова."},
-                status=400,
-            )
+                try:
+                    body = await request.json(content_type=None)
+                except TypeError:
+                    body = await request.json()
+                selected_cells = normalize_roulette_cells(body)
+            except Exception as error:
+                logger.warning(
+                    "Rejected unreadable roulette payload: content_type=%s content_length=%s error=%s",
+                    getattr(request, "content_type", "unknown"),
+                    getattr(request, "content_length", "unknown"),
+                    type(error).__name__,
+                )
+                return web.json_response(
+                    {"error": "Не удалось прочитать выбор клеток. Обнови мини-приложение и попробуй снова."},
+                    status=400,
+                )
 
         if (
             not isinstance(selected_cells, list)
