@@ -1,240 +1,154 @@
-
 const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
-const $ = id => document.getElementById(id);
-let state = null;
-const initData = tg?.initData || '';
 
-async function api(path, method = 'GET', body = null) {
+const $ = id => document.getElementById(id);
+const initData = tg?.initData || "";
+let state = null;
+let selected = [];
+let confirmed = false;
+let busy = false;
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function api(path, method = "GET", body = null) {
   const response = await fetch(path, {
     method,
     headers: {
-      'X-Telegram-Init-Data': initData,
-      'Content-Type': 'application/json'
+      "X-Telegram-Init-Data": initData,
+      "Content-Type": "application/json"
     },
     body: body ? JSON.stringify(body) : undefined
   });
   const data = await response.json();
-  if (!response.ok) throw Error(data.error || 'Ошибка запроса');
+  if (!response.ok) throw new Error(data.error || "Ошибка запроса");
   return data;
 }
 
-function gift(key) {
-  return state?.gifts.find(item => item.key === key);
+function renderCells() {
+  $("cells").innerHTML = Array.from({ length: 10 }, (_, index) => {
+    const chosen = selected.includes(index);
+    return `<button class="cell ${chosen ? "chosen" : ""}" data-cell="${index}" ${confirmed || busy ? "disabled" : ""} aria-pressed="${chosen}">
+      <span class="cell-number">${String(index + 1).padStart(2, "0")}</span>
+      <span class="cell-mark">${chosen ? "✓" : "＋"}</span>
+      <span class="cell-label">${chosen ? "ЗЕЛЁНАЯ" : "КЛЕТКА"}</span>
+    </button>`;
+  }).join("");
+
+  document.querySelectorAll(".cell").forEach(button => {
+    button.addEventListener("click", () => {
+      if (confirmed || busy) return;
+      const index = Number(button.dataset.cell);
+      if (selected.includes(index)) {
+        selected = selected.filter(item => item !== index);
+      } else if (selected.length < 2) {
+        selected = [...selected, index];
+      }
+      renderCells();
+      updateControls();
+    });
+  });
 }
 
-function allowed(sourceKey, targetKey) {
-  const source = gift(sourceKey);
-  const target = gift(targetKey);
+function updateControls() {
+  $("selectionHelp").textContent = confirmed
+    ? "Зелёные клетки зафиксированы. Теперь запускай рулетку!"
+    : `Выбрано: ${selected.length} из 2`;
 
-  if (!source || !target || sourceKey === targetKey || target.value <= source.value) {
-    return false;
+  $("confirm").disabled = selected.length !== 2 || busy || confirmed;
+  $("spin").disabled = !confirmed || busy || !state || state.tickets < 1;
+  $("tickets").textContent = state ? state.tickets : "—";
+  $("referrals").textContent = state ? state.referrals : "—";
+  $("chance").textContent = state ? `${Math.round(state.winChance * 100)}%` : "—";
+  $("disabledNotice").classList.toggle("hidden", !state || state.enabled);
+  if (state && !state.enabled) $("disabledNotice").classList.remove("hidden");
+}
+
+async function animateToCell(target) {
+  const cells = [...document.querySelectorAll(".cell")];
+  const start = cells.findIndex(cell => cell.classList.contains("active"));
+  const first = start < 0 ? 0 : start;
+  const steps = 22 + ((target - first + 10) % 10);
+  for (let step = 0; step <= steps; step++) {
+    const index = (first + step) % 10;
+    cells.forEach(cell => cell.classList.remove("active"));
+    cells[index]?.classList.add("active");
+    const delay = step < steps - 6 ? 55 : 75 + (step - (steps - 6)) * 55;
+    await sleep(delay);
   }
-
-  if (
-    (sourceKey === 'nft' || sourceKey.startsWith('nft_')) &&
-    (targetKey === 'nft' || targetKey.startsWith('nft_'))
-  ) {
-    return target.value >= source.value + 100;
-  }
-
-  return true;
-}
-
-function chanceFor(sourceKey, targetKey) {
-  const source = gift(sourceKey);
-  const target = gift(targetKey);
-
-  if (!source || !target || !allowed(sourceKey, targetKey)) return 0;
-
-  const gap = target.value - source.value;
-
-  if (gap <= 10) return 0.65;
-  if (gap <= 35) return 0.25;
-  if (gap <= 100) return 0.10;
-  if (gap <= 500) return 0.03;
-
-  return 0.005;
-}
-
-function refreshTargets(preferredTarget = null) {
-  if (!state) return;
-
-  const sourceKey = $('source').value;
-  const oldTarget = preferredTarget || $('target').value;
-  const targets = state.gifts.filter(item => allowed(sourceKey, item.key));
-
-  $('target').innerHTML =
-    '<option value="">Выбери цель дороже ставки</option>' +
-    targets.map(item =>
-      `<option value="${item.key}">${item.emoji} ${item.name} · ${item.value} ⭐</option>`
-    ).join('');
-
-  if (targets.some(item => item.key === oldTarget)) {
-    $('target').value = oldTarget;
-  } else if (targets.length) {
-    $('target').value = targets[0].key;
-  }
-
-  refreshChance();
-}
-
-function refreshChance() {
-  if (!state) return;
-
-  const sourceKey = $('source').value;
-  const targetKey = $('target').value;
-  const source = gift(sourceKey);
-  const target = gift(targetKey);
-
-  $('sourceIcon').textContent = source?.emoji || '🎁';
-  $('sourceName').textContent = source
-    ? `${source.name} · ${source.value} ⭐`
-    : 'Выбери предмет';
-
-  $('targetIcon').textContent = target?.emoji || '💎';
-  $('targetName').textContent = target
-    ? `${target.name} · ${target.value} ⭐`
-    : 'Нет подходящей цели';
-
-  const rawChance = chanceFor(sourceKey, targetKey);
-  const chance = state.lossesOnly ? 0 : rawChance;
-
-  $('chance').textContent = target
-    ? `${Math.round(chance * 1000) / 10}%`
-    : '—';
-
-  $('bar').style.width = `${chance * 100}%`;
-
-  const hasSource = state.inventory.some(
-    item => item.key === sourceKey && item.quantity > 0
-  );
-
-  $('upgrade').disabled =
-    !state.enabled || !hasSource || !allowed(sourceKey, targetKey);
-
-  if (!state.enabled) {
-    $('result').textContent = 'Апгрейдер временно отключён владельцем.';
-  } else if (state.lossesOnly) {
-    $('result').textContent =
-      'Включён специальный режим: победы отключены, поставленный предмет будет потерян.';
-  } else if (source && !target) {
-    $('result').textContent =
-      'Для этого предмета пока нет подходящей цели дороже него.';
-  }
-}
-
-function render() {
-  $('user').textContent = state.user.name;
-
-  const inventory = state.inventory;
-
-  $('items').innerHTML = inventory.length
-    ? inventory.map(item =>
-        `<div class="giftcard">
-          <span class="emoji">${item.emoji}</span>
-          <div>
-            <b>${item.name}</b>
-            <small>Стоимость: ${item.value} ⭐ · Количество: ${item.quantity}</small>
-          </div>
-        </div>`
-      ).join('')
-    : '<p>Инвентарь пуст. Попроси администратора начислить виртуальный предмет.</p>';
-
-  const usable = inventory.filter(item => item.quantity > 0);
-
-  $('source').innerHTML =
-    '<option value="">Выбери ставку</option>' +
-    usable.map(item =>
-      `<option value="${item.key}">${item.emoji} ${item.name} · ${item.value} ⭐ ×${item.quantity}</option>`
-    ).join('');
-
-  if (usable.length) $('source').value = usable[0].key;
-
-  refreshTargets();
-
-  $('historyList').innerHTML = state.history.length
-    ? state.history.map(attempt => {
-        const source = gift(attempt.source);
-        const target = gift(attempt.target);
-
-        return `<div class="historyrow">
-          <span>
-            ${source?.emoji || '🎁'} ${source?.name || attempt.source}
-            → ${target?.emoji || '🎁'} ${target?.name || attempt.target}
-            <br>
-            <small>${new Date(attempt.date).toLocaleString()}</small>
-          </span>
-          <b class="${attempt.won ? 'wintext' : 'losstext'}">
-            ${attempt.won ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ'} · ${Math.round(attempt.chance * 1000) / 10}%
-          </b>
-        </div>`;
-      }).join('')
-    : '<p>Попыток пока нет.</p>';
+  cells.forEach(cell => cell.classList.remove("active"));
+  cells[target]?.classList.add("landed");
+  cells[target]?.classList.add("win-cell");
 }
 
 async function load() {
   try {
-    state = await api('/api/state');
-    render();
+    state = await api("/api/state");
+    $("user").textContent = state.user?.name || "Игрок";
+    updateControls();
   } catch (error) {
-    $('user').textContent = 'Открой через Telegram';
-    $('result').classList.remove('hidden');
-    $('result').textContent = error.message;
-    $('upgrade').disabled = true;
+    $("user").textContent = "Открой через Telegram";
+    $("result").classList.remove("hidden");
+    $("result").textContent = error.message;
+    $("confirm").disabled = true;
   }
 }
 
-document.querySelectorAll('.tab').forEach(button => {
-  button.onclick = () => {
-    document.querySelectorAll('.tab').forEach(item =>
-      item.classList.toggle('active', item === button)
-    );
-
-    document.querySelectorAll('main.panel').forEach(panel =>
-      panel.classList.toggle('hidden', panel.id !== button.dataset.tab)
-    );
-  };
+$("confirm").addEventListener("click", () => {
+  if (selected.length !== 2 || busy) return;
+  confirmed = true;
+  renderCells();
+  $("confirm").classList.add("hidden");
+  $("spin").classList.remove("hidden");
+  updateControls();
 });
 
-$('source').onchange = () => refreshTargets();
-$('target').onchange = refreshChance;
-
-$('upgrade').onclick = async () => {
-  const button = $('upgrade');
-  button.disabled = true;
-
-  $('result').className = 'result';
-  $('result').textContent = '⚡ Апгрейд запускается…';
-  $('result').classList.remove('hidden');
+$("spin").addEventListener("click", async () => {
+  if (!confirmed || busy || !state || state.tickets < 1) return;
+  busy = true;
+  $("spin").disabled = true;
+  $("spin").textContent = "РУЛЕТКА КРУТИТСЯ…";
+  $("result").classList.add("hidden");
+  renderCells();
 
   try {
-    const result = await api('/api/upgrade', 'POST', {
-      source: $('source').value,
-      target: $('target').value
-    });
+    const result = await api("/api/spin", "POST", { green_cells: selected });
+    await animateToCell(result.cell);
+    state.tickets = result.tickets;
+    state.referrals = result.referrals;
+    state.activeReferrals = result.activeReferrals;
+    updateControls();
 
-    $('result').className = 'result ' + (result.won ? 'win' : '');
-    $('result').textContent =
-      (result.won ? '✨ ПОБЕДА! ' : '💥 ') + result.result;
-
-    await load();
+    $("result").className = "result " + (result.won ? "success" : "failure");
+    $("result").textContent = result.won
+      ? `🎉 ПОБЕДА! ${result.gift}`
+      : "😿 В этот раз без подарка. Не расстраивайся — попробуй ещё раз!";
+    $("result").classList.remove("hidden");
+    $("spin").classList.add("hidden");
+    $("again").classList.remove("hidden");
   } catch (error) {
-    $('result').textContent = error.message;
+    $("result").className = "result failure";
+    $("result").textContent = error.message;
+    $("result").classList.remove("hidden");
+    $("spin").textContent = "🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ";
+    renderCells();
   } finally {
-    refreshChance();
+    busy = false;
+    updateControls();
   }
-};
+});
 
-$('claim').onclick = async () => {
-  try {
-    const result = await api('/api/claim', 'POST', {});
-    alert(result.message);
-    await load();
-  } catch (error) {
-    alert(error.message);
-  }
-};
+$("again").addEventListener("click", () => {
+  selected = [];
+  confirmed = false;
+  $("again").classList.add("hidden");
+  $("spin").classList.add("hidden");
+  $("confirm").classList.remove("hidden");
+  $("spin").textContent = "🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ";
+  $("result").classList.add("hidden");
+  renderCells();
+  updateControls();
+});
 
+renderCells();
 load();
