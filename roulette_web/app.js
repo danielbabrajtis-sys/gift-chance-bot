@@ -1,4 +1,4 @@
-// Gift Chance roulette build 2026-12-10-5
+// Gift Chance circular roulette build 2026-12-10-7
 const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
@@ -9,15 +9,13 @@ let state = null;
 let selected = [];
 let confirmed = false;
 let spinning = false;
+let wheelRotation = 0;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function api(path, method = "GET", body = null) {
-  const headers = {
-    "X-Telegram-Init-Data": initData,
-    "Accept": "application/json"
-  };
-  const options = { method, headers, cache: "no-store" };
+  const headers = {"X-Telegram-Init-Data": initData, "Accept": "application/json"};
+  const options = {method, headers, cache: "no-store"};
   if (body !== null && body !== undefined) {
     headers["Content-Type"] = "application/json; charset=utf-8";
     options.body = JSON.stringify(body);
@@ -28,32 +26,43 @@ async function api(path, method = "GET", body = null) {
   return data;
 }
 
-function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, ch => ({
-    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
-  })[ch]);
+function polar(radius, degrees) {
+  const radians = degrees * Math.PI / 180;
+  return {x: 160 + radius * Math.cos(radians), y: 160 + radius * Math.sin(radians)};
 }
 
-function renderCells() {
-  $("cells").innerHTML = Array.from({ length: 10 }, (_, index) => {
-    const chosen = selected.includes(index);
-    return `<button class="cell ${chosen ? "chosen" : ""}" data-cell="${index}" ${confirmed || spinning ? "disabled" : ""} aria-pressed="${chosen}">
-      <span class="cell-number">${String(index + 1).padStart(2, "0")}</span>
-      <span class="cell-mark">${chosen ? "✓" : "＋"}</span>
-      <span class="cell-label">${chosen ? "ЗЕЛЁНАЯ" : "КЛЕТКА"}</span>
-    </button>`;
-  }).join("");
+function sectorPath(index) {
+  const center = -90 + index * 36;
+  const start = polar(145, center - 18);
+  const end = polar(145, center + 18);
+  return `M 160 160 L ${start.x.toFixed(2)} ${start.y.toFixed(2)} A 145 145 0 0 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)} Z`;
+}
 
-  document.querySelectorAll(".cell").forEach(button => {
-    button.addEventListener("click", () => {
+function renderWheel() {
+  const rotor = $("wheelRotor");
+  if (!rotor) return;
+  const sectors = Array.from({length:10}, (_, index) => {
+    const chosen = selected.includes(index);
+    const label = polar(99, -90 + index * 36);
+    const fill = chosen ? "#168653" : (index % 2 ? "#392650" : "#50336d");
+    return `<g class="wheel-sector ${chosen ? "chosen" : ""}" data-cell="${index}">
+      <path d="${sectorPath(index)}" fill="${fill}" stroke="#f0d18a" stroke-width="2.5"/>
+      <text x="${label.x.toFixed(2)}" y="${(label.y+5).toFixed(2)}" text-anchor="middle">${String(index+1).padStart(2,"0")}</text>
+      <circle cx="${polar(125,-90+index*36).x.toFixed(2)}" cy="${polar(125,-90+index*36).y.toFixed(2)}" r="3.5" fill="#ffe5a0"/>
+    </g>`;
+  }).join("");
+  rotor.innerHTML = `<svg viewBox="0 0 320 320" role="group" aria-label="Рулетка из десяти секторов">${sectors}
+    <circle cx="160" cy="160" r="35" fill="#171027" stroke="#f4d58c" stroke-width="5"/>
+    <circle cx="160" cy="160" r="25" fill="#d9a64e"/>
+    <text x="160" y="165" text-anchor="middle" class="wheel-center-text">GC</text>
+  </svg>`;
+  rotor.querySelectorAll(".wheel-sector").forEach(sector => {
+    sector.addEventListener("click", () => {
       if (confirmed || spinning) return;
-      const index = Number(button.dataset.cell);
-      if (selected.includes(index)) {
-        selected = selected.filter(item => item !== index);
-      } else if (selected.length < 2) {
-        selected = [...selected, index];
-      }
-      renderCells();
+      const index = Number(sector.dataset.cell);
+      if (selected.includes(index)) selected = selected.filter(item => item !== index);
+      else if (selected.length < 2) selected = [...selected, index];
+      renderWheel();
       updateControls();
     });
   });
@@ -61,39 +70,37 @@ function renderCells() {
 
 function updateControls() {
   $("selectionHelp").textContent = confirmed
-    ? "Клетки зафиксированы. Теперь запускай рулетку!"
-    : `Выбрано: ${selected.length} из 2`;
+    ? "Ставки зафиксированы. Запускай колесо!"
+    : `Выбрано секторов: ${selected.length} из 2`;
   $("confirm").disabled = selected.length !== 2 || confirmed || spinning;
   $("spin").disabled = !confirmed || spinning || !state || state.tickets < 1;
   $("tickets").textContent = state ? state.tickets : "—";
   $("chance").textContent = state ? state.winChance + "%" : "—";
+  $("giftSwitchNote").textContent = state && !state.giftsEnabled
+    ? "🎁 Подарки отключены администратором. Рулетка крутится, но выигрыш сейчас невозможен."
+    : "🎁 Подарки включены. Удачи!";
 }
 
 function renderHistory(items) {
   $("history").innerHTML = items.length ? items.map(item => {
     const date = new Date(item.date);
     const dateText = Number.isNaN(date.getTime()) ? item.date : date.toLocaleString("ru-RU");
-    const cellText = Number.isInteger(item.cell) ? ` · клетка ${item.cell + 1}` : "";
-    return `<div class="history-item">
-      <div>
-        <strong>${item.won ? "🎁 " + escapeHtml(item.giftName) : "🌙 Без выигрыша"}</strong>
-        <small>${escapeHtml(dateText)}${cellText}</small>
-      </div>
-      <span class="${item.won ? "win" : "lose"}">${item.won ? "ПОБЕДА" : "МИМО"}</span>
-    </div>`;
+    const cellText = Number.isInteger(item.cell) ? ` · сектор ${item.cell + 1}` : "";
+    return `<div class="history-item"><div>
+      <strong>${item.won ? "🎁 " + String(item.giftName) : "🌙 Без выигрыша"}</strong>
+      <small>${dateText}${cellText}</small>
+    </div><span class="${item.won ? "win" : "lose"}">${item.won ? "ПОБЕДА" : "МИМО"}</span></div>`;
   }).join("") : '<p class="empty">История пока пуста</p>';
 }
 
 async function load() {
   try {
     state = await api("/api/roulette/state");
-    $("tickets").textContent = state.tickets;
-    $("chance").textContent = state.winChance + "%";
-    $("status").textContent = state.tickets < 1
-      ? "Билеты закончились. Приглашай друзей командой /invite."
-      : "Выбери две клетки, подтверди и крути!";
     renderHistory(state.history || []);
     updateControls();
+    $("status").textContent = state.tickets < 1
+      ? "Билеты закончились. Приглашай друзей командой /invite."
+      : (state.giftsEnabled ? "Выбери два сектора на колесе и крути!" : "Подарки временно отключены. Можно крутить для теста, но приз не выпадет.");
   } catch (error) {
     $("status").textContent = error.message;
     $("confirm").disabled = true;
@@ -101,19 +108,18 @@ async function load() {
   }
 }
 
-async function animateToCell(target, won) {
-  const cells = [...document.querySelectorAll(".cell")];
-  const steps = 20 + target;
-  for (let step = 0; step <= steps; step++) {
-    const index = step % 10;
-    cells.forEach(cell => cell.classList.remove("active"));
-    cells[index]?.classList.add("active");
-    const delay = step < steps - 6 ? 55 : 75 + (step - (steps - 6)) * 55;
-    await sleep(delay);
-  }
-  cells.forEach(cell => cell.classList.remove("active"));
-  cells[target]?.classList.add("landed");
-  cells[target]?.classList.add(won ? "win-cell" : "lose-cell");
+async function animateToCell(target) {
+  const rotor = $("wheelRotor");
+  const current = ((wheelRotation % 360) + 360) % 360;
+  const needed = ((360 - target * 36 - current) % 360);
+  wheelRotation += 360 * 6 + needed;
+  rotor.style.transition = "transform 5.2s cubic-bezier(.10,.72,.08,1)";
+  rotor.style.transform = `rotate(${wheelRotation}deg)`;
+  await sleep(5350);
+  rotor.style.transition = "none";
+  rotor.querySelectorAll(".wheel-sector").forEach((sector, index) => {
+    sector.classList.toggle("landed", index === target);
+  });
 }
 
 function showResult(data) {
@@ -123,36 +129,31 @@ function showResult(data) {
   $("resultTitle").textContent = data.won ? "Поздравляем!" : "В этот раз мимо";
   $("resultText").textContent = data.won
     ? "Тебе выпал подарок: " + data.giftName
-    : "Подарок не выпал. Не расстраивайся — попробуешь ещё раз!";
+    : (!data.giftsEnabled ? "Подарки отключены администратором. Сейчас выигрыши не выдаются." : "Подарок не выпал. Не расстраивайся — попробуешь ещё раз!");
 }
 
 async function spin() {
   if (spinning || !confirmed || !state || state.tickets < 1) return;
   spinning = true;
   $("spin").disabled = true;
-  $("spin").textContent = "РУЛЕТКА КРУТИТСЯ…";
-  $("status").textContent = "Сервер определяет результат…";
+  $("spin").textContent = "КОЛЕСО КРУТИТСЯ…";
+  $("status").textContent = "Колесо набирает скорость…";
   $("result").classList.add("hidden");
-  renderCells();
-
   try {
-    // Send the two chosen cells in the URL: Telegram Android WebView
-    // has been observed dropping fetch POST bodies (Content-Length: 0).
     const selection = encodeURIComponent(selected.join(","));
     const data = await api(`/api/roulette/spin/${selection}`, "POST");
-    await animateToCell(data.cell, data.won);
+    await animateToCell(data.cell);
     state.tickets = data.tickets;
+    state.giftsEnabled = data.giftsEnabled;
+    state.winChance = data.giftsEnabled ? 20 : 0;
     showResult(data);
     $("spin").classList.add("hidden");
     $("again").classList.remove("hidden");
-    $("status").textContent = data.tickets > 0
-      ? "Можешь попробовать ещё раз."
-      : "Билеты закончились. Приглашай друзей!";
+    $("status").textContent = data.tickets > 0 ? "Можешь попробовать ещё раз." : "Билеты закончились. Приглашай друзей!";
     await load();
   } catch (error) {
     $("status").textContent = error.message;
     $("spin").textContent = "🎡 КРУТИТЬ ЗА 1 БИЛЕТ";
-    renderCells();
   } finally {
     spinning = false;
     updateControls();
@@ -162,14 +163,12 @@ async function spin() {
 $("confirm").addEventListener("click", () => {
   if (selected.length !== 2 || spinning) return;
   confirmed = true;
-  renderCells();
+  renderWheel();
   $("confirm").classList.add("hidden");
   $("spin").classList.remove("hidden");
   updateControls();
 });
-
 $("spin").addEventListener("click", spin);
-
 $("again").addEventListener("click", () => {
   selected = [];
   confirmed = false;
@@ -178,9 +177,8 @@ $("again").addEventListener("click", () => {
   $("confirm").classList.remove("hidden");
   $("spin").textContent = "🎡 КРУТИТЬ ЗА 1 БИЛЕТ";
   $("result").classList.add("hidden");
-  renderCells();
+  renderWheel();
   updateControls();
 });
-
-renderCells();
+renderWheel();
 load();
