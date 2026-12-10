@@ -967,7 +967,7 @@ async def invite_command(message: Message):
     await message.answer(
         "🔗 <b>Твоя личная ссылка для приглашения:</b>\n\n"
         f"{escape(invite_url)}\n\n"
-        "Отправь её другу. Когда новый участник вступит в канал по этой ссылке, ты получишь один билет для попытки в /gift.\n\n"
+        "Отправь её другу. Когда новый участник вступит в канал по этой ссылке, ты получишь один билет для рулетки.\n\n"
         "Важно: засчитываются только новые участники, а пригласить самого себя нельзя.",
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
@@ -1109,7 +1109,7 @@ async def finish_referral_reward(joined_user, inviter_id, total, recent):
             f"🎟️ Билет за приглашение начислен. Билетов сейчас: {get_ticket_count(inviter_id)}\n"
             + ("🎯 За задание /quests дополнительно начислено 2 билета!\n" if referral_quest_done else "")
             + f"👥 Всего приглашено: {total}\n"
-            "Испытай удачу командой /gift.",
+            "Испытай удачу в рулетке командой /gift.",
             parse_mode=ParseMode.HTML)
     except Exception:
         logger.exception("Не удалось отправить личное уведомление о приглашении пользователю %s",
