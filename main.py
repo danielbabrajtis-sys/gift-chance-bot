@@ -1022,7 +1022,14 @@ async def track_referral(event: ChatMemberUpdated):
     used_link = event.invite_link.invite_link
     with connect_db() as db:
         row = db.execute("SELECT inviter_id FROM invite_links WHERE link = ?", (used_link,)).fetchone()
+        # Резервный поиск по имени ссылки ref-USER_ID на случай, если URL в старой
+        # записи базы отличается от URL, который Telegram вернул в обновлении.
+        if not row and event.invite_link.name:
+            link_name = event.invite_link.name.strip()
+            if link_name.startswith("ref-") and link_name[4:].isdigit():
+                row = (int(link_name[4:]),)
         if not row:
+            logger.warning("Не найдена реферальная ссылка для вступления: %s", used_link)
             return
         inviter_id = row[0]
         if inviter_id == invited_user.id:
