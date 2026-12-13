@@ -120,10 +120,6 @@ def init_db():
             SELECT link, inviter_id FROM invite_links
         """)
         db.execute("""
-            INSERT OR IGNORE INTO invite_link_history(link, inviter_id)
-            SELECT link, inviter_id FROM invite_links
-        """)
-        db.execute("""
             CREATE TABLE IF NOT EXISTS referrals (
                 referred_id INTEGER PRIMARY KEY,
                 inviter_id INTEGER NOT NULL,
