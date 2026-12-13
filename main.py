@@ -1070,8 +1070,11 @@ async def track_referral(event: ChatMemberUpdated):
             )
             return
         with connect_db() as db:
-            row = db.execute("SELECT inviter_id FROM invite_links WHERE link = ?",
-                             (event.invite_link.invite_link,)).fetchone()
+            row = db.execute(
+                "SELECT inviter_id FROM invite_link_history WHERE link=? "
+                "UNION ALL SELECT inviter_id FROM invite_links WHERE link=? LIMIT 1",
+                (event.invite_link.invite_link, event.invite_link.invite_link),
+            ).fetchone()
         if not row:
             logger.warning("Новая ссылка канала не найдена в БД: %s", event.invite_link.invite_link)
             return
@@ -1098,8 +1101,12 @@ async def track_referral(event: ChatMemberUpdated):
     inviter_id = None
     if event.invite_link:
         with connect_db() as db:
-            row = db.execute("SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=?",
-                             (event.chat.id, event.invite_link.invite_link)).fetchone()
+            row = db.execute(
+                "SELECT inviter_id FROM chat_invite_link_history WHERE chat_id=? AND link=? "
+                "UNION ALL SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=? LIMIT 1",
+                (event.chat.id, event.invite_link.invite_link,
+                 event.chat.id, event.invite_link.invite_link),
+            ).fetchone()
         if row:
             inviter_id = row[0]
     elif event.from_user and event.from_user.id != joined.id and not event.from_user.is_bot:
