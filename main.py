@@ -111,6 +111,15 @@ def init_db():
             )
         """)
         db.execute("""
+            CREATE TABLE IF NOT EXISTS invite_link_history (
+                link TEXT PRIMARY KEY, inviter_id INTEGER NOT NULL
+            )
+        """)
+        db.execute("""
+            INSERT OR IGNORE INTO invite_link_history(link, inviter_id)
+            SELECT link, inviter_id FROM invite_links
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS referrals (
                 referred_id INTEGER PRIMARY KEY,
                 inviter_id INTEGER NOT NULL,
@@ -254,6 +263,10 @@ def init_db():
             CREATE TABLE IF NOT EXISTS chat_invite_links (
                 chat_id INTEGER NOT NULL, inviter_id INTEGER NOT NULL, link TEXT NOT NULL UNIQUE,
                 PRIMARY KEY(chat_id,inviter_id)
+            );
+            CREATE TABLE IF NOT EXISTS chat_invite_link_history (
+                chat_id INTEGER NOT NULL, inviter_id INTEGER NOT NULL, link TEXT NOT NULL UNIQUE,
+                PRIMARY KEY(chat_id, link)
             );
             CREATE TABLE IF NOT EXISTS chat_invites (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
@@ -944,26 +957,31 @@ async def invite_command(message: Message):
     register_user(user.id, user.username)
     if await security_block_notice(message):
         return
+    # Выдаём свежую ссылку, но сохраняем историю старых ссылок:
+    # приглашения по ранее отправленным ссылкам тоже должны засчитываться.
+    try:
+        invite = await bot.create_chat_invite_link(
+            chat_id=CHANNEL_ID, name=f"ref-{user.id}", creates_join_request=False
+        )
+    except Exception:
+        logger.exception("Не удалось создать личную ссылку приглашения для %s", user.id)
+        await message.answer(
+            "⚠️ <b>Не удалось создать ссылку.</b>\n\n"
+            "Проверь, что бот — администратор канала и имеет право приглашать пользователей.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    invite_url = invite.invite_link
     with connect_db() as db:
-        row = db.execute("SELECT link FROM invite_links WHERE inviter_id = ?", (user.id,)).fetchone()
-    if row:
-        invite_url = row[0]
-    else:
-        try:
-            invite = await bot.create_chat_invite_link(
-                chat_id=CHANNEL_ID, name=f"ref-{user.id}", creates_join_request=False
-            )
-        except Exception:
-            await message.answer(
-                "⚠️ <b>Не удалось создать ссылку.</b>\n\n"
-                "Проверь, что бот назначен администратором канала и у него есть право приглашать пользователей.",
-                parse_mode=ParseMode.HTML,
-            )
-            return
-        invite_url = invite.invite_link
-        with connect_db() as db:
-            db.execute("INSERT OR REPLACE INTO invite_links (inviter_id, link) VALUES (?, ?)",
-                       (user.id, invite_url))
+        db.execute(
+            "INSERT OR IGNORE INTO invite_link_history(link, inviter_id) VALUES(?, ?)",
+            (invite_url, user.id),
+        )
+        db.execute(
+            "INSERT INTO invite_links(inviter_id, link) VALUES(?, ?) "
+            "ON CONFLICT(inviter_id) DO UPDATE SET link=excluded.link",
+            (user.id, invite_url),
+        )
     await message.answer(
         "🔗 <b>Твоя личная ссылка для приглашения:</b>\n\n"
         f"{escape(invite_url)}\n\n"
@@ -2536,16 +2554,25 @@ async def chat_invite_command(message: Message):
     user=message.from_user
     if not user or message.chat.type not in ("group","supergroup"):
         await message.answer("Используй /chatinvite внутри группы."); return
+    try:
+        link=(await bot.create_chat_invite_link(
+            chat_id=message.chat.id, name=f"ref-{user.id}", creates_join_request=False
+        )).invite_link
+    except Exception:
+        logger.exception("Не удалось создать групповую ссылку для %s в чате %s", user.id, message.chat.id)
+        await message.answer("Не удалось создать ссылку. Проверь, что бот — администратор группы и может приглашать участников.")
+        return
     with connect_db() as db:
-        row=db.execute("SELECT link FROM chat_invite_links WHERE chat_id=? AND inviter_id=?",(message.chat.id,user.id)).fetchone()
-    if row: link=row[0]
-    else:
-        try: link=(await bot.create_chat_invite_link(chat_id=message.chat.id,name=f"ref-{user.id}")).invite_link
-        except Exception:
-            await message.answer("Не удалось создать ссылку. Проверь права бота на приглашение участников."); return
-        with connect_db() as db:
-            db.execute("INSERT OR REPLACE INTO chat_invite_links(chat_id,inviter_id,link) VALUES(?,?,?)",(message.chat.id,user.id,link))
-    await message.answer(f"🔗 Твоя личная ссылка для этого чата:\n{escape(link)}")
+        db.execute(
+            "INSERT OR IGNORE INTO chat_invite_link_history(chat_id,inviter_id,link) VALUES(?,?,?)",
+            (message.chat.id,user.id,link),
+        )
+        db.execute(
+            "INSERT INTO chat_invite_links(chat_id,inviter_id,link) VALUES(?,?,?) "
+            "ON CONFLICT(chat_id,inviter_id) DO UPDATE SET link=excluded.link",
+            (message.chat.id,user.id,link),
+        )
+    await message.answer(f"🔗 Твоя новая личная ссылка для этого чата:\n{escape(link)}")
 
 @router.message()
 async def last_comment_game_handler(message: Message):
@@ -2619,7 +2646,7 @@ async def last_comment_game_handler(message: Message):
             asyncio.create_task(_delete_last_comment_notice(chat_id, previous_notice_id))
         try:
             notice = await message.reply(
-                "⏳ 🔥 Игра «Последний комментарий»!\nУдержи свой комментарий 6 минут 7 секунд, чтобы победить.\nЕсли кто-то напишет раньше — отсчёт начнётся заново!"
+                "⏳ 🔥 Игра «Последний комментарий»!\nУдержи свой комментарий ровно 3 минуты, чтобы победить.\nЕсли кто-то напишет раньше — отсчёт начнётся заново!"
             )
             # Не сохраняем устаревшую подсказку, если уже появился более новый комментарий.
             current = last_comment_tasks.get(chat_id)
