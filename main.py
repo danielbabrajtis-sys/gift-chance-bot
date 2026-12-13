@@ -120,6 +120,10 @@ def init_db():
             SELECT link, inviter_id FROM invite_links
         """)
         db.execute("""
+            INSERT OR IGNORE INTO invite_link_history(link, inviter_id)
+            SELECT link, inviter_id FROM invite_links
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS referrals (
                 referred_id INTEGER PRIMARY KEY,
                 inviter_id INTEGER NOT NULL,
@@ -268,6 +272,8 @@ def init_db():
                 chat_id INTEGER NOT NULL, inviter_id INTEGER NOT NULL, link TEXT NOT NULL UNIQUE,
                 PRIMARY KEY(chat_id, link)
             );
+            INSERT OR IGNORE INTO chat_invite_link_history(chat_id,inviter_id,link)
+                SELECT chat_id,inviter_id,link FROM chat_invite_links;
             CREATE TABLE IF NOT EXISTS chat_invites (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
                 inviter_id INTEGER NOT NULL, invited_id INTEGER NOT NULL,
