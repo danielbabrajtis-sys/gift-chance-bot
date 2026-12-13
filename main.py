@@ -1058,6 +1058,27 @@ async def track_referral(event: ChatMemberUpdated):
     except Exception:
         logger.info("Не удалось отправить уведомление о реферале пользователю %s", inviter_id)
 
+    # Дополнительно сообщаем о новом приглашении в привязанную группу обсуждений.
+    try:
+        discussion_chat_id = await resolve_discussion_group_chat_id()
+        if discussion_chat_id is not None:
+            invited_name = escape(invited_user.full_name)
+            if invited_user.username:
+                invited_link = f'<a href="https://t.me/{escape(invited_user.username, quote=True)}">{invited_name}</a>'
+            else:
+                invited_link = f'<a href="tg://user?id={invited_user.id}">{invited_name}</a>'
+            inviter_link = f'<a href="tg://user?id={inviter_id}">пригласившему участнику</a>'
+            await bot.send_message(
+                discussion_chat_id,
+                "👥 <b>Новый участник по приглашению!</b>\\n"
+                f"Участник: {invited_link}\\n"
+                f"Пригласил: {inviter_link}\\n"
+                "🎟️ Билет за приглашение начислен.",
+                parse_mode=ParseMode.HTML,
+            )
+    except Exception:
+        logger.exception("Не удалось опубликовать приглашение в группе обсуждений")
+
 
 # =========================
 # ОТПРАВКА РЕЗУЛЬТАТА С ИЗОБРАЖЕНИЕМ
