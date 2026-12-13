@@ -1449,7 +1449,7 @@ async def gifts_command(message: Message):
 
     lines.extend([
         "", "🎮 <b>Игра «Последний комментарий»</b>",
-        "Побеждает автор последнего комментария, если его не перебьют в течение <b>6 минут 7 секунд</b>.",
+        "Побеждает автор последнего комментария, если его не перебьют в течение <b>3 минуты</b>.",
         "", f"👥 Всего приглашено: {total_referrals}",
         f"⚡ Активных приглашений для бонуса: {active_referrals}",
         "Бонусы за приглашения действуют 48 часов. Шансы рулетки учитывают общий шанс выпадения подарка 25%."
@@ -2206,7 +2206,7 @@ async def setbonus_command(message: Message):
 # =========================
 # ИГРА «ПОСЛЕДНИЙ КОММЕНТАРИЙ»
 # =========================
-LAST_COMMENT_SECONDS = 6 * 60 + 7
+LAST_COMMENT_SECONDS = 3 * 60
 last_comment_tasks = {}  # chat_id -> (message_id, task)
 last_comment_game_enabled = False  # игра выключена после запуска, включается админом
 last_comment_excluded_ids = set()  # ID участников, не участвующих в перебиве
@@ -2254,7 +2254,7 @@ async def play_game_command(message: Message):
         await message.answer("⛔ Эта команда доступна только администраторам.")
         return
     last_comment_game_enabled = True
-    await message.answer("🟢 Игра «Последний комментарий» включена!\nТеперь в группе обсуждений действует таймер 6 минут 7 секунд.\nЧтобы победить, удержи последний комментарий без новых сообщений все 6 минут 7 секунд!")
+    await message.answer("🟢 Игра «Последний комментарий» включена!\nТеперь в группе обсуждений действует таймер 3 минуты.\nЧтобы победить, удержи последний комментарий без новых сообщений все 3 минуты!")
 
 
 @router.message(Command("stop_game"))
@@ -2294,7 +2294,7 @@ async def finish_last_comment(chat_id: int, message: Message):
                         chat_id=chat_id,
                         text=(
                             f"🏆 Поздравляем, {player_link}! Ты победил!\n"
-                            "Твой комментарий никто не перебил за 6 минут 7 секунд!"
+                            "Твой комментарий никто не перебил за 3 минуты!"
                         ),
                         parse_mode=ParseMode.HTML,
                         reply_to_message_id=message.message_id,
@@ -2781,7 +2781,7 @@ async def last_comment_game_handler(message: Message):
             asyncio.create_task(_delete_last_comment_notice(chat_id, previous_notice_id))
         try:
             notice = await message.reply(
-                "⏳ 🔥 Игра «Последний комментарий»!\nУдержи свой комментарий 6 минут 7 секунд, чтобы победить.\nЕсли кто-то напишет раньше — отсчёт начнётся заново!"
+                "⏳ 🔥 Игра «Последний комментарий»!\nУдержи свой комментарий 3 минуты, чтобы победить.\nЕсли кто-то напишет раньше — отсчёт начнётся заново!"
             )
             # Не сохраняем устаревшую подсказку, если уже появился более новый комментарий.
             current = last_comment_tasks.get(chat_id)
