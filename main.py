@@ -1077,9 +1077,9 @@ async def track_referral(event: ChatMemberUpdated):
             inviter_link = f'<a href="tg://user?id={inviter_id}">пригласившему участнику</a>'
             await bot.send_message(
                 discussion_chat_id,
-                "👥 <b>Новый участник по приглашению!</b>\\n"
-                f"Участник: {invited_link}\\n"
-                f"Пригласил: {inviter_link}\\n"
+                "👥 <b>Новый участник по приглашению!</b>\n"
+                f"Участник: {invited_link}\n"
+                f"Пригласил: {inviter_link}\n"
                 "🎟️ Билет за приглашение начислен.",
                 parse_mode=ParseMode.HTML,
             )
