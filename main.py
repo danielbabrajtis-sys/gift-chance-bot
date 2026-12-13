@@ -111,6 +111,15 @@ def init_db():
             )
         """)
         db.execute("""
+            CREATE TABLE IF NOT EXISTS invite_link_history (
+                link TEXT PRIMARY KEY, inviter_id INTEGER NOT NULL
+            )
+        """)
+        db.execute("""
+            INSERT OR IGNORE INTO invite_link_history(link, inviter_id)
+            SELECT link, inviter_id FROM invite_links
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS referrals (
                 referred_id INTEGER PRIMARY KEY,
                 inviter_id INTEGER NOT NULL,
@@ -255,6 +264,12 @@ def init_db():
                 chat_id INTEGER NOT NULL, inviter_id INTEGER NOT NULL, link TEXT NOT NULL UNIQUE,
                 PRIMARY KEY(chat_id,inviter_id)
             );
+            CREATE TABLE IF NOT EXISTS chat_invite_link_history (
+                chat_id INTEGER NOT NULL, inviter_id INTEGER NOT NULL, link TEXT NOT NULL UNIQUE,
+                PRIMARY KEY(chat_id, link)
+            );
+            INSERT OR IGNORE INTO chat_invite_link_history(chat_id,inviter_id,link)
+                SELECT chat_id,inviter_id,link FROM chat_invite_links;
             CREATE TABLE IF NOT EXISTS chat_invites (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
                 inviter_id INTEGER NOT NULL, invited_id INTEGER NOT NULL,
@@ -944,26 +959,31 @@ async def invite_command(message: Message):
     register_user(user.id, user.username)
     if await security_block_notice(message):
         return
+    # Выдаём свежую ссылку, но сохраняем историю старых ссылок:
+    # приглашения по ранее отправленным ссылкам тоже должны засчитываться.
+    try:
+        invite = await bot.create_chat_invite_link(
+            chat_id=CHANNEL_ID, name=f"ref-{user.id}", creates_join_request=False
+        )
+    except Exception:
+        logger.exception("Не удалось создать личную ссылку приглашения для %s", user.id)
+        await message.answer(
+            "⚠️ <b>Не удалось создать ссылку.</b>\n\n"
+            "Проверь, что бот — администратор канала и имеет право приглашать пользователей.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    invite_url = invite.invite_link
     with connect_db() as db:
-        row = db.execute("SELECT link FROM invite_links WHERE inviter_id = ?", (user.id,)).fetchone()
-    if row:
-        invite_url = row[0]
-    else:
-        try:
-            invite = await bot.create_chat_invite_link(
-                chat_id=CHANNEL_ID, name=f"ref-{user.id}", creates_join_request=False
-            )
-        except Exception:
-            await message.answer(
-                "⚠️ <b>Не удалось создать ссылку.</b>\n\n"
-                "Проверь, что бот назначен администратором канала и у него есть право приглашать пользователей.",
-                parse_mode=ParseMode.HTML,
-            )
-            return
-        invite_url = invite.invite_link
-        with connect_db() as db:
-            db.execute("INSERT OR REPLACE INTO invite_links (inviter_id, link) VALUES (?, ?)",
-                       (user.id, invite_url))
+        db.execute(
+            "INSERT OR IGNORE INTO invite_link_history(link, inviter_id) VALUES(?, ?)",
+            (invite_url, user.id),
+        )
+        db.execute(
+            "INSERT INTO invite_links(inviter_id, link) VALUES(?, ?) "
+            "ON CONFLICT(inviter_id) DO UPDATE SET link=excluded.link",
+            (user.id, invite_url),
+        )
     await message.answer(
         "🔗 <b>Твоя личная ссылка для приглашения:</b>\n\n"
         f"{escape(invite_url)}\n\n"
@@ -1035,6 +1055,12 @@ async def track_referral(event: ChatMemberUpdated):
     joined = event.new_chat_member.user
     if joined.is_bot:
         return
+    logger.info(
+        "Chat member update: chat_id=%s type=%s user_id=%s old=%s new=%s invite=%s",
+        event.chat.id, event.chat.type, joined.id,
+        event.old_chat_member.status, event.new_chat_member.status,
+        event.invite_link.invite_link if event.invite_link else None,
+    )
     if is_target_channel(event.chat):
         if not event.invite_link:
             logger.warning(
@@ -1044,9 +1070,13 @@ async def track_referral(event: ChatMemberUpdated):
             )
             return
         with connect_db() as db:
-            row = db.execute("SELECT inviter_id FROM invite_links WHERE link = ?",
-                             (event.invite_link.invite_link,)).fetchone()
+            row = db.execute(
+                "SELECT inviter_id FROM invite_link_history WHERE link=? "
+                "UNION ALL SELECT inviter_id FROM invite_links WHERE link=? LIMIT 1",
+                (event.invite_link.invite_link, event.invite_link.invite_link),
+            ).fetchone()
         if not row:
+            logger.warning("Новая ссылка канала не найдена в БД: %s", event.invite_link.invite_link)
             return
         inviter_id = row[0]
         if inviter_id == joined.id:
@@ -1062,16 +1092,21 @@ async def track_referral(event: ChatMemberUpdated):
             logger.info("Повторное приглашение: invited=%s inviter=%s", joined.id, inviter_id)
             return
         await finish_referral_reward(joined, inviter_id, total, recent)
-        if GAME_CHAT_ID is not None:
-            await send_group_invite_notice(GAME_CHAT_ID, inviter_id, joined)
+        discussion_chat_id = await resolve_discussion_group_chat_id()
+        if discussion_chat_id is not None:
+            await send_group_invite_notice(discussion_chat_id, inviter_id, joined)
         return
     if event.chat.type not in ("group", "supergroup"):
         return
     inviter_id = None
     if event.invite_link:
         with connect_db() as db:
-            row = db.execute("SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=?",
-                             (event.chat.id, event.invite_link.invite_link)).fetchone()
+            row = db.execute(
+                "SELECT inviter_id FROM chat_invite_link_history WHERE chat_id=? AND link=? "
+                "UNION ALL SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=? LIMIT 1",
+                (event.chat.id, event.invite_link.invite_link,
+                 event.chat.id, event.invite_link.invite_link),
+            ).fetchone()
         if row:
             inviter_id = row[0]
     elif event.from_user and event.from_user.id != joined.id and not event.from_user.is_bot:
@@ -1090,25 +1125,6 @@ async def track_referral(event: ChatMemberUpdated):
         await finish_referral_reward(joined, inviter_id, total, recent)
     if inserted:
         await send_group_invite_notice(event.chat.id, inviter_id, joined)
-
-
-async def finish_referral_reward(joined_user, inviter_id, total, recent):
-    log_action("Новый реферал; начислен билет", actor_id=joined_user.id, target_id=inviter_id)
-    if recent >= 4:
-        security_event(inviter_id, "referral_velocity", 20,
-                       f"{recent + 1} рефералов за последние 10 минут")
-    try:
-        await bot.send_message(
-            inviter_id,
-            "🎉 <b>По твоей ссылке вступил новый участник!</b>\n\n"
-            f"🎟️ Билет за приглашение начислен. Билетов сейчас: {get_ticket_count(inviter_id)}\n"
-            f"👥 Всего приглашено: {total}\n"
-            "Испытай удачу в рулетке командой /gift.",
-            parse_mode=ParseMode.HTML,
-        )
-    except Exception:
-        logger.exception("Не удалось отправить личное уведомление о приглашении пользователю %s",
-                         inviter_id)
 
 
 async def finish_referral_reward(joined_user, inviter_id, total, recent):
@@ -1254,16 +1270,21 @@ async def streak_command(message: Message):
 
 @router.message(Command("mystery"))
 async def mystery_command(message: Message):
-    uid = message.from_user.id
-    register_user(uid, message.from_user.username)
+    # Команда доступна и в личке, и в группах. Анонимные сообщения не имеют
+    # user_id, поэтому их нельзя безопасно привязать к ежедневной попытке.
+    user = message.from_user
+    if not user or user.is_bot:
+        await message.answer("⚠️ Запусти Mystery Box от своего аккаунта, не анонимно.")
+        return
+    uid = user.id
+    register_user(uid, user.username)
     day = today_utc()
-    already_used = False
     with connect_db() as db:
         db.execute("BEGIN IMMEDIATE")
         free_used = db.execute(
-            "SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1",
+            "SELECT 1 FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1 LIMIT 1",
             (uid, day),
-        ).fetchone()[0]
+        ).fetchone()
         if free_used:
             db.rollback()
             already_used = True
@@ -1274,6 +1295,7 @@ async def mystery_command(message: Message):
             )
             update_streak_for_quest(db, uid, day)
             db.commit()
+            already_used = False
     if already_used:
         await message.answer(
             "🎁 Ежедневная попытка Mystery Box уже использована. Возвращайся завтра!",
@@ -1281,29 +1303,20 @@ async def mystery_command(message: Message):
         )
         return
 
-    # 99% — ничего. Только оставшийся 1% запускает отдельный взвешенный пул подарков.
     if not should_award_mystery(random.random()):
         await message.answer(
-            "🎁 <b>Mystery Box</b>\n\n"
-            "В этот раз ничего не выпало 😔\n"
-            "Попробуй снова завтра!",
+            "🎁 <b>Mystery Box</b>\n\nВ этот раз ничего не выпало 😔\nПопробуй снова завтра!",
             parse_mode=ParseMode.HTML,
         )
         return
 
     pool = [
-        ("teddy", "🧸 Мишка", 100),
-        ("heart", "❤️ Сердце", 100),
-        ("rose", "🌹 Роза", 35),
-        ("mystery", "🎁 Подарок", 30),
-        ("cake", "🎂 Торт", 12),
-        ("bottle", "🍾 Шампанское", 10),
-        ("bouquet", "💐 Букет", 10),
-        ("rocket", "🚀 Ракета", 8),
-        ("ring", "💍 Кольцо", 2),
-        ("diamond", "💎 Алмаз", 2),
-        ("cup", "🏆 Кубок", 1),
-        ("nft", "✨ NFT", 0.01),
+        ("teddy", "🧸 Мишка", 100), ("heart", "❤️ Сердце", 100),
+        ("rose", "🌹 Роза", 35), ("mystery", "🎁 Подарок", 30),
+        ("cake", "🎂 Торт", 12), ("bottle", "🍾 Шампанское", 10),
+        ("bouquet", "💐 Букет", 10), ("rocket", "🚀 Ракета", 8),
+        ("ring", "💍 Кольцо", 2), ("diamond", "💎 Алмаз", 2),
+        ("cup", "🏆 Кубок", 1), ("nft", "✨ NFT", 0.01),
     ]
     key, name, _weight = random.choices(pool, weights=[item[2] for item in pool], k=1)[0]
     with connect_db() as db:
@@ -1316,28 +1329,30 @@ async def mystery_command(message: Message):
         parse_mode=ParseMode.HTML,
     )
 
-    discussion_chat_id = await resolve_discussion_group_chat_id()
-    if discussion_chat_id is not None:
-        winner = message.from_user
-        winner_name = escape(winner.full_name)
-        if winner.username:
-            winner_link = f'<a href="https://t.me/{escape(winner.username, quote=True)}">{winner_name}</a>'
-        else:
-            winner_link = f'<a href="tg://user?id={winner.id}">{winner_name}</a>'
+    # Если Mystery запущен в группе — объявляем выигрыш там же.
+    # В личке используем привязанную группу обсуждений.
+    announcement_chat_id = (
+        message.chat.id if message.chat.type in ("group", "supergroup")
+        else await resolve_discussion_group_chat_id()
+    )
+    if announcement_chat_id is not None:
+        winner_name = escape(user.full_name)
+        winner_link = (
+            f'<a href="https://t.me/{escape(user.username, quote=True)}">{winner_name}</a>'
+            if user.username else f'<a href="tg://user?id={user.id}">{winner_name}</a>'
+        )
         public_text = f"🎉 <b>Выигрыш в Mystery Box!</b>\nПобедитель: {winner_link}\nПодарок: {name}"
         try:
             sent = await bot.send_message(
-                chat_id=discussion_chat_id,
-                text=public_text,
+                chat_id=announcement_chat_id, text=public_text,
                 parse_mode=ParseMode.HTML,
             )
             await bot.pin_chat_message(
-                chat_id=discussion_chat_id,
-                message_id=sent.message_id,
+                chat_id=announcement_chat_id, message_id=sent.message_id,
                 disable_notification=True,
             )
         except Exception:
-            logger.exception("Не удалось опубликовать или закрепить выигрыш Mystery Box")
+            logger.exception("Не удалось опубликовать или закрепить выигрыш Mystery Box в чате %s", announcement_chat_id)
 
 
 
@@ -2177,7 +2192,7 @@ async def setbonus_command(message: Message):
 # =========================
 # ИГРА «ПОСЛЕДНИЙ КОММЕНТАРИЙ»
 # =========================
-LAST_COMMENT_SECONDS = 6 * 60 + 7
+LAST_COMMENT_SECONDS = 3 * 60
 last_comment_tasks = {}  # chat_id -> (message_id, task)
 last_comment_game_enabled = False  # игра выключена после запуска, включается админом
 last_comment_excluded_ids = set()  # ID участников, не участвующих в перебиве
@@ -2225,7 +2240,7 @@ async def play_game_command(message: Message):
         await message.answer("⛔ Эта команда доступна только администраторам.")
         return
     last_comment_game_enabled = True
-    await message.answer("🟢 Игра «Последний комментарий» включена!\nТеперь в группе обсуждений действует таймер 6 минут 7 секунд.\nЧтобы победить, удержи последний комментарий без новых сообщений все 6 минут 7 секунд!")
+    await message.answer("🟢 Игра «Последний комментарий» включена!\nТеперь в группе обсуждений действует таймер ровно 3 минуты.\nЧтобы победить, удержи последний комментарий без новых сообщений все 3 минуты!")
 
 
 @router.message(Command("stop_game"))
@@ -2265,7 +2280,7 @@ async def finish_last_comment(chat_id: int, message: Message):
                         chat_id=chat_id,
                         text=(
                             f"🏆 Поздравляем, {player_link}! Ты победил!\n"
-                            "Твой комментарий никто не перебил за 6 минут 7 секунд!"
+                            "Твой комментарий никто не перебил за 3 минуты!"
                         ),
                         parse_mode=ParseMode.HTML,
                         reply_to_message_id=message.message_id,
@@ -2548,16 +2563,25 @@ async def chat_invite_command(message: Message):
     user=message.from_user
     if not user or message.chat.type not in ("group","supergroup"):
         await message.answer("Используй /chatinvite внутри группы."); return
+    try:
+        link=(await bot.create_chat_invite_link(
+            chat_id=message.chat.id, name=f"ref-{user.id}", creates_join_request=False
+        )).invite_link
+    except Exception:
+        logger.exception("Не удалось создать групповую ссылку для %s в чате %s", user.id, message.chat.id)
+        await message.answer("Не удалось создать ссылку. Проверь, что бот — администратор группы и может приглашать участников.")
+        return
     with connect_db() as db:
-        row=db.execute("SELECT link FROM chat_invite_links WHERE chat_id=? AND inviter_id=?",(message.chat.id,user.id)).fetchone()
-    if row: link=row[0]
-    else:
-        try: link=(await bot.create_chat_invite_link(chat_id=message.chat.id,name=f"ref-{user.id}")).invite_link
-        except Exception:
-            await message.answer("Не удалось создать ссылку. Проверь права бота на приглашение участников."); return
-        with connect_db() as db:
-            db.execute("INSERT OR REPLACE INTO chat_invite_links(chat_id,inviter_id,link) VALUES(?,?,?)",(message.chat.id,user.id,link))
-    await message.answer(f"🔗 Твоя личная ссылка для этого чата:\n{escape(link)}")
+        db.execute(
+            "INSERT OR IGNORE INTO chat_invite_link_history(chat_id,inviter_id,link) VALUES(?,?,?)",
+            (message.chat.id,user.id,link),
+        )
+        db.execute(
+            "INSERT INTO chat_invite_links(chat_id,inviter_id,link) VALUES(?,?,?) "
+            "ON CONFLICT(chat_id,inviter_id) DO UPDATE SET link=excluded.link",
+            (message.chat.id,user.id,link),
+        )
+    await message.answer(f"🔗 Твоя новая личная ссылка для этого чата:\n{escape(link)}")
 
 @router.message()
 async def last_comment_game_handler(message: Message):
@@ -2631,7 +2655,7 @@ async def last_comment_game_handler(message: Message):
             asyncio.create_task(_delete_last_comment_notice(chat_id, previous_notice_id))
         try:
             notice = await message.reply(
-                "⏳ 🔥 Игра «Последний комментарий»!\nУдержи свой комментарий 6 минут 7 секунд, чтобы победить.\nЕсли кто-то напишет раньше — отсчёт начнётся заново!"
+                "⏳ 🔥 Игра «Последний комментарий»!\nУдержи свой комментарий ровно 3 минуты, чтобы победить.\nЕсли кто-то напишет раньше — отсчёт начнётся заново!"
             )
             # Не сохраняем устаревшую подсказку, если уже появился более новый комментарий.
             current = last_comment_tasks.get(chat_id)
