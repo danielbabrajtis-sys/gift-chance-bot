@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from html import escape
 
-from aiogram import Bot, Dispatcher, Router, F
+from aiogram import Bot, Dispatcher, Router, F, BaseMiddleware
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
@@ -57,6 +57,25 @@ def migrate_database_to_persistent_storage():
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 router = Router()
+
+class KnownGroupChatsMiddleware(BaseMiddleware):
+    async def __call__(self, handler, event, data):
+        chat = getattr(event, "chat", None)
+        if chat and chat.type in ("group", "supergroup"):
+            try:
+                with connect_db() as db:
+                    db.execute(
+                        "INSERT INTO known_group_chats(chat_id,title,username,last_seen_at) "
+                        "VALUES(?,?,?,CURRENT_TIMESTAMP) "
+                        "ON CONFLICT(chat_id) DO UPDATE SET "
+                        "title=excluded.title, username=excluded.username, last_seen_at=CURRENT_TIMESTAMP",
+                        (chat.id, chat.title, chat.username),
+                    )
+            except Exception:
+                logger.exception("Не удалось сохранить группу для реферальных объявлений")
+        return await handler(event, data)
+
+router.message.middleware(KnownGroupChatsMiddleware())
 dp.include_router(router)
 
 # =========================
@@ -2550,19 +2569,6 @@ async def random_drop_claim_callback(query: CallbackQuery):
 
 @router.message()
 async def last_comment_game_handler(message: Message):
-    # Запоминаем группы, в которых бот получает сообщения, для реферальных объявлений.
-    if message.chat.type in ("group", "supergroup"):
-        try:
-            with connect_db() as db:
-                db.execute(
-                    "INSERT INTO known_group_chats(chat_id,title,username,last_seen_at) "
-                    "VALUES(?,?,?,CURRENT_TIMESTAMP) "
-                    "ON CONFLICT(chat_id) DO UPDATE SET "
-                    "title=excluded.title, username=excluded.username, last_seen_at=CURRENT_TIMESTAMP",
-                    (message.chat.id, message.chat.title, message.chat.username),
-                )
-        except Exception:
-            logger.exception("Не удалось сохранить группу для реферальных объявлений")
     # Игра работает только в группе обсуждений.
     if message.chat.type not in ("group", "supergroup"):
         return
@@ -3103,6 +3109,13 @@ async def main():
     migrate_database_to_persistent_storage()
     init_db()
     GAME_CHAT_ID = await resolve_discussion_group_chat_id()
+    if GAME_CHAT_ID is not None:
+        with connect_db() as db:
+            db.execute(
+                "INSERT INTO known_group_chats(chat_id,last_seen_at) VALUES(?,CURRENT_TIMESTAMP) "
+                "ON CONFLICT(chat_id) DO UPDATE SET last_seen_at=CURRENT_TIMESTAMP",
+                (GAME_CHAT_ID,),
+            )
     logger.info("Бот запущен")
     try:
         from aiogram.types import BotCommand, BotCommandScopeChat
