@@ -377,9 +377,8 @@ def credit_referral(db, referred_id, inviter_id, credited_at=None):
         INSERT OR IGNORE INTO users (user_id, tickets)
         VALUES (?, 0)
     """, (inviter_id,))
-    event = db.execute("SELECT value FROM bot_events WHERE event_key='x2_tickets_end'").fetchone()
-    multiplier = 2 if event and (parse_referral_timestamp(event[0]) or datetime.min.replace(tzinfo=timezone.utc)) > datetime.now(timezone.utc) else 1
-    db.execute("UPDATE users SET tickets = tickets + ? WHERE user_id = ?", (multiplier, inviter_id))
+    # Каждый новый подписчик канала приносит пригласившему ровно один билет.
+    db.execute("UPDATE users SET tickets = tickets + 1 WHERE user_id = ?", (inviter_id,))
     update_streak_for_activity(db, inviter_id, today_utc())
     return db.execute(
         "SELECT COUNT(*) FROM referrals WHERE inviter_id = ?", (inviter_id,)
