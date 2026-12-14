@@ -238,6 +238,12 @@ def init_db():
             )
         # Таблицы нового обновления. Старые данные и таблицы не удаляются.
         db.executescript("""
+            CREATE TABLE IF NOT EXISTS known_group_chats (
+                chat_id INTEGER PRIMARY KEY,
+                title TEXT,
+                username TEXT,
+                last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
             CREATE TABLE IF NOT EXISTS bot_events (event_key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS user_bonus_periods (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, source TEXT NOT NULL, gift_chance REAL NOT NULL DEFAULT 0, chat_chance REAL NOT NULL DEFAULT 0, starts_at TEXT NOT NULL, ends_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS seasons (id INTEGER PRIMARY KEY AUTOINCREMENT, starts_at TEXT NOT NULL, ends_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active');
@@ -1092,39 +1098,11 @@ async def track_referral(event: ChatMemberUpdated):
             logger.info("Повторное приглашение: invited=%s inviter=%s", joined.id, inviter_id)
             return
         await finish_referral_reward(joined, inviter_id, total, recent)
-        discussion_chat_id = await resolve_discussion_group_chat_id()
-        if discussion_chat_id is not None:
-            await send_group_invite_notice(discussion_chat_id, inviter_id, joined)
+        await send_group_invite_notice(inviter_id, joined)
         return
-    if event.chat.type not in ("group", "supergroup"):
-        return
-    inviter_id = None
-    if event.invite_link:
-        with connect_db() as db:
-            row = db.execute(
-                "SELECT inviter_id FROM chat_invite_link_history WHERE chat_id=? AND link=? "
-                "UNION ALL SELECT inviter_id FROM chat_invite_links WHERE chat_id=? AND link=? LIMIT 1",
-                (event.chat.id, event.invite_link.invite_link,
-                 event.chat.id, event.invite_link.invite_link),
-            ).fetchone()
-        if row:
-            inviter_id = row[0]
-    elif event.from_user and event.from_user.id != joined.id and not event.from_user.is_bot:
-        inviter_id = event.from_user.id
-    if not inviter_id or inviter_id == joined.id:
-        return
-    with connect_db() as db:
-        inserted = db.execute(
-            "INSERT OR IGNORE INTO chat_invites(chat_id,inviter_id,invited_id,joined_at) VALUES(?,?,?,?)",
-            (event.chat.id, inviter_id, joined.id, utc_timestamp_string())).rowcount
-        cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
-        recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
-                            (inviter_id, cutoff)).fetchone()[0]
-        total = credit_referral(db, joined.id, inviter_id) if inserted else None
-    if total is not None:
-        await finish_referral_reward(joined, inviter_id, total, recent)
-    if inserted:
-        await send_group_invite_notice(event.chat.id, inviter_id, joined)
+    # Приглашения в группы не являются рефералами: билеты выдаются только
+    # за вступление нового пользователя в основной Telegram-канал.
+    return
 
 
 async def finish_referral_reward(joined_user, inviter_id, total, recent):
@@ -1146,17 +1124,29 @@ async def finish_referral_reward(joined_user, inviter_id, total, recent):
                          inviter_id)
 
 
-async def send_group_invite_notice(chat_id, inviter_id, joined_user):
+async def send_group_invite_notice(inviter_id, joined_user):
+    """Рассылает объявление о реферале во все известные группы, где бот присутствует."""
     with connect_db() as db:
         row = db.execute("SELECT username FROM users WHERE user_id=?", (inviter_id,)).fetchone()
-    inviter_name = "@" + row[0] if row and row[0] else None
-    inviter_label = escape(inviter_name or f"ID {inviter_id}")
-    try:
-        await bot.send_message(
-            chat_id,
-            f"🎉 {inviter_label} пригласил(а) {escape(joined_user.full_name)}! Добро пожаловать!")
-    except Exception:
-        logger.exception("Не удалось опубликовать уведомление о приглашении в чате %s", chat_id)
+        chat_rows = db.execute("SELECT chat_id FROM known_group_chats").fetchall()
+
+    inviter_username = row[0] if row and row[0] else None
+    if inviter_username:
+        inviter_label = f'<a href="https://t.me/{escape(inviter_username, quote=True)}">@{escape(inviter_username)}</a>'
+    else:
+        inviter_label = f'<a href="tg://user?id={inviter_id}">ID {inviter_id}</a>'
+    joined_label = f'<a href="tg://user?id={joined_user.id}">{escape(joined_user.full_name)}</a>'
+    notice = (
+        "🎉 <b>Новое приглашение в канал!</b>\n\n"
+        f"👤 {inviter_label} пригласил(а) {joined_label}.\n"
+        "🎟️ За приглашение начислен 1 билет!\n\n"
+        "Хочешь тоже получить бесплатный билет? Введи /invite и приглашай друзей в наш канал."
+    )
+    for (chat_id,) in chat_rows:
+        try:
+            await bot.send_message(chat_id, notice, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+        except Exception:
+            logger.exception("Не удалось опубликовать реферальное уведомление в чате %s", chat_id)
 
 
 # =========================
@@ -2558,34 +2548,22 @@ async def random_drop_claim_callback(query: CallbackQuery):
 
 
 
-@router.message(Command("chatinvite"))
-async def chat_invite_command(message: Message):
-    user=message.from_user
-    if not user or message.chat.type not in ("group","supergroup"):
-        await message.answer("Используй /chatinvite внутри группы."); return
-    try:
-        link=(await bot.create_chat_invite_link(
-            chat_id=message.chat.id, name=f"ref-{user.id}", creates_join_request=False
-        )).invite_link
-    except Exception:
-        logger.exception("Не удалось создать групповую ссылку для %s в чате %s", user.id, message.chat.id)
-        await message.answer("Не удалось создать ссылку. Проверь, что бот — администратор группы и может приглашать участников.")
-        return
-    with connect_db() as db:
-        db.execute(
-            "INSERT OR IGNORE INTO chat_invite_link_history(chat_id,inviter_id,link) VALUES(?,?,?)",
-            (message.chat.id,user.id,link),
-        )
-        db.execute(
-            "INSERT INTO chat_invite_links(chat_id,inviter_id,link) VALUES(?,?,?) "
-            "ON CONFLICT(chat_id,inviter_id) DO UPDATE SET link=excluded.link",
-            (message.chat.id,user.id,link),
-        )
-    await message.answer(f"🔗 Твоя новая личная ссылка для этого чата:\n{escape(link)}")
-
 @router.message()
 async def last_comment_game_handler(message: Message):
-    # Работает только в группе обсуждений, только на обычные сообщения людей.
+    # Запоминаем группы, в которых бот получает сообщения, для реферальных объявлений.
+    if message.chat.type in ("group", "supergroup"):
+        try:
+            with connect_db() as db:
+                db.execute(
+                    "INSERT INTO known_group_chats(chat_id,title,username,last_seen_at) "
+                    "VALUES(?,?,?,CURRENT_TIMESTAMP) "
+                    "ON CONFLICT(chat_id) DO UPDATE SET "
+                    "title=excluded.title, username=excluded.username, last_seen_at=CURRENT_TIMESTAMP",
+                    (message.chat.id, message.chat.title, message.chat.username),
+                )
+        except Exception:
+            logger.exception("Не удалось сохранить группу для реферальных объявлений")
+    # Игра работает только в группе обсуждений.
     if message.chat.type not in ("group", "supergroup"):
         return
     user = message.from_user
@@ -3137,7 +3115,6 @@ async def main():
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="roulette", description="Открыть рулетку подарков"),
             BotCommand(command="stats", description="Статистика"),
-            BotCommand(command="chatinvite", description="Ссылка приглашения в группу"),
             BotCommand(command="gifts", description="Шансы подарков"),
             BotCommand(command="report", description="Жалоба или обжалование"),
             BotCommand(command="cancel", description="Отменить обращение"),
