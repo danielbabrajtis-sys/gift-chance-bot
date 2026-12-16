@@ -2406,7 +2406,7 @@ async def send_gift_command(message: Message):
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Команда доступна только администраторам.")
         return
-    if message.chat.type not in ("group", "supergroup") or (GAME_CHAT_ID is not None and message.chat.id != GAME_CHAT_ID):
+    if message.chat.type not in ("group", "supergroup") or GAME_CHAT_ID is None or message.chat.id != GAME_CHAT_ID:
         await message.answer("⚠️ Используй эту команду в группе обсуждений.")
         return
 
@@ -3280,6 +3280,7 @@ async def main():
             BotCommand(command="logs", description="Журнал действий"),
             BotCommand(command="give_ticket", description="Выдать билеты"),
             BotCommand(command="remove_ticket", description="Убрать билеты"),
+            BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
             BotCommand(command="season_start", description="Запустить сезон на 30 дней"),
             BotCommand(command="top_day", description="Посмотреть топ приглашений за день"),
