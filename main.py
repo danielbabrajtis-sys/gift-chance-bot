@@ -2372,8 +2372,8 @@ async def send_gift_command(message: Message):
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Команда доступна только администраторам.")
         return
-    if message.chat.type not in ("group", "supergroup") or GAME_CHAT_ID is None or message.chat.id != GAME_CHAT_ID:
-        await message.answer("⚠️ Используй эту команду в группе обсуждений.")
+    if GAME_CHAT_ID is None:
+        await message.answer("⚠️ Не удалось определить группу обсуждений. Проверь DISCUSSION_GROUP_ID.")
         return
 
     parts = (message.text or "").split()
@@ -2399,7 +2399,7 @@ async def send_gift_command(message: Message):
             if row:
                 target_id = row[0]
     else:
-        await message.answer("Формат: /send_gift @username\nИли ответь этой командой на сообщение пользователя.")
+        await message.answer("Формат: /send_gift @username\nУкажи username участника, зарегистрированного в боте.")
         return
 
     if target_id == message.from_user.id:
@@ -2407,21 +2407,23 @@ async def send_gift_command(message: Message):
         return
 
     amount = random.SystemRandom().randint(100, 1000)
+    # Команду администратор запускает в личном чате с ботом, а подтверждение
+    # победителя по-прежнему происходит обычным сообщением в группе обсуждений.
+    reward_chat_id = GAME_CHAT_ID
     with connect_db() as db:
-        # Для одного участника оставляем только последнее назначение, чтобы не было двух ожидающих призов.
         if target_id is not None:
             db.execute(
                 "UPDATE pending_star_gifts SET status='replaced' WHERE chat_id=? AND target_id=? AND status='pending'",
-                (message.chat.id, target_id)
+                (reward_chat_id, target_id)
             )
         elif target_username:
             db.execute(
                 "UPDATE pending_star_gifts SET status='replaced' WHERE chat_id=? AND lower(target_username)=? AND status='pending'",
-                (message.chat.id, target_username)
+                (reward_chat_id, target_username)
             )
         db.execute(
             "INSERT INTO pending_star_gifts(chat_id,target_id,target_username,amount,status,created_at) VALUES(?,?,?,?, 'pending', ?)",
-            (message.chat.id, target_id, target_username, amount, utc_timestamp_string())
+            (reward_chat_id, target_id, target_username, amount, utc_timestamp_string())
         )
 
     if target_id is not None:
@@ -2429,9 +2431,9 @@ async def send_gift_command(message: Message):
     else:
         target_label = f"@{escape(target_username)}"
     await message.answer(
-        f"🎁 {target_label}, тебе назначен приз — <b>{amount} ⭐</b>!\n"
-        "Чтобы подтвердить выигрыш, напиши любое обычное сообщение в этом чате. "
-        "После этого бот объявит о выигрыше, а звёзды тебе вручную выдаст администратор.",
+        f"✅ Приз назначен для {target_label}: <b>{amount} ⭐</b>.\n"
+        "Теперь участник должен написать любое обычное сообщение в группе обсуждений. "
+        "После этого бот объявит о выигрыше, а звёзды ему вручную выдаст администратор.",
         parse_mode=ParseMode.HTML
     )
 
