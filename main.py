@@ -285,6 +285,7 @@ def init_db():
                 status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL,
                 completed_at TEXT
+            );
             CREATE TABLE IF NOT EXISTS tiktok_votes (chat_id INTEGER NOT NULL, video_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(chat_id, video_id, user_id));
             CREATE TABLE IF NOT EXISTS chat_activity (
                 chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, username TEXT,
@@ -2668,6 +2669,30 @@ async def last_comment_game_handler(message: Message):
         return
     if (message.text or "").lstrip().startswith("/"):
         return
+
+    # Регистрируем username участника и проверяем персональный приз /send_gift.
+    register_user(user.id, user.username)
+    pending_reward = None
+    with connect_db() as db:
+        pending_reward = db.execute(
+            "SELECT id, amount FROM pending_star_gifts "
+            "WHERE chat_id=? AND status='pending' AND "
+            "(target_id=? OR (target_id IS NULL AND lower(target_username)=?)) "
+            "ORDER BY id DESC LIMIT 1",
+            (message.chat.id, user.id, (user.username or "").lower())
+        ).fetchone()
+        if pending_reward:
+            db.execute(
+                "UPDATE pending_star_gifts SET target_id=?, status='completed', completed_at=? "
+                "WHERE id=? AND status='pending'",
+                (user.id, utc_timestamp_string(), pending_reward[0])
+            )
+    if pending_reward:
+        await message.answer(
+            f"🎉 <b>Поздравляем!</b>\\n\\n{user.mention_html()}, ты выиграл "
+            f"<b>{pending_reward[1]} ⭐</b> за активность в чате! Администратор выдаст звёзды вручную.",
+            parse_mode=ParseMode.HTML
+        )
 
     # За активность — отдельно от игры последнего комментария.
     if gifts_enabled() and chat_activity_enabled and random.random() < CHAT_ACTIVITY_CHANCE:
