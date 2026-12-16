@@ -220,6 +220,16 @@ def init_db():
             CREATE TABLE IF NOT EXISTS tiktok_likes (user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, liked_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id, video_id));
             CREATE TABLE IF NOT EXISTS tiktok_sessions (chat_id INTEGER PRIMARY KEY, video_id INTEGER NOT NULL, message_id INTEGER NOT NULL, opened_at TEXT DEFAULT CURRENT_TIMESTAMP);
             CREATE TABLE IF NOT EXISTS tiktok_votes (chat_id INTEGER NOT NULL, video_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(chat_id, video_id, user_id));
+            CREATE TABLE IF NOT EXISTS pending_star_gifts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL,
+                target_id INTEGER,
+                target_username TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                completed_at TEXT
+            );
         """)
 
 
@@ -2391,6 +2401,75 @@ async def stop_chat_activity_command(message: Message):
     await message.answer("🔴 Мишка за активность выключен.")
 
 
+@router.message(Command("send_gift"))
+async def send_gift_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    if message.chat.type not in ("group", "supergroup") or (GAME_CHAT_ID is not None and message.chat.id != GAME_CHAT_ID):
+        await message.answer("⚠️ Используй эту команду в группе обсуждений.")
+        return
+
+    parts = (message.text or "").split()
+    replied_user = message.reply_to_message.from_user if message.reply_to_message else None
+    target_id = None
+    target_username = None
+
+    if replied_user and not replied_user.is_bot:
+        target_id = replied_user.id
+        target_username = (replied_user.username or "").lower()
+        if not target_username:
+            target_username = f"id{target_id}"
+    elif len(parts) == 2 and parts[1].startswith("@"):
+        target_username = parts[1][1:].strip().lower()
+        if not target_username:
+            await message.answer("Формат: /send_gift @username")
+            return
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT user_id FROM users WHERE lower(username) = ?",
+                (target_username,)
+            ).fetchone()
+            if row:
+                target_id = row[0]
+    else:
+        await message.answer("Формат: /send_gift @username\nИли ответь этой командой на сообщение пользователя.")
+        return
+
+    if target_id == message.from_user.id:
+        await message.answer("Нельзя назначить приз самому себе.")
+        return
+
+    amount = random.SystemRandom().randint(100, 1000)
+    with connect_db() as db:
+        # Для одного участника оставляем только последнее назначение, чтобы не было двух ожидающих призов.
+        if target_id is not None:
+            db.execute(
+                "UPDATE pending_star_gifts SET status='replaced' WHERE chat_id=? AND target_id=? AND status='pending'",
+                (message.chat.id, target_id)
+            )
+        elif target_username:
+            db.execute(
+                "UPDATE pending_star_gifts SET status='replaced' WHERE chat_id=? AND lower(target_username)=? AND status='pending'",
+                (message.chat.id, target_username)
+            )
+        db.execute(
+            "INSERT INTO pending_star_gifts(chat_id,target_id,target_username,amount,status,created_at) VALUES(?,?,?,?, 'pending', ?)",
+            (message.chat.id, target_id, target_username, amount, utc_timestamp_string())
+        )
+
+    if target_id is not None:
+        target_label = replied_user.mention_html() if replied_user else f"@{escape(target_username)}"
+    else:
+        target_label = f"@{escape(target_username)}"
+    await message.answer(
+        f"🎁 {target_label}, тебе назначен приз — <b>{amount} ⭐</b>!\n"
+        "Чтобы подтвердить выигрыш, напиши любое обычное сообщение в этом чате. "
+        "После этого бот объявит о выигрыше, а звёзды тебе вручную выдаст администратор.",
+        parse_mode=ParseMode.HTML
+    )
+
+
 # =========================
 # СЛУЧАЙНЫЕ ПАДЕНИЯ ПОДАРКОВ В ЧАТЕ
 # =========================
@@ -2755,6 +2834,35 @@ async def last_comment_game_handler(message: Message):
         return
     if (message.text or "").lstrip().startswith("/"):
         return
+
+    # Регистрируем username участника, чтобы администратор мог назначить ему приз по @username.
+    register_user(user.id, user.username)
+
+    # Персональный приз из /send_gift подтверждается только сообщением самого назначенного участника.
+    pending_reward = None
+    with connect_db() as db:
+        pending_reward = db.execute(
+            "SELECT id, amount FROM pending_star_gifts "
+            "WHERE chat_id=? AND status='pending' AND "
+            "(target_id=? OR (target_id IS NULL AND lower(target_username)=?)) "
+            "ORDER BY id DESC LIMIT 1",
+            (message.chat.id, user.id, (user.username or "").lower())
+        ).fetchone()
+        if pending_reward:
+            db.execute(
+                "UPDATE pending_star_gifts SET target_id=?, status='completed', completed_at=? "
+                "WHERE id=? AND status='pending'",
+                (user.id, utc_timestamp_string(), pending_reward[0])
+            )
+
+    if pending_reward:
+        amount = pending_reward[1]
+        user_link = user.mention_html()
+        await message.answer(
+            f"🎉 <b>Поздравляем!</b>\n\n{user_link}, ты выиграл <b>{amount} ⭐</b> "
+            "за активность в чате! Администратор выдаст звёзды вручную.",
+            parse_mode=ParseMode.HTML
+        )
 
     # Прогресс ежедневного задания считается независимо от того, включена ли игра последнего комментария.
     try:
