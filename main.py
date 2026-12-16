@@ -3294,6 +3294,17 @@ async def main():
                 await bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=manager_id))
             except Exception:
                 logger.exception("Не удалось установить меню администратора для %s", manager_id)
+        # В группе обсуждений показываем только эту команду самим администраторам.
+        if GAME_CHAT_ID is not None:
+            from aiogram.types import BotCommandScopeChatMember
+            for manager_id in {ADMIN_ID, OWNER_ID}:
+                try:
+                    await bot.set_my_commands(
+                        [BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐")],
+                        scope=BotCommandScopeChatMember(chat_id=GAME_CHAT_ID, user_id=manager_id),
+                    )
+                except Exception:
+                    logger.exception("Не удалось установить /send_gift в меню группы для %s", manager_id)
         moderator_commands = public_commands + [
             BotCommand(command="admin", description="Панель модератора"),
             BotCommand(command="cases", description="Список жалоб на участников"),
