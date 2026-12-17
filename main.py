@@ -2118,9 +2118,9 @@ async def send_giftss_command(message: Message):
         player = f'<a href="tg://user?id={int(target_id)}">{display_name}</a>'
 
     caption = (
-        "🎉 <b>ПОЗДРАВЛЯЕМ С ВЫИГРЫШЕМ!</b>\\n"
-        f"👤 Победитель: {player}\\n"
-        "⭐ Ты выиграл <b>1 звезду!</b>\\n"
+        "🎉 <b>ПОЗДРАВЛЯЕМ С ВЫИГРЫШЕМ!</b>\n"
+        f"👤 Победитель: {player}\n"
+        "⭐ Ты выиграл <b>1 звезду!</b>\n"
         "🍀 Шанс такого выигрыша — <b>2%!</b>"
     )
     image_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win.jpg")
@@ -2193,10 +2193,10 @@ async def send_giftsss_command(message: Message):
         player = f'<a href="tg://user?id={int(target_id)}">{display_name}</a>'
 
     caption = (
-        "🧸 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\\n"
-        f"👤 Победитель: {player}\\n"
-        "🎁 Ты выиграл <b>уникальную мишку</b> с надписью, которую сам захочешь!\\n"
-        "💝 От: <b>@abumcountry</b>\\n"
+        "🧸 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\n"
+        f"👤 Победитель: {player}\n"
+        "🎁 Ты выиграл <b>уникальную мишку</b> с надписью, которую сам захочешь!\n"
+        "💝 От: <b>@abumcountry</b>\n"
         "🍀 Шанс такого выигрыша — <b>0,01%!</b>"
     )
     image_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win.jpg")
@@ -2225,6 +2225,107 @@ async def send_giftsss_command(message: Message):
         target_id=target_id,
     )
     await message.answer("✅ Объявление об уникальной мишке отправлено в чат обсуждений. Фактическая выдача не производилась.")
+
+
+@router.message(Command("sendd_gift"))
+async def sendd_gift_command(message: Message):
+    """Показывает шуточную анимацию рулетки; звёзды фактически не начисляются."""
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Напиши эту команду мне в личные сообщения.")
+        return
+
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].startswith("@"):
+        await message.answer("Формат: /sendd_gift @username")
+        return
+
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Не нашёл игрока. Участник должен быть зарегистрирован в боте.")
+        return
+
+    target_id, username = target
+    try:
+        target_chat = await bot.get_chat(target_id)
+        first_name = target_chat.full_name or username or "Игрок"
+        username = target_chat.username or username
+    except Exception:
+        first_name = username or "Игрок"
+
+    discussion_chat_id = await resolve_discussion_group_chat_id()
+    if discussion_chat_id is None:
+        await message.answer("⚠️ Не удалось найти чат обсуждений. Проверь привязку канала и группы.")
+        return
+
+    display_name = escape(str(first_name))
+    if username:
+        safe_username = escape(str(username))
+        safe_href = escape(str(username), quote=True)
+        player = f'{display_name} (<a href="https://t.me/{safe_href}">@{safe_username}</a>)'
+    else:
+        player = f'<a href="tg://user?id={int(target_id)}">{display_name}</a>'
+
+    rng = random.SystemRandom()
+    jackpot = rng.random() < 0.00002  # 0,002%
+    prize = rng.randint(0, 10000) if jackpot else rng.randint(0, 3)
+
+    frames = [
+        "🎰 <b>РУЛЕТКА ЗАПУЩЕНА!</b>\n\n▫️▫️▫️▫️▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n🟩▫️▫️▫️▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n▫️🟩▫️▫️▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n▫️▫️🟩▫️▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n▫️▫️▫️🟩▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n▫️▫️▫️▫️🟩",
+    ]
+    try:
+        sent = await bot.send_message(
+            chat_id=discussion_chat_id,
+            text=(
+                f"🎰 <b>РУЛЕТКА ЗАПУЩЕНА!</b>\n"
+                f"👤 Участник: {player}\n\n"
+                "Крутим рулетку! Твой выигрыш может составить от <b>0 до 10 000 ⭐</b>."
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+        for frame in frames:
+            await sent.edit_text(
+                f"👤 Участник: {player}\n\n{frame}\n\n"
+                "💫 Возможный выигрыш: <b>0–10 000 ⭐</b>",
+                parse_mode=ParseMode.HTML,
+            )
+            await asyncio.sleep(0.65)
+
+        if jackpot:
+            result_text = (
+                f"🎉 <b>ДЖЕКПОТ! Выпало {prize:,} ⭐!</b>\n"
+                "🍀 Шанс джекпота — <b>0,002%</b>!"
+            ).replace(",", " ")
+        else:
+            result_text = (
+                f"🎁 Выпало <b>{prize} ⭐</b>!\n"
+                "Обычный результат рулетки — от 0 до 3 ⭐."
+            )
+        await sent.edit_text(
+            f"🎰 <b>РУЛЕТКА ОСТАНОВЛЕНА!</b>\n"
+            f"👤 Участник: {player}\n\n"
+            f"{result_text}\n\n"
+            "ℹ️ Это шуточный розыгрыш: звёзды фактически не начисляются.",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        logger.exception("Не удалось провести анимацию шуточной рулетки")
+        await message.answer("❌ Не получилось опубликовать рулетку. Проверь права бота в чате.")
+        return
+
+    log_action(
+        f"Шуточная рулетка: результат {prize} звёзд; джекпот={'да' if jackpot else 'нет'}; без фактической выдачи",
+        actor_id=message.from_user.id,
+        target_id=target_id,
+    )
+    await message.answer("✅ Рулетка опубликована в чате обсуждений. Звёзды фактически не начислялись.")
 
 
 @router.message(Command("gift_win"))
@@ -3530,6 +3631,7 @@ async def main():
             BotCommand(command="send_gifts", description="Шуточный выигрыш ничего"),
             BotCommand(command="send_giftss", description="Шуточный выигрыш 1 звезды"),
             BotCommand(command="send_giftsss", description="Шуточный выигрыш уникальной мишки"),
+            BotCommand(command="sendd_gift", description="Шуточная рулетка звёзд"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
             BotCommand(command="random_interval", description="Интервал случайных подарков"),
         ]
