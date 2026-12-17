@@ -10,9 +10,20 @@ import aiohttp
 
 logger = logging.getLogger(__name__)
 
-API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-MODEL = os.getenv("II_ABUM_MODEL", "gpt-4o-mini").strip()
-API_URL = "https://api.openai.com/v1/chat/completions"
+# Prefer Groq when its key is configured; retain OpenAI as a backwards-compatible fallback.
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+USE_GROQ = bool(GROQ_API_KEY)
+API_KEY = GROQ_API_KEY if USE_GROQ else OPENAI_API_KEY
+MODEL = os.getenv(
+    "II_ABUM_MODEL",
+    "openai/gpt-oss-120b" if USE_GROQ else "gpt-4o-mini",
+).strip()
+API_URL = (
+    "https://api.groq.com/openai/v1/chat/completions"
+    if USE_GROQ
+    else "https://api.openai.com/v1/chat/completions"
+)
 MAX_INPUT_CHARS = 1200
 MAX_HISTORY_MESSAGES = 20
 MAX_OUTPUT_TOKENS = 300
@@ -140,7 +151,7 @@ async def handle_ii_abum_message(message, bot, connect_db, is_admin):
             if action == "ii_on":
                 if not API_KEY:
                     await message.reply(
-                        "⚠️ II-Abum пока не настроен. Владельцу нужно добавить OPENAI_API_KEY в переменные Railway."
+                        "⚠️ II-Abum пока не настроен. Владельцу нужно добавить GROQ_API_KEY в переменные Railway."
                     )
                     return True
                 with connect_db() as db:
