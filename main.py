@@ -2003,12 +2003,12 @@ def resolve_ticket_target(identifier):
 
 @router.message(Command("gift_win"))
 async def gift_win_command(message: Message):
-    """Постановочная победа для пранка: ничего не начисляет и не меняет статистику."""
+    """Публикует админское объявление о выигрыше через тот же механизм, что и рулетка."""
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Эта команда доступна только администраторам.")
         return
-    if message.chat.type not in ("group", "supergroup"):
-        await message.answer("Используй эту команду в нужном групповом чате.")
+    if message.chat.type != "private":
+        await message.answer("Напиши эту команду мне в личные сообщения.")
         return
 
     parts = (message.text or "").split()
@@ -2022,53 +2022,29 @@ async def gift_win_command(message: Message):
         return
 
     target_id, username = target
-    if not username:
-        await message.answer("❌ У игрока нет username. Укажи участника по @username.")
-        return
-
-    first_name = username
     try:
-        member = await bot.get_chat_member(message.chat.id, target_id)
-        first_name = member.user.full_name or username
-        username = member.user.username or username
+        target_chat = await bot.get_chat(target_id)
+        first_name = target_chat.full_name or username or "Игрок"
+        username = target_chat.username or username
     except Exception:
-        # Для объявления достаточно сохранённого username, даже если Telegram
-        # не вернул карточку участника.
-        pass
+        first_name = username or "Игрок"
 
-    display_name = escape(str(first_name))
-    safe_username = escape(str(username))
-    safe_href = escape(str(username), quote=True)
-    player = f'{display_name} (<a href="https://t.me/{safe_href}">@{safe_username}</a>)'
-    caption = (
-        "🎉 <b>НОВЫЙ ВЫИГРЫШ В РУЛЕТКЕ!</b>\n"
-        f"👤 Победитель: {player}\n"
-        "🎁 Подарок: <b>✨ NFT</b>\n"
-        "💎 Редкость: 💎 Редкий подарок\n\n"
-        "Поздравляем с победой! 🍀"
+    # Используем тот же шаблон, NFT-картинку и закрепление, что и настоящая рулетка.
+    await publish_roulette_result(
+        user_id=target_id,
+        first_name=first_name,
+        username=username,
+        won=True,
+        gift_name="✨ NFT",
+        is_rare=True,
+        gift_key="nft",
     )
-    image_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win_NFT.jpg")
-    try:
-        if os.path.isfile(image_path):
-            sent = await bot.send_photo(
-                chat_id=message.chat.id,
-                photo=FSInputFile(image_path),
-                caption=caption,
-                parse_mode=ParseMode.HTML,
-            )
-        else:
-            await message.answer("❌ Не найдена картинка Win_NFT.jpg.")
-            return
-        await bot.pin_chat_message(
-            chat_id=message.chat.id,
-            message_id=sent.message_id,
-            disable_notification=True,
-        )
-        log_action("Постановочная победа NFT (без выдачи приза)", actor_id=message.from_user.id, target_id=target_id)
-        await message.answer("✅ Постановочная победа опубликована и закреплена. Награда игроку не начислялась.")
-    except Exception:
-        logger.exception("Не удалось опубликовать постановочную победу NFT")
-        await message.answer("❌ Не удалось опубликовать победу. Проверь права бота на отправку фото и закрепление сообщений.")
+    log_action(
+        "Админское объявление о выигрыше NFT",
+        actor_id=message.from_user.id,
+        target_id=target_id,
+    )
+    await message.answer("✅ Объявление о выигрыше отправлено в чат рулетки и закреплено (если у бота есть права).")
 
 
 @router.message(Command("give_ticket"))
