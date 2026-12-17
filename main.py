@@ -2151,6 +2151,82 @@ async def send_giftss_command(message: Message):
     await message.answer("✅ Объявление отправлено в чат обсуждений. Звезда фактически не выдавалась.")
 
 
+@router.message(Command("send_giftsss"))
+async def send_giftsss_command(message: Message):
+    """Публикует шуточное объявление о выигрыше уникальной мишки; реальная выдача не производится."""
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Напиши эту команду мне в личные сообщения.")
+        return
+
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].startswith("@"):
+        await message.answer("Формат: /send_giftsss @username")
+        return
+
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Не нашёл игрока. Он должен быть зарегистрирован в боте.")
+        return
+
+    target_id, username = target
+    try:
+        target_chat = await bot.get_chat(target_id)
+        first_name = target_chat.full_name or username or "Игрок"
+        username = target_chat.username or username
+    except Exception:
+        first_name = username or "Игрок"
+
+    discussion_chat_id = await resolve_discussion_group_chat_id()
+    if discussion_chat_id is None:
+        await message.answer("⚠️ Не удалось найти чат обсуждений. Проверь привязку канала и группы.")
+        return
+
+    display_name = escape(str(first_name))
+    if username:
+        safe_username = escape(str(username))
+        safe_href = escape(str(username), quote=True)
+        player = f'{display_name} (<a href="https://t.me/{safe_href}">@{safe_username}</a>)'
+    else:
+        player = f'<a href="tg://user?id={int(target_id)}">{display_name}</a>'
+
+    caption = (
+        "🧸 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\\n"
+        f"👤 Победитель: {player}\\n"
+        "🎁 Ты выиграл <b>уникальную мишку</b> с надписью, которую сам захочешь!\\n"
+        "💝 От: <b>@abumcountry</b>\\n"
+        "🍀 Шанс такого выигрыша — <b>0,01%!</b>"
+    )
+    image_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win.jpg")
+    try:
+        if os.path.isfile(image_path):
+            await bot.send_photo(
+                chat_id=discussion_chat_id,
+                photo=FSInputFile(image_path),
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await bot.send_message(
+                chat_id=discussion_chat_id,
+                text=caption,
+                parse_mode=ParseMode.HTML,
+            )
+    except Exception:
+        logger.exception("Не удалось опубликовать объявление о выигрыше уникальной мишки")
+        await message.answer("❌ Не получилось отправить объявление. Проверь права бота в чате.")
+        return
+
+    log_action(
+        "Шуточное объявление: уникальная мишка (шанс 0,01%, без фактической выдачи)",
+        actor_id=message.from_user.id,
+        target_id=target_id,
+    )
+    await message.answer("✅ Объявление об уникальной мишке отправлено в чат обсуждений. Фактическая выдача не производилась.")
+
+
 @router.message(Command("gift_win"))
 async def gift_win_command(message: Message):
     """Публикует админское объявление о выигрыше через тот же механизм, что и рулетка."""
@@ -3453,6 +3529,7 @@ async def main():
             BotCommand(command="gift_win", description="Постановочная победа NFT"),
             BotCommand(command="send_gifts", description="Шуточный выигрыш ничего"),
             BotCommand(command="send_giftss", description="Шуточный выигрыш 1 звезды"),
+            BotCommand(command="send_giftsss", description="Шуточный выигрыш уникальной мишки"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
             BotCommand(command="random_interval", description="Интервал случайных подарков"),
         ]
