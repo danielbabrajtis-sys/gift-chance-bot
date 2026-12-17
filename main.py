@@ -2229,7 +2229,7 @@ async def send_giftsss_command(message: Message):
 
 @router.message(Command("sendd_gift"))
 async def sendd_gift_command(message: Message):
-    """Показывает шуточную анимацию рулетки; звёзды фактически не начисляются."""
+    """Публикует анимацию рулетки и результат для указанного участника."""
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Команда доступна только администраторам.")
         return
@@ -2286,33 +2286,25 @@ async def sendd_gift_command(message: Message):
             text=(
                 f"🎰 <b>РУЛЕТКА ЗАПУЩЕНА!</b>\n"
                 f"👤 Участник: {player}\n\n"
-                "Крутим рулетку! Твой выигрыш может составить от <b>0 до 10 000 ⭐</b>."
+                "Крутим рулетку..."
             ),
             parse_mode=ParseMode.HTML,
         )
         for frame in frames:
             await sent.edit_text(
-                f"👤 Участник: {player}\n\n{frame}\n\n"
-                "💫 Возможный выигрыш: <b>0–10 000 ⭐</b>",
+                f"👤 Участник: {player}\n\n{frame}",
                 parse_mode=ParseMode.HTML,
             )
             await asyncio.sleep(0.65)
 
         if jackpot:
-            result_text = (
-                f"🎉 <b>ДЖЕКПОТ! Выпало {prize:,} ⭐!</b>\n"
-                "🍀 Шанс джекпота — <b>0,002%</b>!"
-            ).replace(",", " ")
+            result_text = f"🎉 <b>ДЖЕКПОТ! Выпало {prize:,} ⭐!</b>".replace(",", " ")
         else:
-            result_text = (
-                f"🎁 Выпало <b>{prize} ⭐</b>!\n"
-                "Обычный результат рулетки — от 0 до 3 ⭐."
-            )
+            result_text = f"🎁 Выпало <b>{prize} ⭐</b>!"
         await sent.edit_text(
             f"🎰 <b>РУЛЕТКА ОСТАНОВЛЕНА!</b>\n"
             f"👤 Участник: {player}\n\n"
-            f"{result_text}\n\n"
-            "ℹ️ Это шуточный розыгрыш: звёзды фактически не начисляются.",
+            f"{result_text}",
             parse_mode=ParseMode.HTML,
         )
     except Exception:
@@ -2325,7 +2317,7 @@ async def sendd_gift_command(message: Message):
         actor_id=message.from_user.id,
         target_id=target_id,
     )
-    await message.answer("✅ Рулетка опубликована в чате обсуждений. Звёзды фактически не начислялись.")
+    await message.answer("✅ Рулетка опубликована в чате обсуждений.")
 
 
 @router.message(Command("gift_win"))
