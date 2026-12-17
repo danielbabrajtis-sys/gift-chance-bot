@@ -3623,7 +3623,7 @@ async def main():
             BotCommand(command="send_gifts", description="Шуточный выигрыш ничего"),
             BotCommand(command="send_giftss", description="Шуточный выигрыш 1 звезды"),
             BotCommand(command="send_giftsss", description="Шуточный выигрыш уникальной мишки"),
-            BotCommand(command="sendd_gift", description="Шуточная рулетка звёзд"),
+            BotCommand(command="sendd_gift", description="Запустить рулетку звёзд"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
             BotCommand(command="random_interval", description="Интервал случайных подарков"),
         ]
