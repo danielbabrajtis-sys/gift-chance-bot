@@ -2041,10 +2041,10 @@ async def gift_win_command(message: Message):
     safe_href = escape(str(username), quote=True)
     player = f'{display_name} (<a href="https://t.me/{safe_href}">@{safe_username}</a>)'
     caption = (
-        "🎉 <b>НОВЫЙ ВЫИГРЫШ В РУЛЕТКЕ!</b>\\n"
-        f"👤 Победитель: {player}\\n"
-        "🎁 Подарок: <b>✨ NFT</b>\\n"
-        "💎 Редкость: 💎 Редкий подарок\\n\\n"
+        "🎉 <b>НОВЫЙ ВЫИГРЫШ В РУЛЕТКЕ!</b>\n"
+        f"👤 Победитель: {player}\n"
+        "🎁 Подарок: <b>✨ NFT</b>\n"
+        "💎 Редкость: 💎 Редкий подарок\n\n"
         "Поздравляем с победой! 🍀"
     )
     image_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win_NFT.jpg")
