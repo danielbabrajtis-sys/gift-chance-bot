@@ -2001,6 +2001,76 @@ def resolve_ticket_target(identifier):
         ).fetchone()
 
 
+@router.message(Command("gift_win"))
+async def gift_win_command(message: Message):
+    """Постановочная победа для пранка: ничего не начисляет и не меняет статистику."""
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    if message.chat.type not in ("group", "supergroup"):
+        await message.answer("Используй эту команду в нужном групповом чате.")
+        return
+
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].startswith("@"):
+        await message.answer("Формат: /gift_win @username")
+        return
+
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Не нашёл игрока. Он должен быть зарегистрирован в боте.")
+        return
+
+    target_id, username = target
+    if not username:
+        await message.answer("❌ У игрока нет username. Укажи участника по @username.")
+        return
+
+    first_name = username
+    try:
+        member = await bot.get_chat_member(message.chat.id, target_id)
+        first_name = member.user.full_name or username
+        username = member.user.username or username
+    except Exception:
+        # Для объявления достаточно сохранённого username, даже если Telegram
+        # не вернул карточку участника.
+        pass
+
+    display_name = escape(str(first_name))
+    safe_username = escape(str(username))
+    safe_href = escape(str(username), quote=True)
+    player = f'{display_name} (<a href="https://t.me/{safe_href}">@{safe_username}</a>)'
+    caption = (
+        "🎉 <b>НОВЫЙ ВЫИГРЫШ В РУЛЕТКЕ!</b>\\n"
+        f"👤 Победитель: {player}\\n"
+        "🎁 Подарок: <b>✨ NFT</b>\\n"
+        "💎 Редкость: 💎 Редкий подарок\\n\\n"
+        "Поздравляем с победой! 🍀"
+    )
+    image_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win_NFT.jpg")
+    try:
+        if os.path.isfile(image_path):
+            sent = await bot.send_photo(
+                chat_id=message.chat.id,
+                photo=FSInputFile(image_path),
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await message.answer("❌ Не найдена картинка Win_NFT.jpg.")
+            return
+        await bot.pin_chat_message(
+            chat_id=message.chat.id,
+            message_id=sent.message_id,
+            disable_notification=True,
+        )
+        log_action("Постановочная победа NFT (без выдачи приза)", actor_id=message.from_user.id, target_id=target_id)
+        await message.answer("✅ Постановочная победа опубликована и закреплена. Награда игроку не начислялась.")
+    except Exception:
+        logger.exception("Не удалось опубликовать постановочную победу NFT")
+        await message.answer("❌ Не удалось опубликовать победу. Проверь права бота на отправку фото и закрепление сообщений.")
+
+
 @router.message(Command("give_ticket"))
 async def give_ticket_command(message: Message):
     if not is_moderator(message.from_user.id):
@@ -3254,6 +3324,7 @@ async def main():
             BotCommand(command="give_ticket", description="Выдать билеты"),
             BotCommand(command="remove_ticket", description="Убрать билеты"),
             BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
+            BotCommand(command="gift_win", description="Постановочная победа NFT"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
             BotCommand(command="random_interval", description="Интервал случайных подарков"),
         ]
