@@ -17,6 +17,7 @@ from aiogram.types import Message, ChatMemberUpdated, FSInputFile, InlineKeyboar
 from aiogram.enums import ChatMemberStatus, ParseMode
 from aiogram.types import WebAppInfo
 from aiohttp import web
+from ai_assistant import init_ii_abum_db, handle_ii_abum_message
 import hmac, hashlib, json, time, urllib.parse, re
 
 logging.basicConfig(level=logging.INFO)
@@ -2649,6 +2650,9 @@ async def random_drop_claim_callback(query: CallbackQuery):
 
 @router.message()
 async def last_comment_game_handler(message: Message):
+    # Сначала обрабатываем команды и диалог с II-Abum, не затрагивая игровые механики.
+    if await handle_ii_abum_message(message, bot, connect_db, is_admin):
+        return
     # Игра работает только в группе обсуждений.
     if message.chat.type not in ("group", "supergroup"):
         return
@@ -3212,6 +3216,7 @@ async def main():
     global GAME_CHAT_ID
     migrate_database_to_persistent_storage()
     init_db()
+    init_ii_abum_db(connect_db)
     GAME_CHAT_ID = await resolve_discussion_group_chat_id()
     if GAME_CHAT_ID is not None:
         with connect_db() as db:
