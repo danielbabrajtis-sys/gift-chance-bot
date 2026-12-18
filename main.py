@@ -2320,6 +2320,95 @@ async def sendd_gift_command(message: Message):
     await message.answer("✅ Рулетка опубликована в чате обсуждений.")
 
 
+@router.message(Command("sendd_gift500"))
+async def sendd_gift500_command(message: Message):
+    """Публикует анимацию рулетки и результат для указанного участника."""
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Напиши эту команду мне в личные сообщения.")
+        return
+
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].startswith("@"):
+        await message.answer("Формат: /sendd_gift500 @username")
+        return
+
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Не нашёл игрока. Участник должен быть зарегистрирован в боте.")
+        return
+
+    target_id, username = target
+    try:
+        target_chat = await bot.get_chat(target_id)
+        first_name = target_chat.full_name or username or "Игрок"
+        username = target_chat.username or username
+    except Exception:
+        first_name = username or "Игрок"
+
+    discussion_chat_id = await resolve_discussion_group_chat_id()
+    if discussion_chat_id is None:
+        await message.answer("⚠️ Не удалось найти чат обсуждений. Проверь привязку канала и группы.")
+        return
+
+    display_name = escape(str(first_name))
+    if username:
+        safe_username = escape(str(username))
+        safe_href = escape(str(username), quote=True)
+        player = f'{display_name} (<a href="https://t.me/{safe_href}">@{safe_username}</a>)'
+    else:
+        player = f'<a href="tg://user?id={int(target_id)}">{display_name}</a>'
+
+    rng = random.SystemRandom()
+    prize = rng.randint(100, 500)
+
+    frames = [
+        "🎰 <b>РУЛЕТКА ЗАПУЩЕНА!</b>\n\n▫️▫️▫️▫️▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n🟩▫️▫️▫️▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n▫️🟩▫️▫️▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n▫️▫️🟩▫️▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n▫️▫️▫️🟩▫️",
+        "🎰 <b>Крутим рулетку...</b>\n\n▫️▫️▫️▫️🟩",
+    ]
+    try:
+        sent = await bot.send_message(
+            chat_id=discussion_chat_id,
+            text=(
+                f"🎰 <b>РУЛЕТКА ЗАПУЩЕНА!</b>\n"
+                f"👤 Участник: {player}\n\n"
+                "Крутим рулетку..."
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+        for frame in frames:
+            await sent.edit_text(
+                f"👤 Участник: {player}\n\n{frame}",
+                parse_mode=ParseMode.HTML,
+            )
+            await asyncio.sleep(0.65)
+
+        result_text = f"🎁 Выпало <b>{prize} ⭐</b>!"
+        await sent.edit_text(
+            f"🎰 <b>РУЛЕТКА ОСТАНОВЛЕНА!</b>\n"
+            f"👤 Участник: {player}\n\n"
+            f"{result_text}",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        logger.exception("Не удалось провести анимацию рулетки 100–500 звёзд")
+        await message.answer("❌ Не получилось опубликовать рулетку. Проверь права бота в чате.")
+        return
+
+    log_action(
+        f"Рулетка 100–500 звёзд: результат {prize} звёзд",
+        actor_id=message.from_user.id,
+        target_id=target_id,
+    )
+    await message.answer("✅ Рулетка опубликована в чате обсуждений.")
+
+
 @router.message(Command("gift_win"))
 async def gift_win_command(message: Message):
     """Публикует админское объявление о выигрыше через тот же механизм, что и рулетка."""
@@ -3624,6 +3713,7 @@ async def main():
             BotCommand(command="send_giftss", description="Шуточный выигрыш 1 звезды"),
             BotCommand(command="send_giftsss", description="Шуточный выигрыш уникальной мишки"),
             BotCommand(command="sendd_gift", description="Запустить рулетку звёзд"),
+            BotCommand(command="sendd_gift500", description="Рулетка 100–500 звёзд"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
             BotCommand(command="random_interval", description="Интервал случайных подарков"),
         ]
