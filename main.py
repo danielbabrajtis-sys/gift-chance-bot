@@ -2186,6 +2186,9 @@ async def send_giftss_command(message: Message):
     else:
         player = f'<a href="tg://user?id={int(target_id)}">{display_name}</a>'
 
+    if get_bot_balance() < 1:
+        await message.answer("⛔ На балансе бота недостаточно звёзд для этого выигрыша.")
+        return
     caption = (
         "🎉 <b>ПОЗДРАВЛЯЕМ С ВЫИГРЫШЕМ!</b>\n"
         f"👤 Победитель: {player}\n"
@@ -2212,12 +2215,16 @@ async def send_giftss_command(message: Message):
         await message.answer("❌ Не получилось отправить объявление. Проверь права бота в чате.")
         return
 
+    recorded = record_star_win(target_id, 1, "send_giftss")
+    if recorded is None:
+        await message.answer("⚠️ Объявление отправлено, но не удалось списать звезду. Проверь баланс вручную.")
+        return
     log_action(
-        "Шуточное объявление: выигрыш 1 звезды (шанс 2%, без фактической выдачи)",
+        "Объявление о выигрыше 1 звезды; записано к ручной выдаче",
         actor_id=message.from_user.id,
         target_id=target_id,
     )
-    await message.answer("✅ Объявление отправлено в чат обсуждений. Звезда фактически не выдавалась.")
+    await message.answer(f"✅ Объявление отправлено. 1 ⭐ записана игроку к выдаче. Баланс: {format_stars(recorded[1])} ⭐")
 
 
 @router.message(Command("send_giftsss"))
