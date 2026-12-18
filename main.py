@@ -351,6 +351,10 @@ def init_db():
         if "result_cell" not in roulette_columns:
             db.execute("ALTER TABLE roulette_attempts ADD COLUMN result_cell INTEGER")
 
+def format_stars(amount):
+    return f"{int(amount):,}".replace(",", " ")
+
+
 def get_bot_balance():
     with connect_db() as db:
         row = db.execute(
@@ -1455,11 +1459,11 @@ async def profile_command(message: Message):
         f"👥 Приглашено: <b>{refs}</b>\n"
         f"🎡 Прокруток рулетки: <b>{roulette_count}</b>\n"
         f"🎁 Выигрышей: <b>{wins}</b>\n"
-        f"⭐ Выиграно звёзд: <b>{star_total:,}</b> ({star_count} приз.)\n"
-        f"⏳ Ожидает выдачи: <b>{star_pending:,} ⭐</b>\n"
+        f"⭐ Выиграно звёзд: <b>{format_stars(star_total)}</b> ({star_count} приз.)\n"
+        f"⏳ Ожидает выдачи: <b>{format_stars(star_pending)} ⭐</b>\n"
         f"🎲 Выигрышей Mystery Box: <b>{mystery_wins}</b>\n"
         f"🔥 Серия: <b>{streak[0]}</b> дн. (рекорд: {streak[1]})\n\n"
-        "Полезное: /invite · /gift · /streak · /mystery".replace(",", " "),
+        "Полезное: /invite · /gift · /streak · /mystery",
         parse_mode=ParseMode.HTML)
 
 
@@ -2336,6 +2340,9 @@ async def sendd_gift_command(message: Message):
     rng = random.SystemRandom()
     jackpot = rng.random() < 0.00002  # 0,002%
     prize = rng.randint(0, 10000) if jackpot else rng.randint(0, 3)
+    if prize > get_bot_balance():
+        await message.answer("⛔ На балансе бота недостаточно звёзд для этого выигрыша.")
+        return
 
     frames = [
         "🎰 <b>РУЛЕТКА ЗАПУЩЕНА!</b>\n\n▫️▫️▫️▫️▫️",
@@ -2432,6 +2439,9 @@ async def sendd_gift500_command(message: Message):
 
     rng = random.SystemRandom()
     prize = rng.randint(100, 500)
+    if prize > get_bot_balance():
+        await message.answer("⛔ На балансе бота недостаточно звёзд для этого выигрыша.")
+        return
 
     frames = [
         "🎰 <b>РУЛЕТКА ЗАПУЩЕНА!</b>\n\n▫️▫️▫️▫️▫️",
@@ -2525,6 +2535,9 @@ async def sendd_gift10000_command(message: Message):
 
     rng = random.SystemRandom()
     prize = rng.randint(5000, 10000)
+    if prize > get_bot_balance():
+        await message.answer("⛔ На балансе бота недостаточно звёзд для этого выигрыша.")
+        return
 
     frames = [
         "🎰 <b>РУЛЕТКА ЗАПУЩЕНА!</b>\n\n▫️▫️▫️▫️▫️",
@@ -3280,6 +3293,41 @@ async def balance_bot_command(message: Message):
     await message.answer(f"⭐ Баланс бота: <b>{balance:,}</b> звёзд".replace(",", " "))
 
 
+@router.message(Command("stars_paid"))
+async def stars_paid_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2:
+        await message.answer("Формат: /stars_paid @username")
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Игрок не найден. Он должен быть зарегистрирован в боте.")
+        return
+    target_id, _username = target
+    with connect_db() as db:
+        rows = db.execute(
+            "SELECT id,amount FROM star_wins WHERE user_id=? AND status='pending' ORDER BY id",
+            (target_id,),
+        ).fetchall()
+        if not rows:
+            await message.answer("У этого игрока нет ожидающих выдачи звёзд.")
+            return
+        db.execute(
+            "UPDATE star_wins SET status='fulfilled', fulfilled_at=? "
+            "WHERE user_id=? AND status='pending'",
+            (utc_timestamp_string(), target_id),
+        )
+        total = sum(int(row[1]) for row in rows)
+    log_action(f"Отмечена выдача {total} звёзд; призов: {len(rows)}", actor_id=message.from_user.id, target_id=target_id)
+    await message.answer(
+        f"✅ Отмечено как выданное: <b>{format_stars(total)} ⭐</b> ({len(rows)} приз.)",
+        parse_mode=ParseMode.HTML,
+    )
+
+
 @router.message(Command("bot_minus"))
 async def bot_minus_command(message: Message):
     if not message.from_user or not is_owner(message.from_user.id):
@@ -3962,6 +4010,7 @@ async def main():
             BotCommand(command="sendd_gift", description="Запустить рулетку звёзд"),
             BotCommand(command="sendd_gift500", description="Рулетка 100–500 звёзд"),
             BotCommand(command="sendd_gift10000", description="Рулетка 5 000–10 000 звёзд"),
+            BotCommand(command="stars_paid", description="Отметить звёзды как выданные"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
             BotCommand(command="random_interval", description="Интервал случайных подарков"),
         ]
