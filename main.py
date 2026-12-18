@@ -177,9 +177,13 @@ def init_db():
                 source TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL,
-                fulfilled_at TEXT
+                fulfilled_at TEXT,
+                returned_amount INTEGER NOT NULL DEFAULT 0
             )
         """)
+        star_win_columns = {row[1] for row in db.execute("PRAGMA table_info(star_wins)").fetchall()}
+        if "returned_amount" not in star_win_columns:
+            db.execute("ALTER TABLE star_wins ADD COLUMN returned_amount INTEGER NOT NULL DEFAULT 0")
         # Журнал действий и дополнительные администраторы; старые таблицы не меняются.
         db.execute("""
             CREATE TABLE IF NOT EXISTS activity_logs (
@@ -1891,6 +1895,18 @@ async def user_command(message: Message):
         referrals = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id = ?", (target_id,)).fetchone()[0]
         active_referrals = get_active_referral_count(target_id)
         wins = db.execute("SELECT COUNT(*) FROM wins WHERE user_id = ?", (target_id,)).fetchone()[0]
+        star_total, star_count = db.execute(
+            "SELECT COALESCE(SUM(amount),0), COUNT(*) FROM star_wins WHERE user_id=?",
+            (target_id,),
+        ).fetchone()
+        star_pending = db.execute(
+            "SELECT COALESCE(SUM(amount-returned_amount),0) FROM star_wins "
+            "WHERE user_id=? AND status='pending'", (target_id,)
+        ).fetchone()[0]
+        star_fulfilled = db.execute(
+            "SELECT COALESCE(SUM(amount-returned_amount),0) FROM star_wins "
+            "WHERE user_id=? AND status='fulfilled'", (target_id,)
+        ).fetchone()[0]
         recent = db.execute("SELECT gift_name, won_at FROM wins WHERE user_id = ? ORDER BY id DESC LIMIT 5", (target_id,)).fetchall()
         referral_rows = db.execute("SELECT referred_id, joined_at FROM referrals WHERE inviter_id = ? ORDER BY joined_at DESC LIMIT 5", (target_id,)).fetchall()
         logs_count = db.execute("SELECT COUNT(*) FROM activity_logs WHERE target_id = ? OR actor_id = ?", (target_id, target_id)).fetchone()[0]
@@ -1913,6 +1929,9 @@ async def user_command(message: Message):
         f"👥 Приглашено всего: {referrals}\n"
         f"⚡ Активных рефералов (48 ч): {active_referrals}\n"
         f"🎁 Выигрышей: {wins}\n"
+        f"⭐ Всего выбито: <b>{format_stars(star_total)} ⭐</b> ({star_count} приз.)\n"
+        f"⏳ Ожидает выдачи: <b>{format_stars(star_pending)} ⭐</b>\n"
+        f"✅ Уже отмечено выданным: <b>{format_stars(star_fulfilled)} ⭐</b>\n"
         f"📋 Записей в журнале с участием ID: {logs_count}\n"
         f"🔗 Личная ссылка: {'есть' if invite else 'нет'}\n\n"
         f"<b>Последние выигрыши</b>\n{recent_text}\n\n"
@@ -3297,7 +3316,15 @@ async def random_drop_claim_callback(query: CallbackQuery):
 @router.message(Command("balance_bot"))
 async def balance_bot_command(message: Message):
     balance = get_bot_balance()
-    await message.answer(f"⭐ Баланс бота: <b>{balance:,}</b> звёзд".replace(",", " "))
+    await message.answer(
+        "╭━━━ ⭐ <b>БАЛАНС БОТА</b> ━━━╮\n"
+        "┃\n"
+        f"┃  💎 <b>{format_stars(balance)} ⭐</b>\n"
+        "┃  <i>Доступно для новых выигрышей</i>\n"
+        "┃\n"
+        "╰━━━━━━━━━━━━━━━━━━╯",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 @router.message(Command("stars_paid"))
@@ -3331,6 +3358,78 @@ async def stars_paid_command(message: Message):
     log_action(f"Отмечена выдача {total} звёзд; призов: {len(rows)}", actor_id=message.from_user.id, target_id=target_id)
     await message.answer(
         f"✅ Отмечено как выданное: <b>{format_stars(total)} ⭐</b> ({len(rows)} приз.)",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(Command("delete_stars"))
+async def delete_stars_command(message: Message):
+    if not message.from_user or not is_owner(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только владельцу бота.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[1].isdigit() or int(parts[1]) <= 0:
+        await message.answer(
+            "Формат: <code>/delete_stars 500 @username</code>\n"
+            "Списывает звёзды из ожидающих выдачи призов и возвращает их на баланс бота.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    amount = int(parts[1])
+    target = resolve_ticket_target(parts[2])
+    if not target:
+        await message.answer("❌ Игрок не найден. Он должен быть зарегистрирован в боте.")
+        return
+    target_id, username = target
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute(
+            "SELECT id, amount, returned_amount FROM star_wins "
+            "WHERE user_id=? AND status='pending' AND amount>returned_amount ORDER BY id DESC",
+            (target_id,),
+        ).fetchall()
+        available = sum(int(row[1]) - int(row[2]) for row in rows)
+        if amount > available:
+            db.rollback()
+            await message.answer(
+                f"❌ У игрока ожидает выдачи только <b>{format_stars(available)} ⭐</b>. "
+                "Уже выданные призы этой командой не отзываются.",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+        left = amount
+        for win_id, original_amount, returned_amount in rows:
+            if left <= 0:
+                break
+            remaining = int(original_amount) - int(returned_amount)
+            take = min(left, remaining)
+            new_returned = int(returned_amount) + take
+            new_status = "cancelled" if new_returned >= int(original_amount) else "pending"
+            db.execute(
+                "UPDATE star_wins SET returned_amount=?, status=? WHERE id=? AND status='pending'",
+                (new_returned, new_status, win_id),
+            )
+            left -= take
+        balance_row = db.execute(
+            "SELECT value FROM settings WHERE key='bot_balance_stars'"
+        ).fetchone()
+        new_balance = (int(balance_row[0]) if balance_row else 88536) + amount
+        db.execute(
+            "INSERT INTO settings(key,value) VALUES('bot_balance_stars',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(new_balance),),
+        )
+        db.commit()
+    log_action(
+        f"Возврат {amount} звёзд из ожидающего выигрыша на баланс бота",
+        actor_id=message.from_user.id, target_id=target_id,
+    )
+    await message.answer(
+        "↩️ <b>ЗВЁЗДЫ ВОЗВРАЩЕНЫ</b>\n\n"
+        f"👤 Игрок: <b>{('@' + escape(username)) if username else str(target_id)}</b>\n"
+        f"➖ Списано у игрока: <b>{format_stars(amount)} ⭐</b>\n"
+        f"➕ Возвращено в баланс бота: <b>{format_stars(amount)} ⭐</b>\n"
+        f"💎 Новый баланс: <b>{format_stars(new_balance)} ⭐</b>",
         parse_mode=ParseMode.HTML,
     )
 
