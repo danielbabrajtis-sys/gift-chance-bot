@@ -1224,12 +1224,19 @@ async def gift_command(message: Message):
             parse_mode=ParseMode.HTML,
         )
         return
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(
+    # Telegram разрешает Web App-кнопки только в личном чате с ботом.
+    # В группах используем обычную URL-кнопку, чтобы не получать BUTTON_TYPE_INVALID.
+    if message.chat.type == "private":
+        roulette_button = InlineKeyboardButton(
             text="🎡 Открыть рулетку",
             web_app=WebAppInfo(url=roulette_url),
         )
-    ]])
+    else:
+        roulette_button = InlineKeyboardButton(
+            text="🎡 Открыть рулетку",
+            url=roulette_url,
+        )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[roulette_button]])
     await message.answer(
         f"🎟️ У тебя {get_ticket_count(user.id)} билетов. Одна прокрутка стоит 1 билет.\n"
         "Шанс выигрыша — 20%.",
@@ -3193,6 +3200,55 @@ async def random_drop_claim_callback(query: CallbackQuery):
 
 
 
+# =========================
+# БАЛАНС САМОГО БОТА
+# =========================
+@router.message(Command("balance_bot"))
+async def balance_bot_command(message: Message):
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT value FROM settings WHERE key = 'bot_balance_stars'"
+        ).fetchone()
+        balance = int(row[0]) if row else 88536
+    await message.answer(f"⭐ Баланс бота: <b>{balance:,}</b> звёзд".replace(",", " "))
+
+
+@router.message(Command("bot_minus"))
+async def bot_minus_command(message: Message):
+    if not message.from_user or not is_owner(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только владельцу бота.")
+        return
+
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit() or int(parts[1]) <= 0:
+        await message.answer("Использование: /bot_minus количество\nНапример: /bot_minus 100")
+        return
+
+    amount = int(parts[1])
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT value FROM settings WHERE key = 'bot_balance_stars'"
+        ).fetchone()
+        balance = int(row[0]) if row else 88536
+        if amount > balance:
+            db.rollback()
+            await message.answer(f"⛔ Недостаточно звёзд. Текущий баланс: {balance:,} ⭐".replace(",", " "))
+            return
+        new_balance = balance - amount
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES ('bot_balance_stars', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(new_balance),),
+        )
+        db.commit()
+
+    log_action(f"Баланс бота уменьшен на {amount}; остаток {new_balance}", actor_id=message.from_user.id)
+    await message.answer(
+        f"✅ Списано: <b>{amount:,}</b> ⭐\n"
+        f"💰 Новый баланс бота: <b>{new_balance:,}</b> ⭐".replace(",", " ")
+    )
+
 @router.message()
 async def last_comment_game_handler(message: Message):
     # Сначала обрабатываем команды и диалог с II-Abum, не затрагивая игровые механики.
@@ -3752,56 +3808,6 @@ async def weekend_x2_scheduler():
                 # A manual X2 has its own end time; do not shorten it at Monday midnight.
                 db.execute("UPDATE bot_events SET value='0' WHERE event_key='x2_weekend_auto'")
         await asyncio.sleep(60)
-
-
-# =========================
-# БАЛАНС САМОГО БОТА
-# =========================
-@router.message(Command("balance_bot"))
-async def balance_bot_command(message: Message):
-    with connect_db() as db:
-        row = db.execute(
-            "SELECT value FROM settings WHERE key = 'bot_balance_stars'"
-        ).fetchone()
-        balance = int(row[0]) if row else 88536
-    await message.answer(f"⭐ Баланс бота: <b>{balance:,}</b> звёзд".replace(",", " "))
-
-
-@router.message(Command("bot_minus"))
-async def bot_minus_command(message: Message):
-    if not message.from_user or not is_owner(message.from_user.id):
-        await message.answer("⛔ Эта команда доступна только владельцу бота.")
-        return
-
-    parts = (message.text or "").split()
-    if len(parts) != 2 or not parts[1].isdigit() or int(parts[1]) <= 0:
-        await message.answer("Использование: /bot_minus количество\nНапример: /bot_minus 100")
-        return
-
-    amount = int(parts[1])
-    with connect_db() as db:
-        db.execute("BEGIN IMMEDIATE")
-        row = db.execute(
-            "SELECT value FROM settings WHERE key = 'bot_balance_stars'"
-        ).fetchone()
-        balance = int(row[0]) if row else 88536
-        if amount > balance:
-            db.rollback()
-            await message.answer(f"⛔ Недостаточно звёзд. Текущий баланс: {balance:,} ⭐".replace(",", " "))
-            return
-        new_balance = balance - amount
-        db.execute(
-            "INSERT INTO settings (key, value) VALUES ('bot_balance_stars', ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (str(new_balance),),
-        )
-        db.commit()
-
-    log_action(f"Баланс бота уменьшен на {amount}; остаток {new_balance}", actor_id=message.from_user.id)
-    await message.answer(
-        f"✅ Списано: <b>{amount:,}</b> ⭐\n"
-        f"💰 Новый баланс бота: <b>{new_balance:,}</b> ⭐".replace(",", " ")
-    )
 
 
 # =========================
