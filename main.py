@@ -169,6 +169,17 @@ def init_db():
                 won_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS star_wins (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                amount INTEGER NOT NULL,
+                source TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                fulfilled_at TEXT
+            )
+        """)
         # Журнал действий и дополнительные администраторы; старые таблицы не меняются.
         db.execute("""
             CREATE TABLE IF NOT EXISTS activity_logs (
@@ -339,6 +350,44 @@ def init_db():
             db.execute("ALTER TABLE roulette_attempts ADD COLUMN selected_cells TEXT")
         if "result_cell" not in roulette_columns:
             db.execute("ALTER TABLE roulette_attempts ADD COLUMN result_cell INTEGER")
+
+def get_bot_balance():
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT value FROM settings WHERE key='bot_balance_stars'"
+        ).fetchone()
+    return int(row[0]) if row else 88536
+
+
+def record_star_win(user_id, amount, source):
+    """Atomically deduct a won star prize and record it for manual fulfillment."""
+    amount = int(amount)
+    if amount <= 0:
+        return None
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT value FROM settings WHERE key='bot_balance_stars'"
+        ).fetchone()
+        balance = int(row[0]) if row else 88536
+        if amount > balance:
+            db.rollback()
+            return None
+        new_balance = balance - amount
+        db.execute(
+            "INSERT INTO settings(key,value) VALUES('bot_balance_stars',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(new_balance),),
+        )
+        cursor = db.execute(
+            "INSERT INTO star_wins(user_id,amount,source,status,created_at) "
+            "VALUES(?,?,?,'pending',?)",
+            (int(user_id), amount, str(source), utc_timestamp_string()),
+        )
+        win_id = cursor.lastrowid
+        db.commit()
+    return win_id, new_balance
+
 
 def register_user(user_id, username):
     with connect_db() as db:
@@ -1393,6 +1442,11 @@ async def profile_command(message: Message):
         wins = db.execute("SELECT COUNT(*) FROM wins WHERE user_id=?", (uid,)).fetchone()[0]
         mystery_wins = db.execute("SELECT COUNT(*) FROM mystery_wins WHERE user_id=?", (uid,)).fetchone()[0]
         roulette_count = db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id=?", (uid,)).fetchone()[0]
+        star_total, star_count, star_pending = db.execute(
+            "SELECT COALESCE(SUM(amount),0), COUNT(*), "
+            "COALESCE(SUM(CASE WHEN status='pending' THEN amount ELSE 0 END),0) "
+            "FROM star_wins WHERE user_id=?", (uid,)
+        ).fetchone()
         streak = db.execute("SELECT streak,best_streak FROM user_streaks WHERE user_id=?", (uid,)).fetchone() or (0,0)
     await message.answer(
         "👤 <b>Твой профиль</b>\n\n"
@@ -1401,9 +1455,11 @@ async def profile_command(message: Message):
         f"👥 Приглашено: <b>{refs}</b>\n"
         f"🎡 Прокруток рулетки: <b>{roulette_count}</b>\n"
         f"🎁 Выигрышей: <b>{wins}</b>\n"
+        f"⭐ Выиграно звёзд: <b>{star_total:,}</b> ({star_count} приз.)\n"
+        f"⏳ Ожидает выдачи: <b>{star_pending:,} ⭐</b>\n"
         f"🎲 Выигрышей Mystery Box: <b>{mystery_wins}</b>\n"
         f"🔥 Серия: <b>{streak[0]}</b> дн. (рекорд: {streak[1]})\n\n"
-        "Полезное: /invite · /gift · /streak · /mystery",
+        "Полезное: /invite · /gift · /streak · /mystery".replace(",", " "),
         parse_mode=ParseMode.HTML)
 
 
@@ -2321,8 +2377,12 @@ async def sendd_gift_command(message: Message):
         await message.answer("❌ Не получилось опубликовать рулетку. Проверь права бота в чате.")
         return
 
+    recorded = record_star_win(target_id, prize, "sendd_gift") if prize > 0 else None
+    if prize > 0 and recorded is None:
+        await message.answer("⚠️ Рулетка опубликована, но баланс изменился и не хватило звёзд для учёта. Проверь баланс вручную.")
+        return
     log_action(
-        f"Шуточная рулетка: результат {prize} звёзд; джекпот={'да' if jackpot else 'нет'}; без фактической выдачи",
+        f"Рулетка: выигрыш {prize} звёзд; джекпот={'да' if jackpot else 'нет'}",
         actor_id=message.from_user.id,
         target_id=target_id,
     )
@@ -2410,6 +2470,10 @@ async def sendd_gift500_command(message: Message):
         await message.answer("❌ Не получилось опубликовать рулетку. Проверь права бота в чате.")
         return
 
+    recorded = record_star_win(target_id, prize, "sendd_gift500")
+    if recorded is None:
+        await message.answer("⚠️ Рулетка опубликована, но не удалось списать приз. Проверь баланс вручную.")
+        return
     log_action(
         f"Рулетка 100–500 звёзд: результат {prize} звёзд",
         actor_id=message.from_user.id,
@@ -2499,6 +2563,10 @@ async def sendd_gift10000_command(message: Message):
         await message.answer("❌ Не получилось опубликовать рулетку. Проверь права бота в чате.")
         return
 
+    recorded = record_star_win(target_id, prize, "sendd_gift10000")
+    if recorded is None:
+        await message.answer("⚠️ Рулетка опубликована, но не удалось списать приз. Проверь баланс вручную.")
+        return
     log_action(
         f"Рулетка 5 000–10 000 звёзд: результат {prize} звёзд",
         actor_id=message.from_user.id,
@@ -2960,6 +3028,9 @@ async def send_gift_command(message: Message):
         return
 
     amount = random.SystemRandom().randint(100, 1000)
+    if amount > get_bot_balance():
+        await message.answer("⛔ На балансе бота недостаточно звёзд для такого приза.")
+        return
     # Команду администратор запускает в личном чате с ботом, а подтверждение
     # победителя по-прежнему происходит обычным сообщением в группе обсуждений.
     reward_chat_id = GAME_CHAT_ID
@@ -3205,11 +3276,7 @@ async def random_drop_claim_callback(query: CallbackQuery):
 # =========================
 @router.message(Command("balance_bot"))
 async def balance_bot_command(message: Message):
-    with connect_db() as db:
-        row = db.execute(
-            "SELECT value FROM settings WHERE key = 'bot_balance_stars'"
-        ).fetchone()
-        balance = int(row[0]) if row else 88536
+    balance = get_bot_balance()
     await message.answer(f"⭐ Баланс бота: <b>{balance:,}</b> звёзд".replace(",", " "))
 
 
@@ -3280,7 +3347,9 @@ async def last_comment_game_handler(message: Message):
     # Регистрируем username участника и проверяем персональный приз /send_gift.
     register_user(user.id, user.username)
     pending_reward = None
+    balance_shortfall = False
     with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
         pending_reward = db.execute(
             "SELECT id, amount FROM pending_star_gifts "
             "WHERE chat_id=? AND status='pending' AND "
@@ -3289,15 +3358,44 @@ async def last_comment_game_handler(message: Message):
             (message.chat.id, user.id, (user.username or "").lower())
         ).fetchone()
         if pending_reward:
-            db.execute(
-                "UPDATE pending_star_gifts SET target_id=?, status='completed', completed_at=? "
-                "WHERE id=? AND status='pending'",
-                (user.id, utc_timestamp_string(), pending_reward[0])
-            )
+            balance_row = db.execute(
+                "SELECT value FROM settings WHERE key='bot_balance_stars'"
+            ).fetchone()
+            balance = int(balance_row[0]) if balance_row else 88536
+            amount = int(pending_reward[1])
+            if amount <= balance:
+                cursor = db.execute(
+                    "UPDATE pending_star_gifts SET target_id=?, status='completed', completed_at=? "
+                    "WHERE id=? AND status='pending'",
+                    (user.id, utc_timestamp_string(), pending_reward[0])
+                )
+                if cursor.rowcount == 1:
+                    new_balance = balance - amount
+                    db.execute(
+                        "UPDATE settings SET value=? WHERE key='bot_balance_stars'",
+                        (str(new_balance),),
+                    )
+                    db.execute(
+                        "INSERT INTO star_wins(user_id,amount,source,status,created_at) "
+                        "VALUES(?,?, 'send_gift','pending',?)",
+                        (user.id, amount, utc_timestamp_string()),
+                    )
+                    db.commit()
+                else:
+                    db.rollback()
+                    pending_reward = None
+            else:
+                db.rollback()
+                pending_reward = None
+                balance_shortfall = True
+        else:
+            db.rollback()
+    if balance_shortfall:
+        await message.answer("⚠️ Приз назначен, но на балансе бота сейчас недостаточно звёзд. Администратор проверит выдачу.")
     if pending_reward:
         await message.answer(
             f"🎉 <b>Поздравляем!</b>\\n\\n{user.mention_html()}, ты выиграл "
-            f"<b>{pending_reward[1]} ⭐</b> за активность в чате! Администратор выдаст звёзды вручную.",
+            f"<b>{pending_reward[1]} ⭐</b> за активность в чате! Приз записан, администратор выдаст звёзды вручную.",
             parse_mode=ParseMode.HTML
         )
 
