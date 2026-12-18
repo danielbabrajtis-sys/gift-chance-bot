@@ -193,6 +193,8 @@ def init_db():
             INSERT OR IGNORE INTO settings (key, value)
             VALUES ('bonus_percent', '0.5')
         """)
+        # Отдельный баланс самого бота. Значение задаётся только при первом запуске.
+        db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('bot_balance_stars', '88536')")
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('gift_drops_enabled', '1')")
         # Применяем обновлённые базовые веса /gift один раз; дальше их можно менять через /setweight.
         defaults_applied = db.execute(
@@ -3238,6 +3240,56 @@ async def upgrader_fair_command(message: Message):
 
 
 # =========================
+# БАЛАНС САМОГО БОТА
+# =========================
+@router.message(Command("balance_bot"))
+async def balance_bot_command(message: Message):
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT value FROM settings WHERE key = 'bot_balance_stars'"
+        ).fetchone()
+        balance = int(row[0]) if row else 88536
+    await message.answer(f"⭐ Баланс бота: <b>{balance:,}</b> звёзд".replace(",", " "))
+
+
+@router.message(Command("bot_minus"))
+async def bot_minus_command(message: Message):
+    if not message.from_user or not is_owner(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только владельцу бота.")
+        return
+
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit() or int(parts[1]) <= 0:
+        await message.answer("Использование: /bot_minus количество\nНапример: /bot_minus 100")
+        return
+
+    amount = int(parts[1])
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT value FROM settings WHERE key = 'bot_balance_stars'"
+        ).fetchone()
+        balance = int(row[0]) if row else 88536
+        if amount > balance:
+            db.rollback()
+            await message.answer(f"⛔ Недостаточно звёзд. Текущий баланс: {balance:,} ⭐".replace(",", " "))
+            return
+        new_balance = balance - amount
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES ('bot_balance_stars', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(new_balance),),
+        )
+        db.commit()
+
+    log_action(f"Баланс бота уменьшен на {amount}; остаток {new_balance}", actor_id=message.from_user.id)
+    await message.answer(
+        f"✅ Списано: <b>{amount:,}</b> ⭐\n"
+        f"💰 Новый баланс бота: <b>{new_balance:,}</b> ⭐".replace(",", " ")
+    )
+
+
+# =========================
 # ЗАПУСК БОТА
 # =========================
 async def main():
@@ -3278,6 +3330,8 @@ async def main():
             BotCommand(command="case_reject", description="Отклонить обращение"),
             BotCommand(command="user", description="Информация об участнике"),
             BotCommand(command="logs", description="Журнал действий"),
+            BotCommand(command="balance_bot", description="Баланс самого бота"),
+            BotCommand(command="bot_minus", description="Списать звёзды с баланса бота"),
             BotCommand(command="give_ticket", description="Выдать билеты"),
             BotCommand(command="remove_ticket", description="Убрать билеты"),
             BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
