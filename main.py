@@ -1452,7 +1452,7 @@ async def profile_command(message: Message):
         roulette_count = db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id=?", (uid,)).fetchone()[0]
         star_total, star_count, star_pending = db.execute(
             "SELECT COALESCE(SUM(amount),0), COUNT(*), "
-            "COALESCE(SUM(CASE WHEN status='pending' THEN amount ELSE 0 END),0) "
+            "COALESCE(SUM(CASE WHEN status='pending' THEN amount-returned_amount ELSE 0 END),0) "
             "FROM star_wins WHERE user_id=?", (uid,)
         ).fetchone()
         streak = db.execute("SELECT streak,best_streak FROM user_streaks WHERE user_id=?", (uid,)).fetchone() or (0,0)
