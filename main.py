@@ -99,7 +99,7 @@ GIFTS = [
 ]
 
 GIFT_PROBABILITY = 0.20
-MYSTERY_WIN_PROBABILITY = 0.01
+MYSTERY_WIN_PROBABILITY = 0.005
 BOOST_COMMON_PERCENT = 0.01
 BOOST_RARE_PERCENT = 0.02
 BOOST_NFT_PERCENT = 0.10
@@ -1350,9 +1350,13 @@ async def contest_join_callback(query: CallbackQuery):
             text=f"🎉 <b>Ты почти участвуешь в конкурсе #{cid}!</b>\n\n📋 <b>Условия:</b>\n{escape(condition_text)}\n\nОтправь сюда скриншот выполнения условий. После отправки бот добавит тебя в список участников.",
             parse_mode=ParseMode.HTML,
         )
-        await query.answer("📩 Написал тебе в личные сообщения. Пришли скриншот, чтобы участвовать.", show_alert=True)
+        await query.answer("📩 Пришли скриншот в личные сообщения боту.", show_alert=True)
     except Exception:
-        await query.answer("Сначала открой личные сообщения с ботом и нажми /start, затем нажми «Участвовать» ещё раз.", show_alert=True)
+        # Telegram не позволяет боту нажать Start за пользователя. Ссылка открывает
+        # бота с параметром конкурса, а одно нажатие Start запускает этот сценарий.
+        me = await bot.get_me()
+        deep_link = f"https://t.me/{me.username}?start=contest_{cid}"
+        await query.answer(url=deep_link)
 
 
 @router.message(F.photo, F.chat.type == "private")
@@ -1687,7 +1691,7 @@ START_TEXT = """🎁 <b>GIFT CHANCE BOT</b>
 Одна прокрутка стоит один билет. Шанс получить подарок — 20%, шанс остаться без подарка — 80%.
 
 🎁 <b>Mystery Box</b>
-Одна бесплатная попытка каждый день. Шанс получить подарок — 1%.
+Одна бесплатная попытка каждый день. Шанс получить подарок — 0,5%.
 
 🔥 <b>Стрики</b>
 Сохраняй серию активности и следи за своим рекордом командой /streak.
@@ -1709,6 +1713,44 @@ async def start_command(message: Message):
     register_user(user.id, user.username)
     if await security_block_notice(message):
         return
+
+    # Deep-link from a contest: after the user presses Telegram's Start button,
+    # immediately restore the contest flow and request the proof screenshot.
+    start_parts = (message.text or "").split(maxsplit=1)
+    payload = start_parts[1].strip() if len(start_parts) > 1 else ""
+    if payload.startswith("contest_") and payload[8:].isdigit():
+        contest_id = int(payload[8:])
+        with connect_db() as db:
+            contest = db.execute(
+                "SELECT required_channels,conditions_text,status FROM contests WHERE id=?",
+                (contest_id,),
+            ).fetchone()
+        if contest and contest[2] == "open":
+            channels = json.loads(contest[0] or "[]")
+            ok, missing = await contest_membership_ok(user.id, channels)
+            if ok is None:
+                await message.answer(f"Не удалось проверить подписку на {missing}. Попробуй ещё раз позже.")
+                return
+            if not ok:
+                await message.answer(
+                    f"Сначала подпишись на {missing}, затем вернись к посту конкурса и нажми «Участвовать» ещё раз."
+                )
+                return
+            with connect_db() as db:
+                db.execute(
+                    "INSERT INTO contest_proof_requests(contest_id,user_id,requested_at) VALUES(?,?,?) "
+                    "ON CONFLICT(contest_id,user_id) DO UPDATE SET requested_at=excluded.requested_at",
+                    (contest_id,user.id,datetime.now(timezone.utc).isoformat()),
+                )
+            condition_text = contest[1] or "Выполни условия, указанные в посте конкурса."
+            await message.answer(
+                f"🎉 <b>Поздравляем! Ты почти участвуешь в конкурсе #{contest_id}.</b>\n\n"
+                f"📋 <b>Условия:</b>\n{escape(condition_text)}\n\n"
+                "Отправь сюда скриншот выполнения условий. После проверки скриншота ты попадёшь в список участников.",
+                parse_mode=ParseMode.HTML,
+            )
+            return
+
     rows = []
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     roulette_url = (base_url + "/roulette-v7?build=20261210-7") if base_url.startswith("https://") else ""
@@ -1812,8 +1854,28 @@ def is_active_member(member):
 
 def is_target_channel(chat):
     if CHANNEL_ID.startswith("@"):
-        return chat.username == CHANNEL_ID[1:]
+        return (chat.username or "").lower() == CHANNEL_ID[1:].lower()
     return str(chat.id) == CHANNEL_ID
+
+
+@router.my_chat_member()
+async def remember_group_when_bot_added(event):
+    """Сохраняет группы сразу при добавлении бота, даже до первого сообщения."""
+    chat = event.chat
+    if chat.type not in ("group", "supergroup"):
+        return
+    try:
+        with connect_db() as db:
+            if event.new_chat_member.status in (ChatMemberStatus.MEMBER, ChatMemberStatus.ADMINISTRATOR):
+                db.execute(
+                    "INSERT INTO known_group_chats(chat_id,title,username,last_seen_at) VALUES(?,?,?,CURRENT_TIMESTAMP) "
+                    "ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title,username=excluded.username,last_seen_at=CURRENT_TIMESTAMP",
+                    (chat.id, chat.title, chat.username),
+                )
+            elif event.new_chat_member.status in (ChatMemberStatus.LEFT, ChatMemberStatus.KICKED):
+                db.execute("DELETE FROM known_group_chats WHERE chat_id=?", (chat.id,))
+    except Exception:
+        logger.exception("Не удалось обновить список групп при изменении статуса бота")
 
 
 @router.chat_member()
@@ -2008,7 +2070,7 @@ async def upcoming_update_callback(query: CallbackQuery):
     text = (
         "🎁 <b>Возможности Gift Chance</b>\n\n"
         "🎡 Рулетка — одна прокрутка за один билет, шанс выигрыша 20%.\n"
-        "🎁 Mystery Box — одна бесплатная попытка каждый день, шанс подарка 1%.\n"
+        "🎁 Mystery Box — одна бесплатная попытка каждый день, шанс подарка 0,5%.\n"
         "🔥 Стрики — награды за последовательную активность.\n"
         "👤 Профиль — билеты, приглашения и история выигрышей.\n\n"
         "Приглашай друзей командой /invite и получай билеты."
@@ -2085,7 +2147,7 @@ async def mystery_command(message: Message):
             (uid, key, name, utc_timestamp_string()),
         )
     await message.answer(
-        f"🎁 <b>Mystery Box</b>\n\nТебе выпало: {name}\n\nШанс получить подарок — 1%.",
+        f"🎁 <b>Mystery Box</b>\n\nТебе выпало: {name}\n\nШанс получить подарок — 0,5%.",
         parse_mode=ParseMode.HTML,
     )
 
