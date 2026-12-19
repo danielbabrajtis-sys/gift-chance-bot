@@ -906,7 +906,7 @@ def contest_get_participants(contest_id):
 async def contest_publish(contest_id):
     with connect_db() as db:
         row = db.execute(
-            "SELECT photo_file_id,post_text,status FROM contests WHERE id=?",
+            "SELECT photo_file_id,post_text,status,conditions_text,required_channels FROM contests WHERE id=?",
             (contest_id,),
         ).fetchone()
     if not row or row[2] != "scheduled":
@@ -916,6 +916,12 @@ async def contest_publish(contest_id):
     ]])
     try:
         caption = row[1] or ""
+        conditions = row[3] or ""
+        required_channels = json.loads(row[4] or "[]")
+        if conditions:
+            caption += "\\n\\n📋 <b>Дополнительные условия:</b>\\n" + escape(conditions)
+        if required_channels:
+            caption += "\\n\\n📢 <b>Обязательная подписка:</b> " + ", ".join(escape(ch) for ch in required_channels)
         if len(caption) <= 1024:
             sent = await bot.send_photo(
                 chat_id=CHANNEL_ID,
