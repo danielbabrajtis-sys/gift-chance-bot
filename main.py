@@ -867,7 +867,9 @@ async def contest_membership_ok(user_id, channels):
     for channel in channels:
         try:
             member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
-            if member.status in {ChatMemberStatus.LEFT, ChatMemberStatus.KICKED}:
+            if member.status in {ChatMemberStatus.LEFT, ChatMemberStatus.KICKED} or (
+                member.status == ChatMemberStatus.RESTRICTED and not getattr(member, "is_member", False)
+            ):
                 return False, channel
         except Exception:
             logger.exception("Не удалось проверить подписку участника %s на %s", user_id, channel)
@@ -895,13 +897,28 @@ async def contest_publish(contest_id):
         InlineKeyboardButton(text="🎉 Участвовать", callback_data=f"contest_join:{contest_id}")
     ]])
     try:
-        sent = await bot.send_photo(
-            chat_id=CHANNEL_ID,
-            photo=row[0],
-            caption=row[1],
-            reply_markup=keyboard,
-            parse_mode=ParseMode.HTML,
-        )
+        caption = row[1] or ""
+        if len(caption) <= 1024:
+            sent = await bot.send_photo(
+                chat_id=CHANNEL_ID,
+                photo=row[0],
+                caption=caption,
+                reply_markup=keyboard,
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            sent = await bot.send_photo(
+                chat_id=CHANNEL_ID,
+                photo=row[0],
+                reply_markup=keyboard,
+            )
+            await bot.send_message(
+                chat_id=CHANNEL_ID,
+                text=caption,
+                parse_mode=ParseMode.HTML,
+                reply_to_message_id=sent.message_id,
+                disable_web_page_preview=True,
+            )
         with connect_db() as db:
             db.execute(
                 "UPDATE contests SET status='open',post_message_id=? WHERE id=? AND status='scheduled'",
@@ -1241,9 +1258,12 @@ async def contest_join_callback(query: CallbackQuery):
 async def contest_claim_callback(query: CallbackQuery):
     cid = int(query.data.split(":",1)[1])
     with connect_db() as db:
-        row = db.execute("SELECT winner_id,status FROM contests WHERE id=?", (cid,)).fetchone()
+        row = db.execute("SELECT winner_id,status,claim_deadline FROM contests WHERE id=?", (cid,)).fetchone()
         if not row or row[1] != "awaiting_claim":
             await query.answer("Подтверждение уже недоступно.", show_alert=True)
+            return
+        if row[2] and datetime.fromisoformat(row[2]) <= datetime.now(timezone.utc):
+            await query.answer("Время подтверждения уже истекло.", show_alert=True)
             return
         if row[0] != query.from_user.id:
             await query.answer("Эта кнопка предназначена победителю.", show_alert=True)
