@@ -972,7 +972,7 @@ async def contest_draw(contest_id, reason="Итоги конкурса"):
         history = json.loads(row[3] or "[]")
         post_message_id = row[4]
         participants = db.execute(
-            "SELECT user_id,username,full_name FROM contest_participants WHERE contest_id=?",
+            "SELECT user_id,username,full_name FROM contest_participants WHERE contest_id=? AND proof_file_id IS NOT NULL",
             (contest_id,),
         ).fetchall()
 
@@ -1271,7 +1271,7 @@ async def contest_check_command(message: Message):
         return
     await bot.send_photo(
         chat_id=message.chat.id, photo=row[3],
-        caption=f"📸 Доказательство конкурса #{cid}\\nУчастник: @{escape(row[1] or username)}\\nСтатус: {escape(row[4] or 'pending')}",
+        caption=f"📸 Доказательство конкурса #{cid}\nУчастник: @{escape(row[1] or username)}\nСтатус: {escape(row[4] or 'pending')}",
         parse_mode=ParseMode.HTML,
     )
 
@@ -1394,7 +1394,7 @@ async def contest_proof_photo_handler(message: Message):
         db.execute("DELETE FROM contest_proof_requests WHERE contest_id=? AND user_id=?", (cid,message.from_user.id))
         count = db.execute("SELECT COUNT(*) FROM contest_participants WHERE contest_id=?", (cid,)).fetchone()[0]
         target = db.execute("SELECT target_count,post_message_id FROM contests WHERE id=?", (cid,)).fetchone()
-    await message.answer(f"✅ Скриншот принят! Ты участвуешь в конкурсе #{cid}.\\n👥 Сейчас участников: {count}.")
+    await message.answer(f"✅ Скриншот принят! Ты участвуешь в конкурсе #{cid}.\n👥 Сейчас участников: {count}.")
     if target and target[1]:
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text=f"🎉 Участвовать · {count}", callback_data=f"contest_join:{cid}")
