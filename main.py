@@ -931,13 +931,17 @@ async def contest_publish(contest_id):
 
 async def contest_draw(contest_id, reason="Итоги конкурса"):
     with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute(
             "SELECT required_channels,claim_minutes,guaranteed_username,winners_history,post_message_id "
             "FROM contests WHERE id=? AND status='open'",
             (contest_id,),
         ).fetchone()
         if not row:
+            db.rollback()
             return
+        db.execute("UPDATE contests SET status='drawing' WHERE id=? AND status='open'", (contest_id,))
+        db.commit()
         channels = json.loads(row[0] or "[]")
         claim_minutes = int(row[1] or 10)
         guaranteed = (row[2] or "").lstrip("@").lower()
@@ -964,7 +968,7 @@ async def contest_draw(contest_id, reason="Итоги конкурса"):
 
     if chosen is None:
         with connect_db() as db:
-            db.execute("UPDATE contests SET status='finished' WHERE id=? AND status='open'", (contest_id,))
+            db.execute("UPDATE contests SET status='finished' WHERE id=? AND status='drawing'", (contest_id,))
         try:
             await bot.send_message(
                 chat_id=CHANNEL_ID,
@@ -979,7 +983,7 @@ async def contest_draw(contest_id, reason="Итоги конкурса"):
     deadline = (datetime.now(timezone.utc) + timedelta(minutes=claim_minutes)).isoformat()
     with connect_db() as db:
         db.execute(
-            "UPDATE contests SET winner_id=?,winner_username=?,claim_deadline=?,status='awaiting_claim' WHERE id=? AND status='open'",
+            "UPDATE contests SET winner_id=?,winner_username=?,claim_deadline=?,status='awaiting_claim' WHERE id=? AND status='drawing'",
             (uid, username, deadline, contest_id),
         )
     player = f"@{escape(username)}" if username else f'<a href="tg://user?id={uid}">{escape(full_name or str(uid))}</a>'
