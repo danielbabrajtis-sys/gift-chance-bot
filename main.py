@@ -333,6 +333,37 @@ def init_db():
         db.execute("CREATE INDEX IF NOT EXISTS chat_activity_week ON chat_activity(chat_id,week_key,week_count)")
         db.execute("CREATE INDEX IF NOT EXISTS chat_activity_month ON chat_activity(chat_id,month_key,month_count)")
 
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS contests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                photo_file_id TEXT NOT NULL,
+                post_text TEXT NOT NULL,
+                required_channels TEXT NOT NULL DEFAULT '[]',
+                publish_at TEXT NOT NULL,
+                finish_at TEXT,
+                target_count INTEGER,
+                claim_minutes INTEGER NOT NULL DEFAULT 10,
+                guaranteed_username TEXT,
+                status TEXT NOT NULL DEFAULT 'scheduled',
+                post_message_id INTEGER,
+                winner_id INTEGER,
+                winner_username TEXT,
+                claim_deadline TEXT,
+                winners_history TEXT NOT NULL DEFAULT '[]',
+                created_by INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS contest_participants (
+                contest_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                username TEXT,
+                full_name TEXT,
+                joined_at TEXT NOT NULL,
+                PRIMARY KEY(contest_id,user_id)
+            );
+        """)
+
+
 
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_inventory (user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, gift_key))")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, source_key TEXT NOT NULL, target_key TEXT NOT NULL, chance REAL NOT NULL, won INTEGER NOT NULL, created_at TEXT NOT NULL)")
@@ -724,6 +755,15 @@ class CaseForm(StatesGroup):
     summary = State()
     evidence = State()
 
+class ContestForm(StatesGroup):
+    text = State()
+    channels = State()
+    publish_at = State()
+    finish_mode = State()
+    finish_value = State()
+    claim_minutes = State()
+    guaranteed = State()
+
 CASE_TYPES = {
     "1": ("player", "Жалоба на участника"),
     "2": ("moderator", "Жалоба на модератора"),
@@ -791,6 +831,468 @@ async def notify_case_moderators(text):
             await bot.send_message(uid, text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
         except Exception:
             logger.warning("Не удалось отправить жалобу модератору/администратору %s", uid)
+
+
+
+# =========================
+# КОНКУРСЫ / GIVEAWAYS
+# =========================
+def contest_parse_local_datetime(raw):
+    value = (raw or "").strip()
+    parsed = datetime.strptime(value, "%d.%m.%Y %H:%M")
+    return parsed.replace(tzinfo=VILNIUS_TZ).astimezone(timezone.utc)
+
+
+def contest_channels_from_text(raw):
+    value = (raw or "").strip()
+    if value.lower() in {"нет", "-", "не нужно", "без условий"}:
+        return []
+    items = [x.strip().rstrip("/") for x in re.split(r"[\s,;]+", value) if x.strip()]
+    result = []
+    for item in items:
+        item = item.replace("https://t.me/", "").replace("http://t.me/", "")
+        if item.startswith("t.me/"):
+            item = item[5:]
+        if not item.startswith("@") and not item.lstrip("-").isdigit():
+            item = "@" + item
+        result.append(item)
+    return list(dict.fromkeys(result))
+
+
+def contest_local_time(iso_value):
+    return datetime.fromisoformat(iso_value).astimezone(VILNIUS_TZ).strftime("%d.%m.%Y в %H:%M")
+
+
+async def contest_membership_ok(user_id, channels):
+    for channel in channels:
+        try:
+            member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
+            if member.status in {ChatMemberStatus.LEFT, ChatMemberStatus.KICKED}:
+                return False, channel
+        except Exception:
+            logger.exception("Не удалось проверить подписку участника %s на %s", user_id, channel)
+            return None, channel
+    return True, None
+
+
+def contest_get_participants(contest_id):
+    with connect_db() as db:
+        return db.execute(
+            "SELECT user_id,username,full_name FROM contest_participants WHERE contest_id=? ORDER BY joined_at",
+            (contest_id,),
+        ).fetchall()
+
+
+async def contest_publish(contest_id):
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT photo_file_id,post_text,status FROM contests WHERE id=?",
+            (contest_id,),
+        ).fetchone()
+    if not row or row[2] != "scheduled":
+        return
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🎉 Участвовать", callback_data=f"contest_join:{contest_id}")
+    ]])
+    try:
+        sent = await bot.send_photo(
+            chat_id=CHANNEL_ID,
+            photo=row[0],
+            caption=row[1],
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+        with connect_db() as db:
+            db.execute(
+                "UPDATE contests SET status='open',post_message_id=? WHERE id=? AND status='scheduled'",
+                (sent.message_id, contest_id),
+            )
+        log_action(f"Опубликован конкурс #{contest_id}")
+    except Exception:
+        logger.exception("Не удалось опубликовать конкурс #%s", contest_id)
+
+
+async def contest_draw(contest_id, reason="Итоги конкурса"):
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT required_channels,claim_minutes,guaranteed_username,winners_history,post_message_id "
+            "FROM contests WHERE id=? AND status='open'",
+            (contest_id,),
+        ).fetchone()
+        if not row:
+            return
+        channels = json.loads(row[0] or "[]")
+        claim_minutes = int(row[1] or 10)
+        guaranteed = (row[2] or "").lstrip("@").lower()
+        history = json.loads(row[3] or "[]")
+        post_message_id = row[4]
+        participants = db.execute(
+            "SELECT user_id,username,full_name FROM contest_participants WHERE contest_id=?",
+            (contest_id,),
+        ).fetchall()
+
+    eligible = []
+    for uid, username, full_name in participants:
+        if uid in history:
+            continue
+        ok, _channel = await contest_membership_ok(uid, channels)
+        if ok:
+            eligible.append((uid, username, full_name))
+
+    chosen = None
+    if guaranteed and not history:
+        chosen = next((p for p in eligible if (p[1] or "").lower() == guaranteed), None)
+    if chosen is None and eligible:
+        chosen = random.SystemRandom().choice(eligible)
+
+    if chosen is None:
+        with connect_db() as db:
+            db.execute("UPDATE contests SET status='finished' WHERE id=? AND status='open'", (contest_id,))
+        try:
+            await bot.send_message(
+                chat_id=CHANNEL_ID,
+                text=f"🏁 <b>Конкурс #{contest_id} завершён.</b>\nПодходящих участников не нашлось.",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            logger.exception("Не удалось опубликовать пустые итоги конкурса #%s", contest_id)
+        return
+
+    uid, username, full_name = chosen
+    deadline = (datetime.now(timezone.utc) + timedelta(minutes=claim_minutes)).isoformat()
+    with connect_db() as db:
+        db.execute(
+            "UPDATE contests SET winner_id=?,winner_username=?,claim_deadline=?,status='awaiting_claim' WHERE id=? AND status='open'",
+            (uid, username, deadline, contest_id),
+        )
+    player = f"@{escape(username)}" if username else f'<a href="tg://user?id={uid}">{escape(full_name or str(uid))}</a>'
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🎁 Подтвердить получение приза", callback_data=f"contest_claim:{contest_id}")
+    ]])
+    try:
+        await bot.send_message(
+            chat_id=CHANNEL_ID,
+            text=(
+                f"🏆 <b>Итоги конкурса #{contest_id}</b>\n"
+                f"👤 Победитель: {player}\n\n"
+                f"У тебя есть <b>{claim_minutes} мин.</b>, чтобы подтвердить получение приза."
+            ),
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+            reply_to_message_id=post_message_id,
+        )
+    except Exception:
+        logger.exception("Не удалось опубликовать победителя конкурса #%s", contest_id)
+
+
+@router.message(Command("contest"))
+async def contest_start(message: Message, state: FSMContext):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Создавать конкурсы могут только администраторы.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Открой личные сообщения с ботом и ответь командой /contest на фото конкурса.")
+        return
+    source = message.reply_to_message
+    if not source or not source.photo:
+        await message.answer("📸 Сначала отправь фото, затем ответь на него командой /contest.")
+        return
+    await state.clear()
+    await state.update_data(photo_file_id=source.photo[-1].file_id)
+    if source.caption:
+        await state.update_data(post_text=source.caption)
+        await state.set_state(ContestForm.channels)
+        await message.answer(
+            "📝 Текст конкурса взял из подписи к фото.\n\n"
+            "Теперь укажи обязательные каналы через пробел или запятую (например: @channel1 @channel2).\n"
+            "Если подписка не нужна — отправь «нет»."
+        )
+    else:
+        await state.set_state(ContestForm.text)
+        await message.answer("Напиши текст конкурса. Он будет опубликован вместе с фото.")
+
+
+@router.message(ContestForm.text, F.text)
+async def contest_text_step(message: Message, state: FSMContext):
+    await state.update_data(post_text=message.text)
+    await state.set_state(ContestForm.channels)
+    await message.answer("Укажи обязательные каналы через пробел или запятую (например: @channel1 @channel2). Если не нужны — напиши «нет».")
+
+
+@router.message(ContestForm.channels, F.text)
+async def contest_channels_step(message: Message, state: FSMContext):
+    channels = contest_channels_from_text(message.text)
+    await state.update_data(required_channels=channels)
+    await state.set_state(ContestForm.publish_at)
+    await message.answer(
+        "🕒 Когда опубликовать конкурс?\n"
+        "Напиши «сейчас» или дату и время по Вильнюсу в формате <code>20.12.2026 18:30</code>.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(ContestForm.publish_at, F.text)
+async def contest_publish_step(message: Message, state: FSMContext):
+    raw = message.text.strip().lower()
+    if raw in {"сейчас", "немедленно", "сразу"}:
+        publish_at = datetime.now(timezone.utc)
+    else:
+        try:
+            publish_at = contest_parse_local_datetime(message.text)
+        except ValueError:
+            await message.answer("❌ Не понял дату. Пример: <code>20.12.2026 18:30</code> или «сейчас».", parse_mode=ParseMode.HTML)
+            return
+    if publish_at < datetime.now(timezone.utc) - timedelta(seconds=30):
+        await message.answer("❌ Время публикации уже прошло. Укажи будущее время или «сейчас».")
+        return
+    await state.update_data(publish_at=publish_at.isoformat())
+    await state.set_state(ContestForm.finish_mode)
+    await message.answer(
+        "🏁 Как определять окончание конкурса?\n"
+        "Напиши <b>время</b> — итоги в заданную дату.\n"
+        "Или <b>участники</b> — итоги при достижении нужного количества.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(ContestForm.finish_mode, F.text)
+async def contest_finish_mode_step(message: Message, state: FSMContext):
+    mode = message.text.strip().lower()
+    if mode not in {"время", "участники"}:
+        await message.answer("Напиши только «время» или «участники».")
+        return
+    await state.update_data(finish_mode=mode)
+    await state.set_state(ContestForm.finish_value)
+    if mode == "время":
+        await message.answer("Укажи дату и время подведения итогов по Вильнюсу: <code>21.12.2026 20:00</code>.", parse_mode=ParseMode.HTML)
+    else:
+        await message.answer("Сколько участников нужно набрать для подведения итогов? Напиши число, например <code>100</code>.", parse_mode=ParseMode.HTML)
+
+
+@router.message(ContestForm.finish_value, F.text)
+async def contest_finish_value_step(message: Message, state: FSMContext):
+    data = await state.get_data()
+    if data["finish_mode"] == "время":
+        try:
+            finish_at = contest_parse_local_datetime(message.text)
+        except ValueError:
+            await message.answer("❌ Неверная дата. Пример: <code>21.12.2026 20:00</code>.", parse_mode=ParseMode.HTML)
+            return
+        publish_at = datetime.fromisoformat(data["publish_at"])
+        if finish_at <= publish_at:
+            await message.answer("❌ Итоги должны быть позже публикации конкурса.")
+            return
+        await state.update_data(finish_at=finish_at.isoformat(), target_count=None)
+    else:
+        raw = message.text.strip()
+        if not raw.isdigit() or int(raw) < 1:
+            await message.answer("Укажи целое число участников больше нуля.")
+            return
+        await state.update_data(finish_at=None, target_count=int(raw))
+    await state.set_state(ContestForm.claim_minutes)
+    await message.answer("⏳ Сколько минут дать победителю на подтверждение приза? Напиши число от 1 до 1440.")
+
+
+@router.message(ContestForm.claim_minutes, F.text)
+async def contest_claim_minutes_step(message: Message, state: FSMContext):
+    raw = message.text.strip()
+    if not raw.isdigit() or not 1 <= int(raw) <= 1440:
+        await message.answer("Укажи число от 1 до 1440 минут.")
+        return
+    await state.update_data(claim_minutes=int(raw))
+    await state.set_state(ContestForm.guaranteed)
+    await message.answer("🎯 Гарантированный победитель: отправь @username или напиши «нет». Он должен быть участником конкурса.")
+
+
+@router.message(ContestForm.guaranteed, F.text)
+async def contest_guaranteed_step(message: Message, state: FSMContext):
+    guaranteed = message.text.strip()
+    if guaranteed.lower() in {"нет", "-", "без", "не нужен"}:
+        guaranteed = None
+    else:
+        if not guaranteed.startswith("@") or len(guaranteed) < 3:
+            await message.answer("Укажи @username или напиши «нет».")
+            return
+        username = guaranteed[1:].lower()
+        with connect_db() as db:
+            known = db.execute("SELECT 1 FROM users WHERE lower(username)=? LIMIT 1", (username,)).fetchone()
+        if not known:
+            await message.answer("❌ Этого пользователя бот ещё не знает. Пусть он запустит бота и зарегистрируется, затем укажи его снова.")
+            return
+        guaranteed = "@" + username
+    data = await state.get_data()
+    with connect_db() as db:
+        cur = db.execute(
+            "INSERT INTO contests(photo_file_id,post_text,required_channels,publish_at,finish_at,target_count,claim_minutes,guaranteed_username,created_by,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                data["photo_file_id"], data["post_text"], json.dumps(data.get("required_channels", []), ensure_ascii=False),
+                data["publish_at"], data.get("finish_at"), data.get("target_count"), data["claim_minutes"],
+                guaranteed, message.from_user.id, datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        contest_id = cur.lastrowid
+    await state.clear()
+    mode_text = contest_local_time(data["finish_at"]) if data.get("finish_at") else f'{data.get("target_count")} участников'
+    channel_text = ", ".join(data.get("required_channels", [])) or "нет"
+    await message.answer(
+        f"✅ <b>Конкурс #{contest_id} создан!</b>\n\n"
+        f"📢 Публикация: {contest_local_time(data['publish_at'])}\n"
+        f"📌 Каналы: {escape(channel_text)}\n"
+        f"🏁 Итоги: {escape(mode_text)}\n"
+        f"⏳ Подтверждение победителя: {data['claim_minutes']} мин.\n"
+        f"🎯 Гарантированный победитель: {escape(guaranteed or 'нет')}\n\n"
+        f"Управление: /contests, /contest_cancel {contest_id}, /contest_reroll {contest_id}",
+        parse_mode=ParseMode.HTML,
+    )
+    log_action(f"Создан конкурс #{contest_id}", actor_id=message.from_user.id)
+
+
+@router.message(Command("contests"))
+async def contests_list_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        return
+    with connect_db() as db:
+        rows = db.execute(
+            "SELECT id,status,publish_at,finish_at,target_count,winner_username FROM contests ORDER BY id DESC LIMIT 15"
+        ).fetchall()
+    if not rows:
+        await message.answer("Конкурсов пока нет.")
+        return
+    labels = {"scheduled":"запланирован", "open":"идёт", "awaiting_claim":"ожидает подтверждения", "finished":"завершён", "cancelled":"отменён"}
+    lines = ["📋 <b>Последние конкурсы</b>"]
+    for cid, status, pub, finish, target, winner in rows:
+        ending = contest_local_time(finish) if finish else f"{target} участников"
+        lines.append(f"#{cid} — {labels.get(status,status)} | старт {contest_local_time(pub)} | итог: {ending}" + (f" | победитель @{escape(winner)}" if winner else ""))
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("contest_cancel"))
+async def contest_cancel_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Формат: /contest_cancel ID")
+        return
+    with connect_db() as db:
+        cur = db.execute(
+            "UPDATE contests SET status='cancelled' WHERE id=? AND status IN ('scheduled','open','awaiting_claim')",
+            (int(parts[1]),),
+        )
+    await message.answer("✅ Конкурс отменён." if cur.rowcount else "Активный конкурс с таким ID не найден.")
+
+
+@router.message(Command("contest_reroll"))
+async def contest_reroll_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Формат: /contest_reroll ID")
+        return
+    cid = int(parts[1])
+    with connect_db() as db:
+        row = db.execute("SELECT winner_id,status,winners_history FROM contests WHERE id=?", (cid,)).fetchone()
+        if not row or row[1] not in {"open","awaiting_claim"}:
+            await message.answer("Этот конкурс нельзя перевыбрать.")
+            return
+        history = json.loads(row[2] or "[]")
+        if row[0] and row[0] not in history:
+            history.append(row[0])
+        db.execute("UPDATE contests SET status='open',winner_id=NULL,winner_username=NULL,claim_deadline=NULL,winners_history=? WHERE id=?", (json.dumps(history),cid))
+    await contest_draw(cid, "Ручной перевыбор")
+    await message.answer("🔄 Победитель выбран заново.")
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("contest_join:"))
+async def contest_join_callback(query: CallbackQuery):
+    cid = int(query.data.split(":",1)[1])
+    if not query.from_user:
+        await query.answer("Не удалось определить участника.", show_alert=True)
+        return
+    with connect_db() as db:
+        row = db.execute("SELECT required_channels,status FROM contests WHERE id=?", (cid,)).fetchone()
+    if not row or row[1] != "open":
+        await query.answer("Конкурс уже недоступен.", show_alert=True)
+        return
+    channels = json.loads(row[0] or "[]")
+    ok, missing = await contest_membership_ok(query.from_user.id, channels)
+    if ok is None:
+        await query.answer(f"Не удалось проверить {missing}. Сообщи администратору.", show_alert=True)
+        return
+    if not ok:
+        await query.answer(f"Сначала подпишись на {missing}, затем нажми ещё раз.", show_alert=True)
+        return
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO contest_participants(contest_id,user_id,username,full_name,joined_at) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(contest_id,user_id) DO UPDATE SET username=excluded.username,full_name=excluded.full_name",
+            (cid, query.from_user.id, query.from_user.username, query.from_user.full_name, datetime.now(timezone.utc).isoformat()),
+        )
+        count = db.execute("SELECT COUNT(*) FROM contest_participants WHERE contest_id=?", (cid,)).fetchone()[0]
+        target = db.execute("SELECT target_count FROM contests WHERE id=?", (cid,)).fetchone()[0]
+    await query.answer("✅ Ты участвуешь в конкурсе!")
+    if target and count >= target:
+        asyncio.create_task(contest_draw(cid, "Набрано нужное количество участников"))
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("contest_claim:"))
+async def contest_claim_callback(query: CallbackQuery):
+    cid = int(query.data.split(":",1)[1])
+    with connect_db() as db:
+        row = db.execute("SELECT winner_id,status FROM contests WHERE id=?", (cid,)).fetchone()
+        if not row or row[1] != "awaiting_claim":
+            await query.answer("Подтверждение уже недоступно.", show_alert=True)
+            return
+        if row[0] != query.from_user.id:
+            await query.answer("Эта кнопка предназначена победителю.", show_alert=True)
+            return
+        db.execute("UPDATE contests SET status='finished',claim_deadline=NULL WHERE id=?", (cid,))
+    await query.answer("🎉 Победа подтверждена!")
+    try:
+        await query.message.reply(
+            f"✅ Победитель конкурса #{cid} подтвердил получение приза. Администратор свяжется с ним."
+        )
+    except Exception:
+        pass
+    log_action(f"Победитель подтвердил конкурс #{cid}", actor_id=query.from_user.id)
+
+
+async def contest_scheduler():
+    while True:
+        try:
+            now = datetime.now(timezone.utc)
+            with connect_db() as db:
+                scheduled = db.execute(
+                    "SELECT id FROM contests WHERE status='scheduled' AND publish_at<=?",
+                    (now.isoformat(),),
+                ).fetchall()
+                open_due = db.execute(
+                    "SELECT id FROM contests WHERE status='open' AND finish_at IS NOT NULL AND finish_at<=?",
+                    (now.isoformat(),),
+                ).fetchall()
+                expired = db.execute(
+                    "SELECT id,winner_id,winners_history FROM contests WHERE status='awaiting_claim' AND claim_deadline<=?",
+                    (now.isoformat(),),
+                ).fetchall()
+            for (cid,) in scheduled:
+                await contest_publish(cid)
+            for (cid,) in open_due:
+                await contest_draw(cid, "Наступило время итогов")
+            for cid, winner_id, history_raw in expired:
+                history = json.loads(history_raw or "[]")
+                if winner_id and winner_id not in history:
+                    history.append(winner_id)
+                with connect_db() as db:
+                    db.execute(
+                        "UPDATE contests SET status='open',winner_id=NULL,winner_username=NULL,claim_deadline=NULL,winners_history=? WHERE id=? AND status='awaiting_claim'",
+                        (json.dumps(history),cid),
+                    )
+                await contest_draw(cid, "Победитель не подтвердил получение")
+        except Exception:
+            logger.exception("Ошибка планировщика конкурсов")
+        await asyncio.sleep(10)
 
 
 @router.message(Command("case"))
@@ -4119,6 +4621,10 @@ async def main():
             BotCommand(command="stars_paid", description="Отметить звёзды как выданные"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
             BotCommand(command="random_interval", description="Интервал случайных подарков"),
+            BotCommand(command="contest", description="Создать конкурс по фото"),
+            BotCommand(command="contests", description="Список конкурсов"),
+            BotCommand(command="contest_cancel", description="Отменить конкурс"),
+            BotCommand(command="contest_reroll", description="Перевыбрать победителя"),
         ]
         for manager_id in {ADMIN_ID, OWNER_ID}:
             try:
@@ -4145,12 +4651,18 @@ async def main():
         logger.exception("Не удалось обновить меню команд Telegram")
     web_runner = await start_upgrader_web_server()
     weekend_task = asyncio.create_task(weekend_x2_scheduler())
+    contest_task = asyncio.create_task(contest_scheduler())
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         weekend_task.cancel()
         try:
             await weekend_task
+        except asyncio.CancelledError:
+            pass
+        contest_task.cancel()
+        try:
+            await contest_task
         except asyncio.CancelledError:
             pass
         await web_runner.cleanup()
