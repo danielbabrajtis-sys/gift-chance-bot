@@ -1987,8 +1987,8 @@ async def send_channel_invite_notice(inviter_id, joined_user):
         inviter_label = f'<a href="tg://user?id={inviter_id}">ID {inviter_id}</a>'
     joined_label = f'<a href="tg://user?id={joined_user.id}">{escape(joined_user.full_name)}</a>'
     notice = (
-        "🎉 <b>Новое приглашение!</b>\\n\\n"
-        f"👤 {inviter_label} пригласил(а) {joined_label} в наш канал.\\n"
+        "🎉 <b>Новое приглашение!</b>\n\n"
+        f"👤 {inviter_label} пригласил(а) {joined_label} в наш канал.\n"
         "🎟️ Пригласившему начислен 1 билет!"
     )
     try:
