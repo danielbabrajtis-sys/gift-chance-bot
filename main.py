@@ -376,6 +376,8 @@ def init_db():
         contest_columns = {row[1] for row in db.execute("PRAGMA table_info(contests)").fetchall()}
         if "conditions_text" not in contest_columns:
             db.execute("ALTER TABLE contests ADD COLUMN conditions_text TEXT NOT NULL DEFAULT ''")
+        if "screenshot_required" not in contest_columns:
+            db.execute("ALTER TABLE contests ADD COLUMN screenshot_required INTEGER NOT NULL DEFAULT 1")
         participant_columns = {row[1] for row in db.execute("PRAGMA table_info(contest_participants)").fetchall()}
         if "proof_file_id" not in participant_columns:
             db.execute("ALTER TABLE contest_participants ADD COLUMN proof_file_id TEXT")
@@ -776,6 +778,7 @@ class ContestForm(StatesGroup):
     text = State()
     conditions = State()
     channels = State()
+    screenshot_required = State()
     publish_at = State()
     finish_mode = State()
     finish_value = State()
@@ -906,7 +909,7 @@ def contest_get_participants(contest_id):
 async def contest_publish(contest_id):
     with connect_db() as db:
         row = db.execute(
-            "SELECT photo_file_id,post_text,status,conditions_text,required_channels FROM contests WHERE id=?",
+            "SELECT photo_file_id,post_text,status,conditions_text,required_channels,screenshot_required FROM contests WHERE id=?",
             (contest_id,),
         ).fetchone()
     if not row or row[2] != "scheduled":
@@ -922,6 +925,7 @@ async def contest_publish(contest_id):
             caption += "\n\n📋 <b>Дополнительные условия:</b>\n" + escape(conditions)
         if required_channels:
             caption += "\n\n📢 <b>Обязательная подписка:</b> " + ", ".join(escape(ch) for ch in required_channels)
+        caption += "\n\n📸 <b>Подтверждение:</b> " + ("нужен скриншот" if row[5] else "скриншот не требуется")
         if len(caption) <= 1024:
             sent = await bot.send_photo(
                 chat_id=CHANNEL_ID,
@@ -957,7 +961,7 @@ async def contest_draw(contest_id, reason="Итоги конкурса"):
     with connect_db() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            "SELECT required_channels,claim_minutes,guaranteed_username,winners_history,post_message_id "
+            "SELECT required_channels,claim_minutes,guaranteed_username,winners_history,post_message_id,screenshot_required "
             "FROM contests WHERE id=? AND status='open'",
             (contest_id,),
         ).fetchone()
@@ -971,9 +975,11 @@ async def contest_draw(contest_id, reason="Итоги конкурса"):
         guaranteed = (row[2] or "").lstrip("@").lower()
         history = json.loads(row[3] or "[]")
         post_message_id = row[4]
+        screenshot_required = bool(row[5])
         participants = db.execute(
-            "SELECT user_id,username,full_name FROM contest_participants WHERE contest_id=? AND proof_file_id IS NOT NULL",
-            (contest_id,),
+            "SELECT user_id,username,full_name FROM contest_participants "
+            "WHERE contest_id=? AND (?=0 OR proof_file_id IS NOT NULL)",
+            (contest_id, int(screenshot_required)),
         ).fetchall()
 
     eligible = []
@@ -1081,6 +1087,22 @@ async def contest_conditions_step(message: Message, state: FSMContext):
 async def contest_channels_step(message: Message, state: FSMContext):
     channels = contest_channels_from_text(message.text)
     await state.update_data(required_channels=channels)
+    await state.set_state(ContestForm.screenshot_required)
+    await message.answer(
+        "📸 Нужны ли скриншоты для участия?\n"
+        "Напиши «да» — участник отправляет скриншот в личные сообщения боту.\n"
+        "Напиши «нет» — достаточно нажать «Участвовать», и он сразу попадёт в список."
+    )
+
+
+@router.message(ContestForm.screenshot_required, F.text)
+async def contest_screenshot_required_step(message: Message, state: FSMContext):
+    value = message.text.strip().lower()
+    if value not in {"да", "нет", "нужны", "не нужны", "1", "0"}:
+        await message.answer("Ответь «да» или «нет»: нужны ли скриншоты для участия?")
+        return
+    required = value in {"да", "нужны", "1"}
+    await state.update_data(screenshot_required=required)
     await state.set_state(ContestForm.publish_at)
     await message.answer(
         "🕒 Когда опубликовать конкурс?\n"
@@ -1181,12 +1203,13 @@ async def contest_guaranteed_step(message: Message, state: FSMContext):
     data = await state.get_data()
     with connect_db() as db:
         cur = db.execute(
-            "INSERT INTO contests(photo_file_id,post_text,required_channels,publish_at,finish_at,target_count,claim_minutes,guaranteed_username,created_by,created_at,conditions_text) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO contests(photo_file_id,post_text,required_channels,publish_at,finish_at,target_count,claim_minutes,guaranteed_username,created_by,created_at,conditions_text,screenshot_required) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 data["photo_file_id"], data["post_text"], json.dumps(data.get("required_channels", []), ensure_ascii=False),
                 data["publish_at"], data.get("finish_at"), data.get("target_count"), data["claim_minutes"],
                 guaranteed, message.from_user.id, datetime.now(timezone.utc).isoformat(), data.get("conditions_text", ""),
+                int(data.get("screenshot_required", True)),
             ),
         )
         contest_id = cur.lastrowid
@@ -1198,6 +1221,7 @@ async def contest_guaranteed_step(message: Message, state: FSMContext):
         f"📢 Публикация: {contest_local_time(data['publish_at'])}\n"
         f"📌 Каналы: {escape(channel_text)}\n"
         f"📝 Доп. условия: {escape(data.get('conditions_text') or 'нет')}\n"
+        f"📸 Скриншот: {'нужен' if data.get('screenshot_required', True) else 'не нужен'}\n"
         f"🏁 Итоги: {escape(mode_text)}\n"
         f"⏳ Подтверждение победителя: {data['claim_minutes']} мин.\n"
         f"🎯 Гарантированный победитель: {escape(guaranteed or 'нет')}\n\n"
@@ -1321,7 +1345,7 @@ async def contest_join_callback(query: CallbackQuery):
         await query.answer("Не удалось определить участника.", show_alert=True)
         return
     with connect_db() as db:
-        row = db.execute("SELECT required_channels,conditions_text,status FROM contests WHERE id=?", (cid,)).fetchone()
+        row = db.execute("SELECT required_channels,conditions_text,status,screenshot_required FROM contests WHERE id=?", (cid,)).fetchone()
     if not row or row[2] != "open":
         await query.answer("Конкурс уже недоступен.", show_alert=True)
         return
@@ -1333,6 +1357,32 @@ async def contest_join_callback(query: CallbackQuery):
     if not ok:
         await query.answer(f"Сначала подпишись на {missing}, затем нажми ещё раз.", show_alert=True)
         return
+    if not bool(row[3]):
+        with connect_db() as db:
+            existing = db.execute("SELECT 1 FROM contest_participants WHERE contest_id=? AND user_id=?", (cid,query.from_user.id)).fetchone()
+            if existing:
+                await query.answer("✅ Ты уже участвуешь в этом конкурсе!", show_alert=True)
+                return
+            db.execute(
+                "INSERT INTO contest_participants(contest_id,user_id,username,full_name,joined_at,proof_file_id,proof_status) "
+                "VALUES(?,?,?,?,?,NULL,'approved')",
+                (cid,query.from_user.id,query.from_user.username,query.from_user.full_name,datetime.now(timezone.utc).isoformat()),
+            )
+            count = db.execute("SELECT COUNT(*) FROM contest_participants WHERE contest_id=?", (cid,)).fetchone()[0]
+            target = db.execute("SELECT target_count,post_message_id FROM contests WHERE id=?", (cid,)).fetchone()
+        if target and target[1]:
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text=f"🎉 Участвовать · {count}", callback_data=f"contest_join:{cid}")
+            ]])
+            try:
+                await bot.edit_message_reply_markup(chat_id=CHANNEL_ID,message_id=target[1],reply_markup=keyboard)
+            except Exception:
+                logger.exception("Не удалось обновить счётчик конкурса #%s",cid)
+        await query.answer("✅ Ты участвуешь в конкурсе!", show_alert=True)
+        if target and target[0] and count >= target[0]:
+            asyncio.create_task(contest_draw(cid, "Набрано нужное количество участников"))
+        return
+
     with connect_db() as db:
         existing = db.execute("SELECT proof_file_id FROM contest_participants WHERE contest_id=? AND user_id=?", (cid,query.from_user.id)).fetchone()
         if existing and existing[0]:
@@ -1714,15 +1764,14 @@ async def start_command(message: Message):
     if await security_block_notice(message):
         return
 
-    # Deep-link from a contest: after the user presses Telegram's Start button,
-    # immediately restore the contest flow and request the proof screenshot.
+    # Deep-link from a contest: restore the appropriate participation flow.
     start_parts = (message.text or "").split(maxsplit=1)
     payload = start_parts[1].strip() if len(start_parts) > 1 else ""
     if payload.startswith("contest_") and payload[8:].isdigit():
         contest_id = int(payload[8:])
         with connect_db() as db:
             contest = db.execute(
-                "SELECT required_channels,conditions_text,status FROM contests WHERE id=?",
+                "SELECT required_channels,conditions_text,status,screenshot_required FROM contests WHERE id=?",
                 (contest_id,),
             ).fetchone()
         if contest and contest[2] == "open":
@@ -1735,6 +1784,19 @@ async def start_command(message: Message):
                 await message.answer(
                     f"Сначала подпишись на {missing}, затем вернись к посту конкурса и нажми «Участвовать» ещё раз."
                 )
+                return
+            if not bool(contest[3]):
+                with connect_db() as db:
+                    db.execute(
+                        "INSERT OR IGNORE INTO contest_participants(contest_id,user_id,username,full_name,joined_at,proof_file_id,proof_status) "
+                        "VALUES(?,?,?,?,?,NULL,'approved')",
+                        (contest_id,user.id,user.username,user.full_name,datetime.now(timezone.utc).isoformat()),
+                    )
+                    count = db.execute("SELECT COUNT(*) FROM contest_participants WHERE contest_id=?", (contest_id,)).fetchone()[0]
+                    target = db.execute("SELECT target_count,post_message_id FROM contests WHERE id=?", (contest_id,)).fetchone()
+                await message.answer(f"✅ Ты участвуешь в конкурсе #{contest_id}!\n👥 Сейчас участников: {count}.")
+                if target and target[0] and count >= target[0]:
+                    asyncio.create_task(contest_draw(contest_id, "Набрано нужное количество участников"))
                 return
             with connect_db() as db:
                 db.execute(
