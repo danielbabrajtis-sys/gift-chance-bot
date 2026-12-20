@@ -304,6 +304,14 @@ def init_db():
                 created_at TEXT NOT NULL,
                 completed_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS pending_nft_activity_wins (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL,
+                target_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                completed_at TEXT
+            );
             CREATE TABLE IF NOT EXISTS tiktok_votes (chat_id INTEGER NOT NULL, video_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(chat_id, video_id, user_id));
             CREATE TABLE IF NOT EXISTS chat_activity (
                 chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, username TEXT,
@@ -3415,48 +3423,59 @@ async def sendd_gift10000_command(message: Message):
 
 @router.message(Command("gift_win"))
 async def gift_win_command(message: Message):
-    """Публикует админское объявление о выигрыше через тот же механизм, что и рулетка."""
+    """Назначает NFT победителю; объявление появится после его следующего сообщения в группе."""
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Эта команда доступна только администраторам.")
         return
     if message.chat.type != "private":
         await message.answer("Напиши эту команду мне в личные сообщения.")
         return
-
     parts = (message.text or "").split()
     if len(parts) != 2 or not parts[1].startswith("@"):
         await message.answer("Формат: /gift_win @username")
         return
-
     target = resolve_ticket_target(parts[1])
     if not target:
         await message.answer("❌ Не нашёл игрока. Он должен быть зарегистрирован в боте.")
         return
-
     target_id, username = target
-    try:
-        target_chat = await bot.get_chat(target_id)
-        first_name = target_chat.full_name or username or "Игрок"
-        username = target_chat.username or username
-    except Exception:
-        first_name = username or "Игрок"
+    if GAME_CHAT_ID is None:
+        await message.answer("⚠️ Не удалось определить группу обсуждений. Проверь DISCUSSION_GROUP_ID.")
+        return
+    with connect_db() as db:
+        db.execute(
+            "UPDATE pending_nft_activity_wins SET status='replaced' WHERE chat_id=? AND status='pending'",
+            (GAME_CHAT_ID,),
+        )
+        db.execute(
+            "INSERT INTO pending_nft_activity_wins(chat_id,target_id,status,created_at) VALUES(?,?,'pending',?)",
+            (GAME_CHAT_ID,target_id,utc_timestamp_string()),
+        )
+    log_action("Назначено ожидающее объявление NFT за активность (шанс 0,5%)",actor_id=message.from_user.id,target_id=target_id)
+    await message.answer(
+        f"✅ NFT назначен для @{escape(username)}.\n"
+        "Теперь дождись, пока участник напишет следующее обычное сообщение в группе обсуждений. "
+        "После этого бот отправит поздравление с картинкой и закрепит его."
+    )
 
-    # Используем тот же шаблон, NFT-картинку и закрепление, что и настоящая рулетка.
-    await publish_roulette_result(
-        user_id=target_id,
-        first_name=first_name,
-        username=username,
-        won=True,
-        gift_name="✨ NFT",
-        is_rare=True,
-        gift_key="nft",
-    )
-    log_action(
-        "Админское объявление о выигрыше NFT",
-        actor_id=message.from_user.id,
-        target_id=target_id,
-    )
-    await message.answer("✅ Объявление о выигрыше отправлено в чат рулетки и закреплено (если у бота есть права).")
+
+@router.message(Command("set_nft_image"))
+async def set_nft_activity_image_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    photo_message = message.reply_to_message
+    if message.chat.type != "private" or not photo_message or not photo_message.photo:
+        await message.answer("Отправь картинку боту в личные сообщения, затем ответь на неё командой /set_nft_image.")
+        return
+    file_id = photo_message.photo[-1].file_id
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO settings(key,value) VALUES('nft_activity_image_file_id',?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (file_id,),
+        )
+    await message.answer("✅ Картинка для поздравления с NFT сохранена." )
 
 
 @router.message(Command("give_ticket"))
@@ -4297,8 +4316,65 @@ async def last_comment_game_handler(message: Message):
     if (message.text or "").lstrip().startswith("/"):
         return
 
-    # Регистрируем username участника и проверяем персональный приз /send_gift.
+    # Регистрируем username участника и проверяем персональные призы.
     register_user(user.id, user.username)
+
+    # Администратор может назначить NFT конкретному игроку; объявление с фото
+    # публикуется только после его следующего обычного сообщения в группе.
+    pending_nft = None
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        pending_nft = db.execute(
+            "SELECT id FROM pending_nft_activity_wins "
+            "WHERE chat_id=? AND target_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
+            (message.chat.id,user.id),
+        ).fetchone()
+        if pending_nft:
+            cur = db.execute(
+                "UPDATE pending_nft_activity_wins SET status='completed',completed_at=? "
+                "WHERE id=? AND status='pending'",
+                (utc_timestamp_string(),pending_nft[0]),
+            )
+            if cur.rowcount != 1:
+                pending_nft = None
+        db.commit()
+
+    if pending_nft:
+        player = user.mention_html()
+        caption = (
+            "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\\n\\n"
+            f"👤 {player}\\n"
+            "✨ Ты выиграл NFT за активность в чате!\\n"
+            "🎲 Шанс выпадения — <b>0,5%</b>.\\n\\n"
+            "⏳ Ожидай выдачу в течение <b>12 часов</b>."
+        )
+        image_file_id = None
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT value FROM settings WHERE key='nft_activity_image_file_id'"
+            ).fetchone()
+            image_file_id = row[0] if row else None
+        try:
+            if image_file_id:
+                sent_nft = await bot.send_photo(
+                    chat_id=message.chat.id, photo=image_file_id,
+                    caption=caption, parse_mode=ParseMode.HTML,
+                )
+            else:
+                sent_nft = await bot.send_photo(
+                    chat_id=message.chat.id,
+                    photo=FSInputFile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win_NFT.jpg")),
+                    caption=caption, parse_mode=ParseMode.HTML,
+                )
+            await bot.pin_chat_message(
+                chat_id=message.chat.id, message_id=sent_nft.message_id,
+                disable_notification=True,
+            )
+            log_action("Опубликовано и закреплено объявление NFT за активность",target_id=user.id)
+        except Exception:
+            logger.exception("Не удалось опубликовать объявление NFT за активность")
+            await message.answer("⚠️ Не удалось опубликовать объявление о NFT. Администратор проверит ситуацию.")
+
     pending_reward = None
     balance_shortfall = False
     with connect_db() as db:
@@ -4908,7 +4984,8 @@ async def main():
             BotCommand(command="give_ticket", description="Выдать билеты"),
             BotCommand(command="remove_ticket", description="Убрать билеты"),
             BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
-            BotCommand(command="gift_win", description="Постановочная победа NFT"),
+            BotCommand(command="gift_win", description="Назначить NFT за активность"),
+            BotCommand(command="set_nft_image", description="Установить картинку NFT"),
             BotCommand(command="send_gifts", description="Шуточный выигрыш ничего"),
             BotCommand(command="send_giftss", description="Шуточный выигрыш 1 звезды"),
             BotCommand(command="send_giftsss", description="Шуточный выигрыш уникальной мишки"),
