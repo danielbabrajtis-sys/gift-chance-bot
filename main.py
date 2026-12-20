@@ -1974,7 +1974,7 @@ async def send_group_invite_notice(inviter_id, joined_user):
             logger.exception("Не удалось опубликовать реферальное уведомление в чате %s", chat_id)
 
 
-async def send_channel_invite_notice(inviter_id, joined_user)# =========================
+# =========================
 # ОТПРАВКА РЕЗУЛЬТАТА С ИЗОБРАЖЕНИЕМ
 # =========================
 async def answer_with_result_image(message: Message, image_name: str, caption: str):
