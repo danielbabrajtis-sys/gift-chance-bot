@@ -1056,7 +1056,7 @@ async def contest_start(message: Message, state: FSMContext):
         await message.answer(
             "📝 Текст конкурса взял из подписи к фото.\n\n"
             "Напиши дополнительные условия: реакция, уведомления, комментарии и т.п. "
-            "Они будут показаны участнику, а выполнение проверишь по скриншоту. Если нет — «нет»."
+            "Они будут показаны в посте конкурса. Нужен ли скриншот для подтверждения — выберешь на следующем шаге. Если условий нет — напиши «нет»."
         )
     else:
         await state.set_state(ContestForm.text)
@@ -1067,7 +1067,7 @@ async def contest_start(message: Message, state: FSMContext):
 async def contest_text_step(message: Message, state: FSMContext):
     await state.update_data(post_text=message.text)
     await state.set_state(ContestForm.conditions)
-    await message.answer("Напиши дополнительные условия: реакция, уведомления, комментарии и т.п. Участник приложит скриншот, а ты проверишь его вручную. Если нет — «нет».")
+    await message.answer("Напиши дополнительные условия: реакция, уведомления, комментарии и т.п. Нужен ли скриншот для их подтверждения — выберешь на следующем шаге. Если условий нет — напиши «нет».")
 
 
 @router.message(ContestForm.conditions, F.text)
