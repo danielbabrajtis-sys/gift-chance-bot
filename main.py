@@ -1924,7 +1924,6 @@ async def track_referral(event: ChatMemberUpdated):
             return
         await finish_referral_reward(joined, inviter_id, total, recent)
         await send_group_invite_notice(inviter_id, joined)
-        await send_channel_invite_notice(inviter_id, joined)
         return
     # Приглашения в группы не являются рефералами: билеты выдаются только
     # за вступление нового пользователя в основной Telegram-канал.
@@ -1975,34 +1974,7 @@ async def send_group_invite_notice(inviter_id, joined_user):
             logger.exception("Не удалось опубликовать реферальное уведомление в чате %s", chat_id)
 
 
-async def send_channel_invite_notice(inviter_id, joined_user):
-    """Публикует подтверждённое приглашение в основном канале."""
-    with connect_db() as db:
-        row = db.execute("SELECT username FROM users WHERE user_id=?", (inviter_id,)).fetchone()
-
-    inviter_username = row[0] if row and row[0] else None
-    if inviter_username:
-        inviter_label = f'<a href="https://t.me/{escape(inviter_username, quote=True)}">@{escape(inviter_username)}</a>'
-    else:
-        inviter_label = f'<a href="tg://user?id={inviter_id}">ID {inviter_id}</a>'
-    joined_label = f'<a href="tg://user?id={joined_user.id}">{escape(joined_user.full_name)}</a>'
-    notice = (
-        "🎉 <b>Новое приглашение!</b>\n\n"
-        f"👤 {inviter_label} пригласил(а) {joined_label} в наш канал.\n"
-        "🎟️ Пригласившему начислен 1 билет!"
-    )
-    try:
-        await bot.send_message(
-            chat_id=CHANNEL_ID,
-            text=notice,
-            parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True,
-        )
-    except Exception:
-        logger.exception("Не удалось опубликовать реферальное уведомление в канале %s", CHANNEL_ID)
-
-
-# =========================
+async def send_channel_invite_notice(inviter_id, joined_user)# =========================
 # ОТПРАВКА РЕЗУЛЬТАТА С ИЗОБРАЖЕНИЕМ
 # =========================
 async def answer_with_result_image(message: Message, image_name: str, caption: str):
