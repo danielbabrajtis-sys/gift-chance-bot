@@ -97,7 +97,7 @@ async function load() {
     updateControls();
     $("status").textContent = state.tickets < 1
       ? "Билеты закончились. Приглашай друзей командой /invite."
-      : (state.giftsEnabled ? "Выбери два сектора на колесе и крути!" : "Подарки временно отключены. Можно крутить для теста, но приз не выпадет.");
+      : "Выбери два сектора на колесе и крути!";
   } catch (error) {
     $("status").textContent = error.message;
     $("confirm").disabled = true;
@@ -126,7 +126,7 @@ function showResult(data) {
   $("resultTitle").textContent = data.won ? "Поздравляем!" : "В этот раз мимо";
   $("resultText").textContent = data.won
     ? "Тебе выпал подарок: " + data.giftName
-    : (!data.giftsEnabled ? "Подарки отключены администратором. Сейчас выигрыши не выдаются." : "Подарок не выпал. Не расстраивайся — попробуешь ещё раз!");
+    : "Подарок не выпал. Не расстраивайся — попробуешь ещё раз!";
 }
 
 async function spin() {
@@ -142,7 +142,7 @@ async function spin() {
     await animateToCell(data.cell);
     state.tickets = data.tickets;
     state.giftsEnabled = data.giftsEnabled;
-    state.winChance = data.giftsEnabled ? 20 : 0;
+    state.winChance = 20;
     showResult(data);
     $("spin").classList.add("hidden");
     $("again").classList.remove("hidden");
