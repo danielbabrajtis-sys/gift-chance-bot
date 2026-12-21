@@ -315,7 +315,8 @@ class GiftLogicTests(unittest.TestCase):
             method="POST",
             json=AsyncMock(return_value={"attemptId": payload["attemptId"]}),
         )
-        with patch.object(main, "verify_webapp_init_data", return_value={"id": 104, "first_name": "Test"}):
+        with patch.object(main, "verify_webapp_init_data", return_value={"id": 104, "first_name": "Test"}), \
+             patch.object(main, "publish_roulette_result", publisher):
             announced = asyncio.run(main.roulette_api(announce_request))
         self.assertEqual(json.loads(announced.text)["ok"], True)
         publisher.assert_awaited_once()
