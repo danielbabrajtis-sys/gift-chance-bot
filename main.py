@@ -312,6 +312,13 @@ def init_db():
                 created_at TEXT NOT NULL,
                 completed_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS pending_roulette_nft_wins (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                completed_at TEXT
+            );
             CREATE TABLE IF NOT EXISTS tiktok_votes (chat_id INTEGER NOT NULL, video_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY(chat_id, video_id, user_id));
             CREATE TABLE IF NOT EXISTS chat_activity (
                 chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, username TEXT,
@@ -3421,9 +3428,9 @@ async def sendd_gift10000_command(message: Message):
     await message.answer("✅ Рулетка опубликована в чате обсуждений.")
 
 
-@router.message(Command("gift_win", "nftroulette"))
+@router.message(Command("gift_win"))
 async def gift_win_command(message: Message):
-    """Назначает гарантированный NFT участнику; объявление появится после его следующего сообщения в группе."""
+    """Назначает NFT за активность; объявление появится после следующего сообщения участника в группе."""
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Эта команда доступна только администраторам.")
         return
@@ -3451,11 +3458,44 @@ async def gift_win_command(message: Message):
             "INSERT INTO pending_nft_activity_wins(chat_id,target_id,status,created_at) VALUES(?,?,'pending',?)",
             (GAME_CHAT_ID,target_id,utc_timestamp_string()),
         )
-    log_action("Гарантированный NFT назначен участнику через /nftroulette",actor_id=message.from_user.id,target_id=target_id)
+    log_action("NFT за активность назначен участнику через /gift_win",actor_id=message.from_user.id,target_id=target_id)
     await message.answer(
-        f"✅ NFT назначен для @{escape(username)}.\n"
-        "Теперь дождись, пока участник напишет следующее обычное сообщение в группе обсуждений. "
-        "После этого бот отправит поздравление с картинкой и закрепит его."
+        f"✅ NFT за активность назначен для @{escape(username)}.\n"
+        "Он появится после следующего обычного сообщения участника в группе обсуждений."
+    )
+
+
+@router.message(Command("nftroulette"))
+async def nft_roulette_command(message: Message):
+    """Гарантирует NFT в следующей прокрутке /gift выбранного участника."""
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Напиши эту команду мне в личные сообщения.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].startswith("@"):
+        await message.answer("Формат: /nftroulette @username")
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("❌ Не нашёл игрока. Он должен быть зарегистрирован в боте.")
+        return
+    target_id, username = target
+    with connect_db() as db:
+        db.execute(
+            "UPDATE pending_roulette_nft_wins SET status='replaced' WHERE user_id=? AND status='pending'",
+            (target_id,),
+        )
+        db.execute(
+            "INSERT INTO pending_roulette_nft_wins(user_id,status,created_at) VALUES(?,'pending',?)",
+            (target_id, utc_timestamp_string()),
+        )
+    log_action("Гарантированный NFT назначен на следующую прокрутку /gift",actor_id=message.from_user.id,target_id=target_id)
+    await message.answer(
+        f"🎡 Для @{escape(username)} назначен гарантированный NFT.\n"
+        "Он выпадет при следующей прокрутке /gift этим участником. Один билет спишется как обычно."
     )
 
 
@@ -4806,21 +4846,44 @@ async def roulette_api(request):
                 "SELECT value FROM settings WHERE key='gift_drops_enabled'"
             ).fetchone()
             gift_drops_enabled = gift_switch is None or gift_switch[0] == '1'
-            won = gift_drops_enabled and secure_random.random() < GIFT_PROBABILITY
-            if won:
-                rows = db.execute(
-                    "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
-                ).fetchall()
-                valid = [
-                    row for row in rows
-                    if math.isfinite(float(row[2])) and float(row[2]) > 0
-                ]
-                if valid:
-                    selected = secure_random.choices(
-                        valid, weights=[float(row[2]) for row in valid], k=1
-                    )[0]
-                else:
-                    won = False
+
+            # Администратор может назначить конкретному игроку NFT на следующую
+            # обычную прокрутку /gift. Выигрыш обрабатывается в той же рулетке.
+            forced_nft = db.execute(
+                "SELECT id FROM pending_roulette_nft_wins "
+                "WHERE user_id=? AND status='pending' ORDER BY id LIMIT 1",
+                (uid,),
+            ).fetchone() if gift_drops_enabled else None
+
+            won = False
+            if forced_nft:
+                nft_row = db.execute(
+                    "SELECT gift_key,name,weight,rare FROM gifts WHERE gift_key='nft' LIMIT 1"
+                ).fetchone()
+                if nft_row:
+                    selected = nft_row
+                    won = True
+                    db.execute(
+                        "UPDATE pending_roulette_nft_wins SET status='completed',completed_at=? "
+                        "WHERE id=? AND status='pending'",
+                        (utc_timestamp_string(), forced_nft[0]),
+                    )
+            if not won and gift_drops_enabled:
+                won = secure_random.random() < GIFT_PROBABILITY
+                if won:
+                    rows = db.execute(
+                        "SELECT gift_key,name,weight,rare FROM gifts ORDER BY rowid"
+                    ).fetchall()
+                    valid = [
+                        row for row in rows
+                        if math.isfinite(float(row[2])) and float(row[2]) > 0
+                    ]
+                    if valid:
+                        selected = secure_random.choices(
+                            valid, weights=[float(row[2]) for row in valid], k=1
+                        )[0]
+                    else:
+                        won = False
 
             gift_key = selected[0] if selected else None
             gift_name = selected[1] if selected else None
