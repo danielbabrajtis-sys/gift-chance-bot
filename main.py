@@ -2394,14 +2394,21 @@ async def weekly_invites_start_command(message: Message):
                 (key, value),
             )
     log_action("Запущен еженедельный рейтинг приглашений на 7 дней", actor_id=message.from_user.id)
-    await message.answer(
-        "🚀 <b>ЕЖЕНЕДЕЛЬНЫЙ РЕЙТИНГ ЗАПУЩЕН!</b>\n\n"
+    announcement = (
+        "🚀 <b>ЕЖЕНЕДЕЛЬНЫЙ РЕЙТИНГ ПРИГЛАШЕНИЙ ЗАПУЩЕН!</b>\n\n"
         "У тебя есть 7 дней, чтобы попасть в топ приглашений!\n"
-        "1 место — ✨ NFT\n2 место — 💎 Алмаз\n3 место — 🎂 Торт\n"
+        "🥇 1 место — ✨ NFT\n🥈 2 место — 💎 Алмаз\n🥉 3 место — 🎂 Торт\n"
         "4 место — 🌹 Роза\n5 место — 🧸 Мишка\n\n"
-        "Твоя ссылка: /invite\nТекущий рейтинг: /weekly_invites",
-        parse_mode=ParseMode.HTML,
+        "Приглашай новых участников по ссылке /invite.\n"
+        "Посмотреть рейтинг: /weekly_invites"
     )
+    await message.answer(announcement, parse_mode=ParseMode.HTML)
+    try:
+        discussion_chat_id = await resolve_discussion_group_chat_id()
+        if discussion_chat_id:
+            await bot.send_message(discussion_chat_id, announcement, parse_mode=ParseMode.HTML)
+    except Exception:
+        logger.exception("Не удалось объявить старт еженедельного рейтинга")
 
 
 async def finish_weekly_invites():
@@ -2579,6 +2586,8 @@ async def admin_command(message: Message):
         "/Start_Chat — включить мишку за активность (1%)\n"
         "/Stop_Chat — выключить мишку за активность\n"
         "/stats — личная статистика\n"
+        "/weekly_invites — текущий рейтинг приглашений\n"
+        "/weekly_invites_start — запустить рейтинг на 7 дней\n"
         "/setweight nft 1 — изменить вес подарка\n"
         "\n"
         "<b>Ключи подарков:</b> teddy, heart, rose, mystery, ring, diamond, bouquet, cake, nft"
