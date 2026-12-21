@@ -10,6 +10,7 @@ let selected = [];
 let confirmed = false;
 let spinning = false;
 let wheelRotation = 0;
+let quickSpin = false;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -105,14 +106,24 @@ async function load() {
   }
 }
 
-async function animateToCell(target) {
+async function animateToCell(target, fast = false) {
   const rotor = $("wheelRotor");
+  const duration = fast ? 1500 : 5200;
+  const easing = fast ? "cubic-bezier(.18,.72,.16,1)" : "cubic-bezier(.10,.72,.08,1)";
   const current = ((wheelRotation % 360) + 360) % 360;
   const needed = ((360 - target * 36 - current) % 360);
-  wheelRotation += 360 * 6 + needed;
-  rotor.style.transition = "transform 5.2s cubic-bezier(.10,.72,.08,1)";
+  wheelRotation += 360 * (fast ? 4 : 6) + needed;
+  rotor.querySelectorAll(".wheel-sector text").forEach(label => {
+    const x = Number(label.getAttribute("x"));
+    const y = Number(label.getAttribute("y"));
+    label.style.transformBox = "view-box";
+    label.style.transformOrigin = `${x}px ${y}px`;
+    label.style.transition = `transform ${duration}ms ${easing}`;
+    label.style.transform = `rotate(${-wheelRotation}deg)`;
+  });
+  rotor.style.transition = `transform ${duration}ms ${easing}`;
   rotor.style.transform = `rotate(${wheelRotation}deg)`;
-  await sleep(5350);
+  await sleep(duration + 150);
   rotor.style.transition = "none";
   rotor.querySelectorAll(".wheel-sector").forEach((sector, index) => {
     sector.classList.toggle("landed", index === target);
@@ -139,7 +150,8 @@ async function spin() {
   try {
     const selection = encodeURIComponent(selected.join(","));
     const data = await api(`/api/roulette/spin/${selection}`, "POST");
-    await animateToCell(data.cell);
+    await animateToCell(data.cell, quickSpin);
+    await api("/api/roulette/announce", "POST", {attemptId: data.attemptId});
     state.tickets = data.tickets;
     state.giftsEnabled = data.giftsEnabled;
     state.winChance = 20;
@@ -166,6 +178,11 @@ $("confirm").addEventListener("click", () => {
   updateControls();
 });
 $("spin").addEventListener("click", spin);
+$("quickSpin").addEventListener("click", () => {
+  quickSpin = !quickSpin;
+  $("quickSpin").textContent = quickSpin ? "⚡ Быстрое вращение: ВКЛ" : "⚡ Быстрое вращение: ВЫКЛ";
+  $("quickSpin").classList.toggle("quick-on", quickSpin);
+});
 $("again").addEventListener("click", () => {
   selected = [];
   confirmed = false;
