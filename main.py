@@ -246,8 +246,15 @@ def init_db():
             result_cell INTEGER NOT NULL,
             won INTEGER NOT NULL,
             gift_key TEXT,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            first_name TEXT NOT NULL DEFAULT 'Игрок',
+            announced INTEGER NOT NULL DEFAULT 0
         )""")
+        roulette_columns = {row[1] for row in db.execute("PRAGMA table_info(roulette_attempts)").fetchall()}
+        if "first_name" not in roulette_columns:
+            db.execute("ALTER TABLE roulette_attempts ADD COLUMN first_name TEXT NOT NULL DEFAULT 'Игрок'")
+        if "announced" not in roulette_columns:
+            db.execute("ALTER TABLE roulette_attempts ADD COLUMN announced INTEGER NOT NULL DEFAULT 0")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('enabled','1')")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('losses_only','0')")
 
@@ -3108,10 +3115,7 @@ async def upgrader_api(request):
                 )
             log_action(f"Победа в рулетке: {gift_name}; билет потрачен", actor_id=uid)
             result_cell = secure_random.choice(selected_cells)
-            await publish_roulette_result(
-                uid, user.get("first_name", "Игрок"), user.get("username"),
-                True, gift_name, is_rare, gift_key
-            )
+            # Публикация результата откладывается до завершения анимации в Mini App.
         else:
             gift_key = None
             gift_name = None
@@ -3119,14 +3123,12 @@ async def upgrader_api(request):
             losing_cells = [cell for cell in range(10) if cell not in selected_cells]
             result_cell = secure_random.choice(losing_cells)
             log_action("Поражение в рулетке; билет потрачен", actor_id=uid)
-            await publish_roulette_result(
-                uid, user.get("first_name", "Игрок"), user.get("username"), False
-            )
+            # Публикация результата откладывается до завершения анимации в Mini App.
 
         with connect_db() as db:
             db.execute(
-                "INSERT INTO roulette_attempts(user_id,selected_cells,result_cell,won,gift_key,created_at) VALUES(?,?,?,?,?,?)",
-                (uid, json.dumps(selected_cells), result_cell, int(won), gift_key, utc_timestamp_string()),
+                "INSERT INTO roulette_attempts(user_id,selected_cells,result_cell,won,gift_key,created_at,first_name,announced) VALUES(?,?,?,?,?,?,?,0)",
+                (uid, json.dumps(selected_cells), result_cell, int(won), gift_key, utc_timestamp_string(), user.get("first_name", "Игрок")),
             )
         return web.json_response({
             "won": won,
@@ -3139,6 +3141,31 @@ async def upgrader_api(request):
             "questCompleted": quest_completed,
             "message": ("Поздравляем! Тебе выпал подарок: " + gift_name) if won else "В этот раз без подарка. Попробуй удачу снова!",
         })
+    if request.path.endswith("/announce"):
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT id,won,gift_key,first_name FROM roulette_attempts WHERE user_id=? AND announced=0 ORDER BY id DESC LIMIT 1",
+                (uid,),
+            ).fetchone()
+            if not row:
+                return web.json_response({"announced": False, "message": "Результат уже опубликован."})
+            attempt_id, won, gift_key, first_name = row
+            changed = db.execute(
+                "UPDATE roulette_attempts SET announced=1 WHERE id=? AND announced=0",
+                (attempt_id,),
+            ).rowcount
+            if not changed:
+                return web.json_response({"announced": False, "message": "Результат уже опубликован."})
+            gift_row = db.execute("SELECT gift_name,rare FROM gifts WHERE gift_key=?", (gift_key,)).fetchone() if gift_key else None
+            username_row = db.execute("SELECT username FROM users WHERE user_id=?", (uid,)).fetchone()
+        gift_name = gift_row[0] if gift_row else None
+        is_rare = bool(gift_row[1]) if gift_row else False
+        username = username_row[0] if username_row else None
+        await publish_roulette_result(
+            uid, first_name, username, bool(won), gift_name, is_rare, gift_key
+        )
+        return web.json_response({"announced": True})
+
     if request.path.endswith("/upgrade"):
         if upgrader_setting("enabled","1") != "1":
             return web.json_response({"error":"Апгрейдер временно отключён."}, status=403)
