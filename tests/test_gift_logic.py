@@ -279,7 +279,7 @@ class GiftLogicTests(unittest.TestCase):
         self.assertIn(result["cell"], [1, 8])
         self.assertEqual(result["gift"], "🧸 Мишка")
         self.assertEqual(main.get_ticket_count(104), 1)  # daily gift quest awards its existing +1 ticket
-        publisher.assert_awaited_once()
+        publisher.assert_not_awaited()
         with main.connect_db() as db:
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM wins WHERE user_id=104").fetchone()[0],
@@ -287,6 +287,22 @@ class GiftLogicTests(unittest.TestCase):
             )
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM roulette_attempts WHERE user_id=104").fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                db.execute("SELECT announced FROM roulette_attempts WHERE user_id=104").fetchone()[0],
+                0,
+            )
+
+        class AnnounceRequest:
+            path = "/api/announce"
+            headers = {"X-Telegram-Init-Data": "valid"}
+
+        asyncio.run(main.upgrader_api(AnnounceRequest()))
+        publisher.assert_awaited_once()
+        with main.connect_db() as db:
+            self.assertEqual(
+                db.execute("SELECT announced FROM roulette_attempts WHERE user_id=104").fetchone()[0],
                 1,
             )
 
