@@ -2072,7 +2072,7 @@ async def answer_with_result_image(message: Message, image_name: str, caption: s
 # =========================
 # ПОПЫТКА / ПОДАРОК
 # =========================
-@router.message(Command("gift", "roulette", "upgrader", "nftroulette"))
+@router.message(Command("gift", "roulette", "upgrader"))
 async def gift_command(message: Message):
     user = message.from_user
     register_user(user.id, user.username)
@@ -3421,9 +3421,9 @@ async def sendd_gift10000_command(message: Message):
     await message.answer("✅ Рулетка опубликована в чате обсуждений.")
 
 
-@router.message(Command("gift_win"))
+@router.message(Command("gift_win", "nftroulette"))
 async def gift_win_command(message: Message):
-    """Назначает NFT победителю; объявление появится после его следующего сообщения в группе."""
+    """Назначает гарантированный NFT участнику; объявление появится после его следующего сообщения в группе."""
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Эта команда доступна только администраторам.")
         return
@@ -3451,7 +3451,7 @@ async def gift_win_command(message: Message):
             "INSERT INTO pending_nft_activity_wins(chat_id,target_id,status,created_at) VALUES(?,?,'pending',?)",
             (GAME_CHAT_ID,target_id,utc_timestamp_string()),
         )
-    log_action("Назначено ожидающее объявление NFT за активность (шанс 0,5%)",actor_id=message.from_user.id,target_id=target_id)
+    log_action("Гарантированный NFT назначен участнику через /nftroulette",actor_id=message.from_user.id,target_id=target_id)
     await message.answer(
         f"✅ NFT назначен для @{escape(username)}.\n"
         "Теперь дождись, пока участник напишет следующее обычное сообщение в группе обсуждений. "
@@ -4964,7 +4964,6 @@ async def main():
             BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="roulette", description="Открыть рулетку подарков"),
-            BotCommand(command="nftroulette", description="Рулетка с шансом на NFT"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
             BotCommand(command="report", description="Жалоба или обжалование"),
@@ -4986,6 +4985,7 @@ async def main():
             BotCommand(command="remove_ticket", description="Убрать билеты"),
             BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
             BotCommand(command="gift_win", description="Назначить NFT за активность"),
+            BotCommand(command="nftroulette", description="Гарантированно назначить NFT участнику"),
             BotCommand(command="set_nft_image", description="Установить картинку NFT"),
             BotCommand(command="send_gifts", description="Шуточный выигрыш ничего"),
             BotCommand(command="send_giftss", description="Шуточный выигрыш 1 звезды"),
