@@ -5048,7 +5048,7 @@ async def main():
             BotCommand(command="remove_ticket", description="Убрать билеты"),
             BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
             BotCommand(command="gift_win", description="Назначить NFT за активность"),
-            BotCommand(command="nftroulette", description="Гарантированно назначить NFT участнику"),
+            BotCommand(command="nftroulette", description="NFT в следующей прокрутке /gift"),
             BotCommand(command="set_nft_image", description="Установить картинку NFT"),
             BotCommand(command="send_gifts", description="Шуточный выигрыш ничего"),
             BotCommand(command="send_giftss", description="Шуточный выигрыш 1 звезды"),
