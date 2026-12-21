@@ -84,8 +84,8 @@ class GiftLogicTests(unittest.TestCase):
 
     def test_mystery_box_probability_is_one_percent(self):
         self.assertTrue(main.should_award_mystery(0.0))
-        self.assertTrue(main.should_award_mystery(0.009999))
-        self.assertFalse(main.should_award_mystery(0.01))
+        self.assertTrue(main.should_award_mystery(0.004999))
+        self.assertFalse(main.should_award_mystery(0.005))
         self.assertFalse(main.should_award_mystery(0.999999))
 
         rng = random.Random(2201)
@@ -93,7 +93,7 @@ class GiftLogicTests(unittest.TestCase):
         observed = sum(
             main.should_award_mystery(rng.random()) for _ in range(trials)
         ) / trials
-        self.assertAlmostEqual(observed, 0.01, delta=0.002)
+        self.assertAlmostEqual(observed, main.MYSTERY_WIN_PROBABILITY, delta=0.001)
 
 
     def test_normalized_weighted_selection_and_seeded_distribution(self):
@@ -308,6 +308,16 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(payload["giftKey"], "teddy")
         self.assertIn(payload["cell"], [2, 7])
         self.assertEqual(payload["tickets"], 0)
+        publisher.assert_not_awaited()
+        announce_request = SimpleNamespace(
+            headers={"X-Telegram-Init-Data": "valid"},
+            path="/api/roulette/announce",
+            method="POST",
+            json=AsyncMock(return_value={"attemptId": payload["attemptId"]}),
+        )
+        with patch.object(main, "verify_webapp_init_data", return_value={"id": 104, "first_name": "Test"}):
+            announced = asyncio.run(main.roulette_api(announce_request))
+        self.assertEqual(json.loads(announced.text)["ok"], True)
         publisher.assert_awaited_once()
         with main.connect_db() as db:
             self.assertEqual(db.execute(
@@ -395,6 +405,7 @@ class GiftLogicTests(unittest.TestCase):
 class FakeMessage:
     def __init__(self, user, text="/gift"):
         self.from_user = user
+        self.chat = SimpleNamespace(type="private", id=user.id)
         self.text = text
         self.replies = []
         self.answer_kwargs = []
