@@ -1,4 +1,5 @@
 import os
+import io
 import sqlite3
 import random
 import asyncio
@@ -4712,6 +4713,31 @@ async def roulette_index(request):
         headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
     )
 
+_roulette_bot_avatar_cache = None
+
+async def roulette_bot_avatar(request):
+    global _roulette_bot_avatar_cache
+    if _roulette_bot_avatar_cache is None:
+        try:
+            me = await bot.get_me()
+            photos = await bot.get_user_profile_photos(me.id, limit=1)
+            if photos.total_count and photos.photos:
+                photo = photos.photos[0][-1]
+                telegram_file = await bot.get_file(photo.file_id)
+                buffer = io.BytesIO()
+                await bot.download_file(telegram_file.file_path, destination=buffer)
+                _roulette_bot_avatar_cache = buffer.getvalue()
+        except Exception:
+            logger.exception("Не удалось загрузить аватарку бота для рулетки")
+    if not _roulette_bot_avatar_cache:
+        raise web.HTTPNotFound()
+    return web.Response(
+        body=_roulette_bot_avatar_cache,
+        content_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
 async def roulette_asset(request):
     filename = request.match_info.get("filename", "")
     if filename not in {"app.js", "style.css"}:
@@ -4979,6 +5005,7 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/roulette/announce", roulette_api)
     app.router.add_post("/api/roulette/spin/{cells}", roulette_api)
     app.router.add_get("/roulette/assets/{filename}", roulette_asset)
+    app.router.add_get("/roulette/bot-avatar", roulette_bot_avatar)
     app.router.add_static("/roulette/assets/", ROULETTE_WEB_DIR, show_index=False)
     runner = web.AppRunner(app)
     await runner.setup()
