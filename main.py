@@ -419,6 +419,8 @@ def init_db():
             db.execute("ALTER TABLE roulette_attempts ADD COLUMN selected_cells TEXT")
         if "result_cell" not in roulette_columns:
             db.execute("ALTER TABLE roulette_attempts ADD COLUMN result_cell INTEGER")
+        if "announced" not in roulette_columns:
+            db.execute("ALTER TABLE roulette_attempts ADD COLUMN announced INTEGER NOT NULL DEFAULT 0")
 
 def format_stars(amount):
     return f"{int(amount):,}".replace(",", " ")
@@ -4762,6 +4764,38 @@ async def roulette_api(request):
     if security_blocked(uid):
         return web.json_response({"error": "Доступ к функциям бота временно ограничен."}, status=403)
 
+    if request.path.endswith("/announce") and request.method == "POST":
+        try:
+            body = await request.json()
+            attempt_id = int(body.get("attemptId", 0))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return web.json_response({"error": "Некорректный запрос."}, status=400)
+        if attempt_id <= 0:
+            return web.json_response({"error": "Не найдена попытка рулетки."}, status=400)
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT won,gift_key,gift_name FROM roulette_attempts "
+                "WHERE id=? AND user_id=? AND announced=0",
+                (attempt_id, uid),
+            ).fetchone()
+            if not row:
+                return web.json_response({"ok": True, "alreadyAnnounced": True})
+            won, gift_key, gift_name = row
+            rare_row = db.execute(
+                "SELECT rare FROM gifts WHERE gift_key=? LIMIT 1", (gift_key,)
+            ).fetchone() if gift_key else None
+            is_rare = bool(rare_row[0]) if rare_row else False
+            db.execute(
+                "UPDATE roulette_attempts SET announced=1 WHERE id=? AND user_id=? AND announced=0",
+                (attempt_id, uid),
+            )
+            db.commit()
+        await publish_roulette_result(
+            uid, user.get("first_name", "Игрок"), user.get("username"),
+            bool(won), gift_name, is_rare, gift_key
+        )
+        return web.json_response({"ok": True})
+
     if request.path.endswith("/state"):
         with connect_db() as db:
             row = db.execute("SELECT tickets FROM users WHERE user_id=?", (uid,)).fetchone()
@@ -4896,12 +4930,13 @@ async def roulette_api(request):
                 )
 
             created_at = utc_timestamp_string()
-            db.execute(
+            attempt_cursor = db.execute(
                 "INSERT INTO roulette_attempts(user_id,won,gift_key,gift_name,created_at,selected_cells,result_cell) "
                 "VALUES(?,?,?,?,?,?,?)",
                 (uid, int(won), gift_key, gift_name, created_at,
                  json.dumps(selected_cells), result_cell),
             )
+            attempt_id = attempt_cursor.lastrowid
             if won:
                 db.execute(
                     "INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",
@@ -4914,12 +4949,8 @@ async def roulette_api(request):
             else "Проигрыш в рулетке; билет потрачен",
             actor_id=uid,
         )
-        await publish_roulette_result(
-            uid, user.get("first_name", "Игрок"), user.get("username"),
-            bool(won), gift_name, is_rare, gift_key
-        )
-
         return web.json_response({
+            "attemptId": attempt_id,
             "won": bool(won),
             "giftKey": gift_key,
             "giftName": gift_name,
@@ -4945,6 +4976,7 @@ async def start_upgrader_web_server():
     app.router.add_get("/roulette-v7", roulette_index)
     app.router.add_get("/api/roulette/state", roulette_api)
     app.router.add_post("/api/roulette/spin", roulette_api)
+    app.router.add_post("/api/roulette/announce", roulette_api)
     app.router.add_post("/api/roulette/spin/{cells}", roulette_api)
     app.router.add_get("/roulette/assets/{filename}", roulette_asset)
     app.router.add_static("/roulette/assets/", ROULETTE_WEB_DIR, show_index=False)
