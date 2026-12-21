@@ -29,7 +29,7 @@ async function api(path, method = "GET", body = null) {
 function renderCells() {
   $("cells").innerHTML = Array.from({ length: 10 }, (_, index) => {
     const chosen = selected.includes(index);
-    return `<button class="cell ${chosen ? "chosen" : ""}" data-cell="${index}" ${confirmed || busy ? "disabled" : ""} aria-pressed="${chosen}">
+    return `<button class="cell ${chosen ? "chosen" : ""} ${index === 0 ? "pointer-home" : ""}" data-cell="${index}" ${confirmed || busy ? "disabled" : ""} aria-pressed="${chosen}">
       <span class="cell-pointer" aria-hidden="true">▼</span>
       <span class="cell-number">${String(index + 1).padStart(2, "0")}</span>
       <span class="cell-mark">${chosen ? "✓" : "＋"}</span>
