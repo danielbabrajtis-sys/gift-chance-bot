@@ -57,10 +57,10 @@ footer{text-align:center;color:#716481;font-size:10px;letter-spacing:1.5px;margi
 
 .wheel-center-fallback{font:900 19px system-ui,sans-serif;fill:#24152f}
 
-/* New enamel pointer: rounded jewel housing with a bold ruby arrow tip */
-.wheel-pointer{position:absolute;z-index:8;top:-19px;left:50%;transform:translateX(-50%);width:46px;height:62px;pointer-events:none;filter:drop-shadow(0 5px 5px #000b)}
-.wheel-pointer::before{content:"";position:absolute;left:5px;top:0;width:36px;height:36px;border-radius:12px 12px 17px 17px;background:linear-gradient(145deg,#fff7dc 0%,#d9b66d 24%,#78502d 100%);border:2px solid #fff0bd;box-shadow:inset 0 0 0 3px #8e632f,0 0 12px #f4c76d88}
-.wheel-pointer::after{content:"";position:absolute;left:12px;top:27px;width:22px;height:34px;background:linear-gradient(90deg,#8c142d 0%,#ff6476 48%,#a91d38 100%);clip-path:polygon(0 0,100% 0,50% 100%);border-bottom:2px solid #ffe4a0;filter:drop-shadow(0 0 4px #ff6878)}
+/* Simple bold downward arrow, clearly pointing at the selected wheel sector */
+.wheel-pointer{position:absolute;z-index:8;top:-36px;left:50%;transform:translateX(-50%);width:auto;height:auto;pointer-events:none;color:#ffd36e;font-family:Arial,sans-serif;font-size:43px;font-weight:900;line-height:1;text-shadow:0 2px 0 #7b431e,0 0 7px #ffc65b,0 3px 6px #000c}
+.wheel-pointer::before{content:none}
+.wheel-pointer::after{content:"↓";position:static;display:block;width:auto;height:auto;background:none;clip-path:none;border:0;filter:none}
 .prizes-panel{margin-top:18px;padding:17px;border:1px solid #ffffff18;border-radius:20px;background:linear-gradient(145deg,#1c142b,#120d1e)}
 .prize-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin-top:13px}
 .prize-item{min-width:0;display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 3px;border-radius:12px;background:#ffffff08;color:#f8e9c8}
