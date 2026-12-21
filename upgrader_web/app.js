@@ -8,6 +8,7 @@ let state = null;
 let selected = [];
 let confirmed = false;
 let busy = false;
+let quickSpin = false;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -29,6 +30,7 @@ function renderCells() {
   $("cells").innerHTML = Array.from({ length: 10 }, (_, index) => {
     const chosen = selected.includes(index);
     return `<button class="cell ${chosen ? "chosen" : ""}" data-cell="${index}" ${confirmed || busy ? "disabled" : ""} aria-pressed="${chosen}">
+      <span class="cell-pointer" aria-hidden="true">▼</span>
       <span class="cell-number">${String(index + 1).padStart(2, "0")}</span>
       <span class="cell-mark">${chosen ? "✓" : "＋"}</span>
       <span class="cell-label">${chosen ? "ЗЕЛЁНАЯ" : "КЛЕТКА"}</span>
@@ -57,6 +59,11 @@ function updateControls() {
 
   $("confirm").disabled = selected.length !== 2 || busy || confirmed;
   $("spin").disabled = !confirmed || busy || !state || state.tickets < 1;
+  $("quickSpin").classList.toggle("hidden", !confirmed);
+  $("quickSpin").classList.toggle("enabled", quickSpin);
+  $("quickSpin").disabled = busy;
+  $("quickSpin").setAttribute("aria-pressed", String(quickSpin));
+  $("quickSpin").textContent = quickSpin ? "⚡ БЫСТРОЕ ВРАЩЕНИЕ: ВКЛ" : "⚡ БЫСТРОЕ ВРАЩЕНИЕ: ВЫКЛ";
   $("tickets").textContent = state ? state.tickets : "—";
   $("referrals").textContent = state ? state.referrals : "—";
   $("chance").textContent = state ? `${Math.round(state.winChance * 100)}%` : "—";
@@ -64,21 +71,21 @@ function updateControls() {
   if (state && !state.enabled) $("disabledNotice").classList.remove("hidden");
 }
 
-async function animateToCell(target, won) {
+async function animateToCell(target, won, fast = false) {
   const cells = [...document.querySelectorAll(".cell")];
-  const start = cells.findIndex(cell => cell.classList.contains("active"));
-  const first = start < 0 ? 0 : start;
-  const steps = 22 + ((target - first + 10) % 10);
+  cells.forEach(cell => cell.classList.remove("active", "pointer-home", "landed", "win-cell", "lose-cell"));
+  const steps = 22 + target;
   for (let step = 0; step <= steps; step++) {
-    const index = (first + step) % 10;
+    const index = step % 10;
     cells.forEach(cell => cell.classList.remove("active"));
     cells[index]?.classList.add("active");
-    const delay = step < steps - 6 ? 55 : 75 + (step - (steps - 6)) * 55;
-    await sleep(delay);
+    const baseDelay = step < steps - 6 ? 55 : 75 + (step - (steps - 6)) * 55;
+    await sleep(fast ? Math.max(18, Math.round(baseDelay * 0.38)) : baseDelay);
   }
   cells.forEach(cell => cell.classList.remove("active"));
-  cells[target]?.classList.add("landed");
-  cells[target]?.classList.add(won ? "win-cell" : "lose-cell");
+  cells[target]?.classList.add("landed", won ? "win-cell" : "lose-cell");
+  // Стрелка после остановки всегда возвращается к стартовой клетке 01.
+  cells[0]?.classList.add("pointer-home");
 }
 
 async function load() {
@@ -103,6 +110,12 @@ $("confirm").addEventListener("click", () => {
   updateControls();
 });
 
+$("quickSpin").addEventListener("click", () => {
+  if (busy) return;
+  quickSpin = !quickSpin;
+  updateControls();
+});
+
 $("spin").addEventListener("click", async () => {
   if (!confirmed || busy || !state || state.tickets < 1) return;
   busy = true;
@@ -113,7 +126,13 @@ $("spin").addEventListener("click", async () => {
 
   try {
     const result = await api("/api/spin", "POST", { green_cells: selected });
-    await animateToCell(result.cell, result.won);
+    await animateToCell(result.cell, result.won, quickSpin);
+    // Публикуем результат в чате только после полного завершения анимации.
+    try {
+      await api("/api/announce", "POST", {});
+    } catch (announceError) {
+      console.warn("Не удалось опубликовать результат рулетки:", announceError);
+    }
     state.tickets = result.tickets;
     state.referrals = result.referrals;
     state.activeReferrals = result.activeReferrals;
