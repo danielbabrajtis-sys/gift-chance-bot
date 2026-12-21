@@ -3156,7 +3156,7 @@ async def upgrader_api(request):
             ).rowcount
             if not changed:
                 return web.json_response({"announced": False, "message": "Результат уже опубликован."})
-            gift_row = db.execute("SELECT gift_name,rare FROM gifts WHERE gift_key=?", (gift_key,)).fetchone() if gift_key else None
+            gift_row = db.execute("SELECT name,rare FROM gifts WHERE gift_key=?", (gift_key,)).fetchone() if gift_key else None
             username_row = db.execute("SELECT username FROM users WHERE user_id=?", (uid,)).fetchone()
         gift_name = gift_row[0] if gift_row else None
         is_rare = bool(gift_row[1]) if gift_row else False
