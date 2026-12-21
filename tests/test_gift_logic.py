@@ -298,7 +298,8 @@ class GiftLogicTests(unittest.TestCase):
             path = "/api/announce"
             headers = {"X-Telegram-Init-Data": "valid"}
 
-        asyncio.run(main.upgrader_api(AnnounceRequest()))
+        with patch.object(main, "publish_roulette_result", publisher):
+            asyncio.run(main.upgrader_api(AnnounceRequest()))
         publisher.assert_awaited_once()
         with main.connect_db() as db:
             self.assertEqual(
