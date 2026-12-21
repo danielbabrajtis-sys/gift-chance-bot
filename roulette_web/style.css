@@ -49,3 +49,7 @@ footer{text-align:center;color:#716481;font-size:10px;letter-spacing:1.5px;margi
 .wheel-pointer{position:absolute;z-index:3;top:-2px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:15px solid transparent;border-right:15px solid transparent;border-top:0;border-bottom:31px solid #ffe29a;filter:drop-shadow(0 3px 4px #0009)}
 .gift-switch-note{color:#e7c982;font-weight:800;margin:8px 0 0}
 @media(max-width:360px){.wheel-stage{width:min(100%,300px)}}
+
+.quick-spin-button{width:100%;margin-top:8px;padding:11px 14px;border:1px solid #8a70aa;border-radius:12px;background:#ffffff08;color:#d9c9ee;font-size:12px;font-weight:850;letter-spacing:.3px}
+.quick-spin-button.quick-on{border-color:#f3c86a;background:#f3c86a1c;color:#ffe6a1}
+.wheel-sector text{transform-box:view-box;transition:transform 5.2s cubic-bezier(.10,.72,.08,1)}
