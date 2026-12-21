@@ -52,10 +52,12 @@ function renderWheel() {
       <circle cx="${polar(125,-90+index*36).x.toFixed(2)}" cy="${polar(125,-90+index*36).y.toFixed(2)}" r="3.5" fill="#ffe5a0"/>
     </g>`;
   }).join("");
-  rotor.innerHTML = `<svg viewBox="0 0 320 320" role="group" aria-label="Рулетка из десяти секторов">${sectors}
+  rotor.innerHTML = `<svg viewBox="0 0 320 320" role="group" aria-label="Рулетка из десяти секторов">
+    <defs><clipPath id="botAvatarClip"><circle cx="160" cy="160" r="22"/></clipPath></defs>${sectors}
     <circle cx="160" cy="160" r="35" fill="#171027" stroke="#f4d58c" stroke-width="5"/>
     <circle cx="160" cy="160" r="25" fill="#d9a64e"/>
-    <text x="160" y="165" text-anchor="middle" class="wheel-center-text">GC</text>
+    <text x="160" y="166" text-anchor="middle" class="wheel-center-fallback">🎁</text>
+    <image href="/roulette/bot-avatar" x="138" y="138" width="44" height="44" preserveAspectRatio="xMidYMid slice" clip-path="url(#botAvatarClip)"/>
   </svg>`;
   rotor.querySelectorAll(".wheel-sector").forEach(sector => {
     sector.addEventListener("click", () => {
@@ -116,18 +118,23 @@ async function animateToCell(target, fast = false) {
   rotor.querySelectorAll(".wheel-sector text").forEach(label => {
     const x = Number(label.getAttribute("x"));
     const y = Number(label.getAttribute("y"));
-    label.style.transformBox = "view-box";
-    label.style.transformOrigin = `${x}px ${y}px`;
-    label.style.transition = `transform ${duration}ms ${easing}`;
-    label.style.transform = `rotate(${-wheelRotation}deg)`;
+    label.setAttribute("transform", `rotate(${-wheelRotation} ${x} ${y})`);
   });
   rotor.style.transition = `transform ${duration}ms ${easing}`;
   rotor.style.transform = `rotate(${wheelRotation}deg)`;
   await sleep(duration + 150);
-  rotor.style.transition = "none";
   rotor.querySelectorAll(".wheel-sector").forEach((sector, index) => {
     sector.classList.toggle("landed", index === target);
   });
+
+  // Return the wheel to its exact starting angle after showing the result.
+  rotor.style.transition = "transform 700ms cubic-bezier(.22,.75,.2,1)";
+  rotor.style.transform = "rotate(0deg)";
+  await sleep(750);
+  wheelRotation = 0;
+  rotor.style.transition = "none";
+  rotor.style.transform = "rotate(0deg)";
+  renderWheel();
 }
 
 function showResult(data) {
