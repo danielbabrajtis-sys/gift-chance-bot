@@ -3210,6 +3210,7 @@ async def start_upgrader_web_server():
     app.router.add_get("/", upgrader_index)
     app.router.add_get("/api/state", upgrader_api)
     app.router.add_post("/api/spin", upgrader_api)
+    app.router.add_post("/api/announce", upgrader_api)
     app.router.add_static("/", UPGRADER_WEB_DIR, show_index=False)
     runner = web.AppRunner(app)
     await runner.setup()
