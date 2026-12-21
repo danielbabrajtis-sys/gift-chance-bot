@@ -46,10 +46,13 @@ footer{text-align:center;color:#716481;font-size:10px;letter-spacing:1.5px;margi
 .wheel-sector.landed path{stroke:#fff;stroke-width:7;filter:drop-shadow(0 0 8px #fff)}
 .wheel-sector:not(.chosen):hover path{filter:brightness(1.25)}
 .wheel-center-text{font:1000 17px Inter,system-ui,sans-serif;fill:#24152f}
-.wheel-pointer{position:absolute;z-index:3;top:-2px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:15px solid transparent;border-right:15px solid transparent;border-top:0;border-bottom:31px solid #ffe29a;filter:drop-shadow(0 3px 4px #0009)}
+.wheel-pointer{position:absolute;z-index:5;top:-8px;left:50%;transform:translateX(-50%);width:38px;height:46px;background:linear-gradient(110deg,#fff1b8 0%,#f2bd52 42%,#b96b20 100%);clip-path:polygon(0 0,100% 0,50% 100%);filter:drop-shadow(0 4px 3px #000) drop-shadow(0 0 7px #f4c76d);pointer-events:none}
+.wheel-pointer::before{content:"";position:absolute;left:50%;top:3px;transform:translateX(-50%);width:8px;height:8px;border-radius:50%;background:#fff8dc;box-shadow:0 0 7px #fff}
 .gift-switch-note{color:#e7c982;font-weight:800;margin:8px 0 0}
 @media(max-width:360px){.wheel-stage{width:min(100%,300px)}}
 
 .quick-spin-button{width:100%;margin-top:8px;padding:11px 14px;border:1px solid #8a70aa;border-radius:12px;background:#ffffff08;color:#d9c9ee;font-size:12px;font-weight:850;letter-spacing:.3px}
 .quick-spin-button.quick-on{border-color:#f3c86a;background:#f3c86a1c;color:#ffe6a1}
 .wheel-sector text{transform-box:view-box;transition:transform 5.2s cubic-bezier(.10,.72,.08,1)}
+
+.wheel-center-fallback{font:900 19px system-ui,sans-serif;fill:#24152f}
