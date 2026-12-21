@@ -3144,12 +3144,12 @@ async def upgrader_api(request):
     if request.path.endswith("/announce"):
         with connect_db() as db:
             row = db.execute(
-                "SELECT id,won,gift_key,first_name FROM roulette_attempts WHERE user_id=? AND announced=0 ORDER BY id DESC LIMIT 1",
+                "SELECT id,won,gift_key,first_name,announced FROM roulette_attempts WHERE user_id=? ORDER BY id DESC LIMIT 1",
                 (uid,),
             ).fetchone()
-            if not row:
+            if not row or row[4]:
                 return web.json_response({"announced": False, "message": "Результат уже опубликован."})
-            attempt_id, won, gift_key, first_name = row
+            attempt_id, won, gift_key, first_name, _announced = row
             changed = db.execute(
                 "UPDATE roulette_attempts SET announced=1 WHERE id=? AND announced=0",
                 (attempt_id,),
