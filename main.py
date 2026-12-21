@@ -1127,7 +1127,7 @@ async def answer_with_result_image(message: Message, image_name: str, caption: s
 # =========================
 # ПОПЫТКА / ПОДАРОК
 # =========================
-@router.message(Command("gift", "roulette"))
+@router.message(Command("gift", "roulette", "nftroulette"))
 async def gift_command(message: Message):
     user = message.from_user
     register_user(user.id, user.username)
@@ -3308,6 +3308,7 @@ async def main():
             BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="roulette", description="Открыть ABUM Рулетку"),
+            BotCommand(command="nftroulette", description="Рулетка с шансом на NFT"),
             BotCommand(command="upgrader", description="ABUM Рулетка"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
