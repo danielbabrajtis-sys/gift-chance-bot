@@ -2306,6 +2306,149 @@ async def event_x2_command(message: Message):
     log_action(f"Запущено событие X2 билетов на {parts[1]} ч.",actor_id=message.from_user.id)
     await message.answer(f"✅ Событие X2 билетов включено до {escape(end)} UTC.")
 
+WEEKLY_INVITE_PRIZES = [
+    ("nft", "✨ NFT"),
+    ("diamond", "💎 Алмаз"),
+    ("cake", "🎂 Торт"),
+    ("rose", "🌹 Роза"),
+    ("teddy", "🧸 Мишка"),
+]
+
+
+def weekly_invite_period():
+    with connect_db() as db:
+        rows = dict(db.execute(
+            "SELECT key,value FROM settings WHERE key IN "
+            "('weekly_invites_status','weekly_invites_start','weekly_invites_end')"
+        ).fetchall())
+    return rows
+
+
+def weekly_invite_leaders(start_at, limit=10):
+    with connect_db() as db:
+        rows = db.execute(
+            "SELECT r.inviter_id, COALESCE(u.username,''), COUNT(*) AS invited "
+            "FROM referrals r LEFT JOIN users u ON u.user_id=r.inviter_id "
+            "WHERE r.joined_at >= ? GROUP BY r.inviter_id "
+            "ORDER BY invited DESC, MIN(r.joined_at) ASC LIMIT ?",
+            (start_at, limit),
+        ).fetchall()
+    return rows
+
+
+def weekly_invite_board_text():
+    period = weekly_invite_period()
+    if period.get("weekly_invites_status") != "active":
+        return "🏆 <b>Еженедельный рейтинг приглашений сейчас не запущен.</b>\n\nСледи за объявлениями — скоро старт!"
+    leaders = weekly_invite_leaders(period.get("weekly_invites_start", ""), 10)
+    end_at = parse_referral_timestamp(period.get("weekly_invites_end", ""))
+    end_text = end_at.astimezone(VILNIUS_TZ).strftime("%d.%m.%Y %H:%M") if end_at else "—"
+    lines = ["🏆 <b>ЕЖЕНЕДЕЛЬНЫЙ РЕЙТИНГ ПРИГЛАШЕНИЙ</b>",
+             f"⏳ Завершение: <b>{end_text} (Вильнюс)</b>", "",
+             "Приглашай новых участников по своей ссылке /invite и поднимайся в топ!"]
+    if leaders:
+        for place, (user_id, username, invited) in enumerate(leaders, 1):
+            label = f"@{escape(username)}" if username else f'<a href="tg://user?id={user_id}">Участник</a>'
+            prize = f" — {WEEKLY_INVITE_PRIZES[place-1][1]}" if place <= len(WEEKLY_INVITE_PRIZES) else ""
+            lines.append(f"{place}. {label} — <b>{invited}</b> приглаш. {prize}")
+    else:
+        lines.append("\nПока никто не набрал приглашений. Стань первым!")
+    lines.extend(["", "🎁 <b>Призы:</b>",
+                  "🥇 1 место — ✨ NFT",
+                  "🥈 2 место — 💎 Алмаз",
+                  "🥉 3 место — 🎂 Торт",
+                  "4 место — 🌹 Роза",
+                  "5 место — 🧸 Мишка",
+                  "", "Награждаются пять лучших участников. Учитываются только новые вступления в канал по личной ссылке."])
+    return "\n".join(lines)
+
+
+@router.message(Command("weekly_invites"))
+async def weekly_invites_command(message: Message):
+    await message.answer(weekly_invite_board_text(), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
+
+@router.message(Command("weekly_invites_start"))
+async def weekly_invites_start_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Запустить рейтинг могут только администраторы.")
+        return
+    now = datetime.now(timezone.utc)
+    end = now + timedelta(days=7)
+    with connect_db() as db:
+        current = db.execute(
+            "SELECT value FROM settings WHERE key='weekly_invites_status'"
+        ).fetchone()
+        if current and current[0] == "active":
+            await message.answer("⚠️ Еженедельный рейтинг уже запущен. Посмотреть: /weekly_invites")
+            return
+        values = {
+            "weekly_invites_status": "active",
+            "weekly_invites_start": utc_timestamp_string(now),
+            "weekly_invites_end": utc_timestamp_string(end),
+        }
+        for key, value in values.items():
+            db.execute(
+                "INSERT INTO settings(key,value) VALUES(?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+    log_action("Запущен еженедельный рейтинг приглашений на 7 дней", actor_id=message.from_user.id)
+    await message.answer(
+        "🚀 <b>ЕЖЕНЕДЕЛЬНЫЙ РЕЙТИНГ ЗАПУЩЕН!</b>\n\n"
+        "У тебя есть 7 дней, чтобы попасть в топ приглашений!\n"
+        "1 место — ✨ NFT\n2 место — 💎 Алмаз\n3 место — 🎂 Торт\n"
+        "4 место — 🌹 Роза\n5 место — 🧸 Мишка\n\n"
+        "Твоя ссылка: /invite\nТекущий рейтинг: /weekly_invites",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def finish_weekly_invites():
+    period = weekly_invite_period()
+    if period.get("weekly_invites_status") != "active":
+        return False
+    leaders = weekly_invite_leaders(period.get("weekly_invites_start", ""), 5)
+    with connect_db() as db:
+        # Mark finished before sending messages, preventing duplicate rewards after restart.
+        db.execute(
+            "UPDATE settings SET value='finished' WHERE key='weekly_invites_status' AND value='active'"
+        )
+        for place, (user_id, username, invited) in enumerate(leaders, 1):
+            gift_key, gift_name = WEEKLY_INVITE_PRIZES[place-1]
+            db.execute(
+                "INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",
+                (user_id, gift_key, f"Еженедельный рейтинг — {gift_name}"),
+            )
+    lines = ["🏆 <b>ИТОГИ ЕЖЕНЕДЕЛЬНОГО РЕЙТИНГА</b>", ""]
+    if not leaders:
+        lines.append("На этой неделе приглашений не было.")
+    for place, (user_id, username, invited) in enumerate(leaders, 1):
+        gift_name = WEEKLY_INVITE_PRIZES[place-1][1]
+        label = f"@{escape(username)}" if username else f'<a href="tg://user?id={user_id}">Участник</a>'
+        lines.append(f"{place}. {label} — {invited} приглаш. · {gift_name}")
+    lines.extend(["", "🎁 Победители записаны в журнал выигрышей. Администратор выдаст призы вручную."])
+    try:
+        chat_id = await resolve_discussion_group_chat_id()
+        if chat_id:
+            await bot.send_message(chat_id, "\n".join(lines), parse_mode=ParseMode.HTML)
+    except Exception:
+        logger.exception("Не удалось опубликовать итоги еженедельного рейтинга")
+    return True
+
+
+async def weekly_invites_scheduler():
+    while True:
+        try:
+            period = weekly_invite_period()
+            end_at = parse_referral_timestamp(period.get("weekly_invites_end", ""))
+            if period.get("weekly_invites_status") == "active" and end_at and datetime.now(timezone.utc) >= end_at:
+                await finish_weekly_invites()
+        except Exception:
+            logger.exception("Ошибка еженедельного рейтинга приглашений")
+        await asyncio.sleep(30)
+
+
 @router.message(Command("stats"))
 async def stats_command(message: Message):
     user_id = message.from_user.id
@@ -5082,6 +5225,7 @@ async def main():
             BotCommand(command="start", description="Инструкция и правила"),
             BotCommand(command="profile", description="Мой профиль и статистика"),
             BotCommand(command="invite", description="Личная ссылка и билеты"),
+            BotCommand(command="weekly_invites", description="Еженедельный рейтинг приглашений"),
             BotCommand(command="gift", description="Рулетка за билет"),
             BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
@@ -5117,6 +5261,7 @@ async def main():
             BotCommand(command="sendd_gift10000", description="Рулетка 5 000–10 000 звёзд"),
             BotCommand(command="stars_paid", description="Отметить звёзды как выданные"),
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
+            BotCommand(command="weekly_invites_start", description="Запустить рейтинг приглашений на 7 дней"),
             BotCommand(command="random_interval", description="Интервал случайных подарков"),
             BotCommand(command="contest", description="Создать конкурс по фото"),
             BotCommand(command="contests", description="Список конкурсов"),
@@ -5151,6 +5296,7 @@ async def main():
     web_runner = await start_upgrader_web_server()
     weekend_task = asyncio.create_task(weekend_x2_scheduler())
     contest_task = asyncio.create_task(contest_scheduler())
+    weekly_invites_task = asyncio.create_task(weekly_invites_scheduler())
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
@@ -5162,6 +5308,11 @@ async def main():
         contest_task.cancel()
         try:
             await contest_task
+        except asyncio.CancelledError:
+            pass
+        weekly_invites_task.cancel()
+        try:
+            await weekly_invites_task
         except asyncio.CancelledError:
             pass
         await web_runner.cleanup()
