@@ -265,6 +265,7 @@ def init_db():
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('bot_balance_stars', '88536')")
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('gift_drops_enabled', '1')")
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('roulette_enabled', '1')")
+        db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('referrals_enabled', '0')")
         # Применяем обновлённые базовые веса /gift один раз; дальше их можно менять через /setweight.
         defaults_applied = db.execute(
             "SELECT value FROM settings WHERE key = 'gift_weights_v3_applied'"
@@ -574,6 +575,12 @@ def gifts_enabled():
     with connect_db() as db:
         row = db.execute("SELECT value FROM settings WHERE key = 'gift_drops_enabled'").fetchone()
     return row is None or row[0] == '1'
+
+
+def referrals_enabled():
+    with connect_db() as db:
+        row = db.execute("SELECT value FROM settings WHERE key = 'referrals_enabled'").fetchone()
+    return row is not None and row[0] == '1'
 
 
 def set_gifts_enabled(enabled, actor_id=None):
@@ -1843,10 +1850,45 @@ async def start_command(message: Message):
 
 
 # =========================
+# УПРАВЛЕНИЕ РЕФЕРАЛЬНЫМИ ПРИГЛАШЕНИЯМИ
+# =========================
+@router.message(Command("invite_off"))
+async def invite_off_command(message: Message):
+    if not message.from_user or not is_owner(message.from_user.id):
+        await message.answer("⛔ Команда доступна только владельцу бота.")
+        return
+    with connect_db() as db:
+        db.execute("UPDATE settings SET value='0' WHERE key='referrals_enabled'")
+        rows = db.execute("SELECT link FROM invite_link_history UNION SELECT link FROM invite_links").fetchall()
+    revoked = failed = 0
+    for (link,) in rows:
+        try:
+            await bot.revoke_chat_invite_link(chat_id=CHANNEL_ID, invite_link=link)
+            revoked += 1
+        except Exception:
+            failed += 1
+            logger.exception("Не удалось отозвать реферальную ссылку")
+    await message.answer(f"⛔ <b>Приглашения отключены.</b>\nКоманда /invite заблокирована, начисление билетов остановлено.\nОтозвано ссылок: {revoked}; ошибок: {failed}.", parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("invite_on"))
+async def invite_on_command(message: Message):
+    if not message.from_user or not is_owner(message.from_user.id):
+        await message.answer("⛔ Команда доступна только владельцу бота.")
+        return
+    with connect_db() as db:
+        db.execute("UPDATE settings SET value='1' WHERE key='referrals_enabled'")
+    await message.answer("✅ Приглашения снова включены. Команда /invite работает.")
+
+
+# =========================
 # ЛИЧНАЯ ССЫЛКА
 # =========================
 @router.message(Command("invite"))
 async def invite_command(message: Message):
+    if not referrals_enabled():
+        await message.answer("⛔ Приглашения временно отключены администрацией. Попробуй позже.")
+        return
     user = message.from_user
     register_user(user.id, user.username)
     if await security_block_notice(message):
@@ -1962,6 +2004,8 @@ async def remember_group_when_bot_added(event):
 @router.chat_member()
 async def track_referral(event: ChatMemberUpdated):
     """Единая точка обработки вступлений: Telegram передаёт chat_member только одному обработчику."""
+    if not referrals_enabled():
+        return
     if is_active_member(event.old_chat_member) or not is_active_member(event.new_chat_member):
         return
     joined = event.new_chat_member.user
@@ -5290,6 +5334,8 @@ async def main():
         ]
         await bot.set_my_commands(public_commands)
         admin_commands = public_commands + [
+            BotCommand(command="invite_on", description="Включить приглашения"),
+            BotCommand(command="invite_off", description="Отключить приглашения и отозвать ссылки"),
             BotCommand(command="admin", description="Панель управления"),
             BotCommand(command="admins", description="Команды управления и события"),
             BotCommand(command="cases", description="Список обращений"),
