@@ -264,6 +264,7 @@ def init_db():
         # Отдельный баланс самого бота. Значение задаётся только при первом запуске.
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('bot_balance_stars', '88536')")
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('gift_drops_enabled', '1')")
+        db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('roulette_enabled', '1')")
         # Применяем обновлённые базовые веса /gift один раз; дальше их можно менять через /setweight.
         defaults_applied = db.execute(
             "SELECT value FROM settings WHERE key = 'gift_weights_v3_applied'"
@@ -4323,6 +4324,34 @@ async def random_drop_claim_callback(query: CallbackQuery):
 
 
 
+@router.message(Command("roulette_on"))
+async def roulette_on_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO settings(key,value) VALUES('roulette_enabled','1') "
+            "ON CONFLICT(key) DO UPDATE SET value='1'"
+        )
+    log_action("Рулетка включена", actor_id=message.from_user.id)
+    await message.answer("✅ Рулетка снова включена. Игроки могут прокручивать её.")
+
+
+@router.message(Command("roulette_off"))
+async def roulette_off_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO settings(key,value) VALUES('roulette_enabled','0') "
+            "ON CONFLICT(key) DO UPDATE SET value='0'"
+        )
+    log_action("Рулетка выключена", actor_id=message.from_user.id)
+    await message.answer("⛔ Рулетка отключена. Билеты за прокрутки не списываются.")
+
+
 # =========================
 # БАЛАНС САМОГО БОТА
 # =========================
@@ -4989,6 +5018,10 @@ async def roulette_api(request):
                 "SELECT value FROM settings WHERE key='gift_drops_enabled'"
             ).fetchone()
             gift_drops_enabled = gift_switch is None or gift_switch[0] == '1'
+            roulette_switch = db.execute(
+                "SELECT value FROM settings WHERE key='roulette_enabled'"
+            ).fetchone()
+            roulette_enabled = roulette_switch is None or roulette_switch[0] == '1'
         history = [
             {"won": bool(won), "giftName": gift_name or "Ничего", "date": created_at,
              "cell": result_cell}
@@ -4998,6 +5031,7 @@ async def roulette_api(request):
             "tickets": tickets,
             "winChance": int(GIFT_PROBABILITY * 100),
             "giftsEnabled": gift_drops_enabled,
+            "rouletteEnabled": roulette_enabled,
             "history": history,
             "gifts": [{"key": key, "name": name, "rare": bool(rare)} for key, name, weight, rare in gifts],
         })
@@ -5043,6 +5077,16 @@ async def roulette_api(request):
         selected = None
         with connect_db() as db:
             db.execute("BEGIN IMMEDIATE")
+            roulette_switch = db.execute(
+                "SELECT value FROM settings WHERE key='roulette_enabled'"
+            ).fetchone()
+            roulette_enabled = roulette_switch is None or roulette_switch[0] == '1'
+            if not roulette_enabled:
+                db.rollback()
+                return web.json_response(
+                    {"error": "Рулетка временно отключена администрацией. Попробуй позже."},
+                    status=403,
+                )
             cursor = db.execute(
                 "UPDATE users SET tickets=tickets-1 WHERE user_id=? AND tickets>0",
                 (uid,),
@@ -5261,6 +5305,8 @@ async def main():
             BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
             BotCommand(command="gift_win", description="Назначить NFT за активность"),
             BotCommand(command="nftroulette", description="NFT в следующей прокрутке /gift"),
+            BotCommand(command="roulette_on", description="Включить рулетку"),
+            BotCommand(command="roulette_off", description="Выключить рулетку"),
             BotCommand(command="set_nft_image", description="Установить картинку NFT"),
             BotCommand(command="send_gifts", description="Шуточный выигрыш ничего"),
             BotCommand(command="send_giftss", description="Шуточный выигрыш 1 звезды"),
