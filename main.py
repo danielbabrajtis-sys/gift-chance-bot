@@ -1043,7 +1043,9 @@ async def contest_countdown(contest_id):
 
         publish_at = datetime.fromisoformat(row[0])
         remaining = max(0.0, (publish_at - datetime.now(timezone.utc)).total_seconds())
-        seconds_left = max(0, int(remaining + 0.999))
+        # Даже при публикации «сейчас» показываем полный 10-секундный отсчёт.
+        # Для запланированного конкурса отсчёт начинается за 10 секунд до времени публикации.
+        seconds_left = max(10, int(remaining + 0.999))
 
         if seconds_left:
             announcement = await bot.send_message(
@@ -1612,45 +1614,39 @@ async def contest_register_participant(contest_id, user, proof_file_id=None):
 
 
 def create_contest_shape_captcha():
-    """Generate a visual shape-counting captcha."""
-    image = Image.new("RGB", (640, 480), "#f7f8fc")
+    """Generate a very simple captcha with exactly three or four squares."""
+    image = Image.new("RGB", (640, 420), "#f7f8fc")
     draw = ImageDraw.Draw(image)
     try:
-        title_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 25)
-        small_font = ImageFont.truetype("DejaVuSans.ttf", 16)
+        title_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 30)
+        small_font = ImageFont.truetype("DejaVuSans.ttf", 22)
     except OSError:
         title_font = ImageFont.load_default()
         small_font = ImageFont.load_default()
-    shape_key, shape_label = random.choice([
-        ("circle", "кругов"), ("triangle", "треугольников"), ("square", "квадратов")
-    ])
-    correct = random.randint(4, 8)
-    cells = [(x, y) for y in range(4) for x in range(4)]
-    random.shuffle(cells)
-    other_shapes = [s for s in ("circle", "triangle", "square") if s != shape_key]
-    shapes = [shape_key] * correct + [random.choice(other_shapes) for _ in range(16 - correct)]
-    random.shuffle(shapes)
-    draw.rounded_rectangle((14, 14, 626, 466), radius=22, fill="white", outline="#d9deea", width=3)
-    draw.text((32, 27), "ПРОВЕРКА УЧАСТИЯ", fill="#20283a", font=title_font)
-    draw.text((34, 64), f"Посчитай: сколько {shape_label}?", fill="#596579", font=small_font)
-    palette = ["#3978d6", "#e05b55", "#28a879", "#a05acb", "#e39a32", "#278e9b"]
-    for (col, row), shape in zip(cells, shapes):
-        cx, cy = 92 + col * 152, 145 + row * 76
-        size, color = random.randint(19, 25), random.choice(palette)
-        if shape == "circle":
-            draw.ellipse((cx-size, cy-size, cx+size, cy+size), fill=color, outline="#263247", width=2)
-        elif shape == "square":
-            draw.rounded_rectangle((cx-size, cy-size, cx+size, cy+size), radius=4, fill=color, outline="#263247", width=2)
-        else:
-            points = [(cx, cy-size-3), (cx-size-3, cy+size), (cx+size+3, cy+size)]
-            draw.polygon(points, fill=color, outline="#263247")
-            draw.line(points + [points[0]], fill="#263247", width=2)
-    draw.text((34, 430), "Выбери количество кнопкой под изображением", fill="#7a8496", font=small_font)
+
+    correct = random.choice([3, 4])
+    draw.rounded_rectangle((14, 14, 626, 406), radius=24, fill="white", outline="#d9deea", width=3)
+    draw.text((34, 30), "ПРОВЕРКА УЧАСТИЯ", fill="#20283a", font=title_font)
+    draw.text((36, 82), "Сколько квадратов на картинке?", fill="#596579", font=small_font)
+
+    positions = [(190, 205), (450, 205), (190, 330), (450, 330)]
+    random.shuffle(positions)
+    palette = ["#3978d6", "#e05b55", "#28a879", "#a05acb"]
+    for index, (cx, cy) in enumerate(positions[:correct]):
+        size = random.randint(34, 42)
+        color = random.choice(palette)
+        draw.rectangle(
+            (cx - size, cy - size, cx + size, cy + size),
+            fill=color,
+            outline="#263247",
+            width=4,
+        )
+
+    draw.text((36, 365), "Выбери правильное количество", fill="#7a8496", font=small_font)
     output = io.BytesIO()
     image.save(output, format="PNG")
     output.seek(0)
-    return output, correct, shape_label
-
+    return output, correct, "квадратов"
 
 @router.callback_query(lambda q: q.data and q.data.startswith("contest_captcha:"))
 async def contest_captcha_callback(query: CallbackQuery):
@@ -1741,12 +1737,7 @@ async def contest_join_callback(query: CallbackQuery):
 
     if bool(row[5]):
         captcha_image, correct, shape_label = create_contest_shape_captcha()
-        options = {correct}
-        while len(options) < 4:
-            candidate = correct + random.choice([-3, -2, -1, 1, 2, 3])
-            if 1 <= candidate <= 12:
-                options.add(candidate)
-        options = list(options)
+        options = [3, 4]
         random.shuffle(options)
         expires = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
         with connect_db() as db:
