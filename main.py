@@ -1069,7 +1069,7 @@ async def contest_draw(contest_id, reason="Итоги конкурса"):
             return
         db.execute("UPDATE contests SET status='drawing' WHERE id=? AND status='open'", (contest_id,))
         db.commit()
-        channels = json.loads(row[0] or "[]")
+        channels = json.loads(row[0] or "[]") if contest_setting("contest_subscription_enabled", "1") else []
         claim_minutes = int(row[1] or 10)
         guaranteed = (row[2] or "").lstrip("@").lower()
         history = json.loads(row[3] or "[]")
@@ -1558,16 +1558,7 @@ async def contest_proof_photo_handler(message: Message):
         f"✅ Скриншот принят! Ты " + ("попал в список ожидания проверки подписки на 5 минут." if delayed else "участвуешь в конкурсе!") +
         f"\n👥 Сейчас участников: {count}."
     )
-    if target and target[1]:
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text=f"🎉 Участвовать · {count}", callback_data=f"contest_join:{cid}")
-        ]])
-        try:
-            await bot.edit_message_reply_markup(chat_id=CHANNEL_ID,message_id=target[1],reply_markup=keyboard)
-        except Exception:
-            logger.exception("Не удалось обновить счётчик конкурса #%s",cid)
-    if target and target[0] and count >= target[0]:
-        asyncio.create_task(contest_draw(cid, "Набрано нужное количество участников"))
+
 
 
 @router.callback_query(lambda q: q.data and q.data.startswith("contest_claim:"))
@@ -1663,11 +1654,6 @@ async def contest_scheduler():
                     pass
                 if ok and target_count and count >= target_count:
                     asyncio.create_task(contest_draw(cid, "Набрано нужное количество участников"))
-            for cid, uid, channels_raw, target_count, post_message_id in rechecks:
-                # The queue row is removed above or rescheduled on API failure.
-                pass
-            for cid, uid, channels_raw, target_count, post_message_id in rechecks:
-                pass
             for (cid,) in open_due:
                 await contest_draw(cid, "Наступило время итогов")
             for cid, winner_id, history_raw in expired:
