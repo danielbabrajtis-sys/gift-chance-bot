@@ -1652,6 +1652,14 @@ async def contest_scheduler():
                     )
                 except Exception:
                     pass
+                if post_message_id:
+                    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text=f"🎉 Участвовать · {count}", callback_data=f"contest_join:{cid}")
+                    ]])
+                    try:
+                        await bot.edit_message_reply_markup(chat_id=CHANNEL_ID,message_id=post_message_id,reply_markup=keyboard)
+                    except Exception:
+                        logger.exception("Не удалось обновить счётчик конкурса #%s после проверки подписки",cid)
                 if ok and target_count and count >= target_count:
                     asyncio.create_task(contest_draw(cid, "Набрано нужное количество участников"))
             for (cid,) in open_due:
@@ -5524,6 +5532,13 @@ async def main():
             BotCommand(command="contest_reroll", description="Перевыбрать победителя"),
             BotCommand(command="contest_finish", description="Завершить конкурс сейчас"),
             BotCommand(command="contest_check", description="Посмотреть скриншот участника"),
+            BotCommand(command="contest_settings", description="Настройки конкурсов"),
+            BotCommand(command="contest_sub_on", description="Включить обязательную подписку"),
+            BotCommand(command="contest_sub_off", description="Выключить обязательную подписку"),
+            BotCommand(command="contest_captcha_on", description="Включить капчу"),
+            BotCommand(command="contest_captcha_off", description="Выключить капчу"),
+            BotCommand(command="contest_recheck5_on", description="Проверять подписку через 5 минут"),
+            BotCommand(command="contest_recheck5_off", description="Отключить проверку через 5 минут"),
         ]
         for manager_id in {ADMIN_ID, OWNER_ID}:
             try:
