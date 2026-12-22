@@ -148,6 +148,16 @@ def init_db():
             )
         """)
         db.execute("""
+            CREATE TABLE IF NOT EXISTS weekly_invite_adjustments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inviter_id INTEGER NOT NULL,
+                period_start TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                actor_id INTEGER,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        db.execute("""
             CREATE TABLE IF NOT EXISTS gifts (
                 gift_key TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -1897,7 +1907,9 @@ async def invite_command(message: Message):
     # приглашения по ранее отправленным ссылкам тоже должны засчитываться.
     try:
         invite = await bot.create_chat_invite_link(
-            chat_id=CHANNEL_ID, name=f"ref-{user.id}", creates_join_request=False
+            chat_id=CHANNEL_ID,
+            name=f"ref-{user.id}",
+            creates_join_request=True,
         )
     except Exception:
         logger.exception("Не удалось создать личную ссылку приглашения для %s", user.id)
@@ -2372,11 +2384,15 @@ def weekly_invite_period():
 def weekly_invite_leaders(start_at, limit=10):
     with connect_db() as db:
         rows = db.execute(
-            "SELECT r.inviter_id, COALESCE(u.username,''), COUNT(*) AS invited "
+            "SELECT r.inviter_id, COALESCE(u.username,''), "
+            "MAX(0, COUNT(*) - COALESCE(MAX(a.amount), 0)) AS invited "
             "FROM referrals r LEFT JOIN users u ON u.user_id=r.inviter_id "
+            "LEFT JOIN weekly_invite_adjustments a "
+            "ON a.inviter_id=r.inviter_id AND a.period_start=? "
             "WHERE r.joined_at >= ? GROUP BY r.inviter_id "
+            "HAVING MAX(0, COUNT(*) - COALESCE(MAX(a.amount), 0)) > 0 "
             "ORDER BY invited DESC, MIN(r.joined_at) ASC LIMIT ?",
-            (start_at, limit),
+            (start_at, start_at, limit),
         ).fetchall()
     return rows
 
@@ -2406,6 +2422,66 @@ def weekly_invite_board_text():
                   "5 место — 🧸 Мишка",
                   "", "Награждаются пять лучших участников. Учитываются только новые вступления в канал по личной ссылке."])
     return "\n".join(lines)
+
+
+@router.message(Command("remove_invites"))
+async def remove_invites_command(message: Message):
+    """Корректирует только текущий недельный рейтинг, не удаляя историю приглашений."""
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3 or not parts[2].isdigit() or int(parts[2]) <= 0:
+        await message.answer(
+            "Использование: <code>/remove_invites @username количество</code>\n"
+            "Например: <code>/remove_invites @abumcountry 190</code>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    target = resolve_ticket_target(parts[1])
+    if not target:
+        await message.answer("⚠️ Пользователь не найден. Он должен быть зарегистрирован в боте.")
+        return
+    target_id, username = target
+    amount = int(parts[2])
+    period = weekly_invite_period()
+    if period.get("weekly_invites_status") != "active" or not period.get("weekly_invites_start"):
+        await message.answer("⚠️ Сначала запусти еженедельный рейтинг приглашений.")
+        return
+    period_start = period["weekly_invites_start"]
+    with connect_db() as db:
+        current = db.execute(
+            "SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
+            (target_id, period_start),
+        ).fetchone()[0]
+        already = db.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM weekly_invite_adjustments "
+            "WHERE inviter_id=? AND period_start=?",
+            (target_id, period_start),
+        ).fetchone()[0]
+        remaining = max(0, current - already)
+        removed = min(amount, remaining)
+        if removed:
+            db.execute(
+                "INSERT INTO weekly_invite_adjustments(inviter_id,period_start,amount,actor_id) "
+                "VALUES(?,?,?,?)",
+                (target_id, period_start, removed, message.from_user.id),
+            )
+    if not removed:
+        await message.answer("ℹ️ У этого участника в текущем рейтинге нечего убирать.")
+        return
+    label = f"@{escape(username)}" if username else f"<code>{target_id}</code>"
+    log_action(
+        f"Корректировка недельного топа приглашений: -{removed}",
+        actor_id=message.from_user.id,
+        target_id=target_id,
+    )
+    await message.answer(
+        f"✅ Из текущего недельного топа у {label} убрано <b>{removed}</b> приглашений.\n"
+        f"Было в рейтинге: {current - already}; осталось: {remaining - removed}.\n"
+        "История приглашений и уже выданные билеты не удалялись.",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 @router.message(Command("weekly_invites"))
@@ -2632,6 +2708,7 @@ async def admin_command(message: Message):
         "/Stop_Chat — выключить мишку за активность\n"
         "/stats — личная статистика\n"
         "/weekly_invites — текущий рейтинг приглашений\n"
+        "/remove_invites @username 190 — убрать приглашения из текущего недельного топа\n"
         "/weekly_invites_start — запустить рейтинг на 7 дней\n"
         "/setweight nft 1 — изменить вес подарка\n"
         "\n"
@@ -5323,6 +5400,7 @@ async def main():
             BotCommand(command="profile", description="Мой профиль и статистика"),
             BotCommand(command="invite", description="Личная ссылка и билеты"),
             BotCommand(command="weekly_invites", description="Еженедельный рейтинг приглашений"),
+            BotCommand(command="remove_invites", description="Корректировка недельного топа (админ)"),
             BotCommand(command="gift", description="Рулетка за билет"),
             BotCommand(command="streak", description="Серия активности"),
             BotCommand(command="mystery", description="Тайный подарок"),
