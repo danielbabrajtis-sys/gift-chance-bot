@@ -948,7 +948,7 @@ async def contest_publish(contest_id):
             "SELECT photo_file_id,post_text,status,conditions_text,required_channels,screenshot_required FROM contests WHERE id=?",
             (contest_id,),
         ).fetchone()
-    if not row or row[2] != "scheduled":
+    if not row or row[2] not in {"scheduled", "countdown"}:
         return
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="🎉 Участвовать · 0", callback_data=f"contest_join:{contest_id}")
@@ -985,12 +985,75 @@ async def contest_publish(contest_id):
             )
         with connect_db() as db:
             db.execute(
-                "UPDATE contests SET status='open',post_message_id=? WHERE id=? AND status='scheduled'",
+                "UPDATE contests SET status='open',post_message_id=? WHERE id=? AND status IN ('scheduled','countdown')",
                 (sent.message_id, contest_id),
             )
         log_action(f"Опубликован конкурс #{contest_id}")
     except Exception:
         logger.exception("Не удалось опубликовать конкурс #%s", contest_id)
+        with connect_db() as db:
+            db.execute(
+                "UPDATE contests SET status='scheduled' WHERE id=? AND status='countdown'",
+                (contest_id,),
+            )
+
+
+# Отсчёт перед публикацией. Статус countdown защищает от повторного запуска планировщиком.
+contest_countdown_tasks = {}
+
+
+async def contest_countdown(contest_id):
+    try:
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT publish_at,status FROM contests WHERE id=?",
+                (contest_id,),
+            ).fetchone()
+        if not row or row[1] != "countdown":
+            return
+
+        publish_at = datetime.fromisoformat(row[0])
+        remaining = max(0.0, (publish_at - datetime.now(timezone.utc)).total_seconds())
+        seconds_left = max(0, int(remaining + 0.999))
+
+        if seconds_left:
+            announcement = await bot.send_message(
+                chat_id=CHANNEL_ID,
+                text="🎉 <b>Внимание!</b> Через 10 секунд начинается новый конкурс!",
+                parse_mode=ParseMode.HTML,
+            )
+            for second in range(seconds_left, 0, -1):
+                try:
+                    await bot.edit_message_text(
+                        chat_id=CHANNEL_ID,
+                        message_id=announcement.message_id,
+                        text=f"🎉 <b>До начала конкурса:</b> <code>{second}</code>",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception:
+                    logger.exception("Не удалось обновить отсчёт конкурса #%s", contest_id)
+                await asyncio.sleep(1)
+
+            try:
+                await bot.edit_message_text(
+                    chat_id=CHANNEL_ID,
+                    message_id=announcement.message_id,
+                    text="🚀 <b>Конкурс начинается! Участвуйте в публикации ниже 👇</b>",
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception:
+                logger.exception("Не удалось завершить отсчёт конкурса #%s", contest_id)
+
+        await contest_publish(contest_id)
+    except Exception:
+        logger.exception("Ошибка обратного отсчёта конкурса #%s", contest_id)
+        with connect_db() as db:
+            db.execute(
+                "UPDATE contests SET status='scheduled' WHERE id=? AND status='countdown'",
+                (contest_id,),
+            )
+    finally:
+        contest_countdown_tasks.pop(contest_id, None)
 
 
 async def contest_draw(contest_id, reason="Итоги конкурса"):
@@ -1529,7 +1592,7 @@ async def contest_scheduler():
             with connect_db() as db:
                 scheduled = db.execute(
                     "SELECT id FROM contests WHERE status='scheduled' AND publish_at<=?",
-                    (now.isoformat(),),
+                    ((now + timedelta(seconds=10)).isoformat(),),
                 ).fetchall()
                 open_due = db.execute(
                     "SELECT id FROM contests WHERE status='open' AND finish_at IS NOT NULL AND finish_at<=?",
@@ -1539,8 +1602,18 @@ async def contest_scheduler():
                     "SELECT id,winner_id,winners_history FROM contests WHERE status='awaiting_claim' AND claim_deadline<=?",
                     (now.isoformat(),),
                 ).fetchall()
-            for (cid,) in scheduled:
-                await contest_publish(cid)
+                for (cid,) in scheduled:
+                    db.execute(
+                        "UPDATE contests SET status='countdown' WHERE id=? AND status='scheduled'",
+                        (cid,),
+                    )
+                countdowns = db.execute(
+                    "SELECT id FROM contests WHERE status='countdown'"
+                ).fetchall()
+            for (cid,) in countdowns:
+                if cid not in contest_countdown_tasks:
+                    task = asyncio.create_task(contest_countdown(cid))
+                    contest_countdown_tasks[cid] = task
             for (cid,) in open_due:
                 await contest_draw(cid, "Наступило время итогов")
             for cid, winner_id, history_raw in expired:
@@ -1555,7 +1628,7 @@ async def contest_scheduler():
                 await contest_draw(cid, "Победитель не подтвердил получение")
         except Exception:
             logger.exception("Ошибка планировщика конкурсов")
-        await asyncio.sleep(10)
+        await asyncio.sleep(1)
 
 
 @router.message(Command("case"))
