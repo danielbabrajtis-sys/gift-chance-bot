@@ -370,6 +370,9 @@ def init_db():
                 photo_file_id TEXT NOT NULL,
                 post_text TEXT NOT NULL,
                 required_channels TEXT NOT NULL DEFAULT '[]',
+                subscription_enabled INTEGER NOT NULL DEFAULT 1,
+                captcha_enabled INTEGER NOT NULL DEFAULT 1,
+                recheck_5m_enabled INTEGER NOT NULL DEFAULT 0,
                 publish_at TEXT NOT NULL,
                 finish_at TEXT,
                 target_count INTEGER,
@@ -422,6 +425,12 @@ def init_db():
             db.execute("ALTER TABLE contests ADD COLUMN conditions_text TEXT NOT NULL DEFAULT ''")
         if "screenshot_required" not in contest_columns:
             db.execute("ALTER TABLE contests ADD COLUMN screenshot_required INTEGER NOT NULL DEFAULT 1")
+        if "subscription_enabled" not in contest_columns:
+            db.execute("ALTER TABLE contests ADD COLUMN subscription_enabled INTEGER NOT NULL DEFAULT 1")
+        if "captcha_enabled" not in contest_columns:
+            db.execute("ALTER TABLE contests ADD COLUMN captcha_enabled INTEGER NOT NULL DEFAULT 1")
+        if "recheck_5m_enabled" not in contest_columns:
+            db.execute("ALTER TABLE contests ADD COLUMN recheck_5m_enabled INTEGER NOT NULL DEFAULT 0")
         participant_columns = {row[1] for row in db.execute("PRAGMA table_info(contest_participants)").fetchall()}
         if "proof_file_id" not in participant_columns:
             db.execute("ALTER TABLE contest_participants ADD COLUMN proof_file_id TEXT")
@@ -828,6 +837,9 @@ class CaseForm(StatesGroup):
 
 class ContestForm(StatesGroup):
     text = State()
+    subscription_enabled = State()
+    captcha_enabled = State()
+    recheck_5m_enabled = State()
     conditions = State()
     channels = State()
     screenshot_required = State()
@@ -961,7 +973,7 @@ def contest_get_participants(contest_id):
 async def contest_publish(contest_id):
     with connect_db() as db:
         row = db.execute(
-            "SELECT photo_file_id,post_text,status,conditions_text,required_channels,screenshot_required FROM contests WHERE id=?",
+            "SELECT photo_file_id,post_text,status,conditions_text,required_channels,screenshot_required,subscription_enabled FROM contests WHERE id=?",
             (contest_id,),
         ).fetchone()
     if not row or row[2] not in {"scheduled", "countdown"}:
@@ -972,7 +984,7 @@ async def contest_publish(contest_id):
     try:
         caption = row[1] or ""
         conditions = row[3] or ""
-        required_channels = json.loads(row[4] or "[]") if contest_setting("contest_subscription_enabled", "1") else []
+        required_channels = json.loads(row[4] or "[]") if bool(row[6]) else []
         if conditions:
             caption += "\n\n📋 <b>Дополнительные условия:</b>\n" + escape(conditions)
         if required_channels:
@@ -1076,7 +1088,7 @@ async def contest_draw(contest_id, reason="Итоги конкурса"):
     with connect_db() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            "SELECT required_channels,claim_minutes,guaranteed_username,winners_history,post_message_id,screenshot_required "
+            "SELECT required_channels,claim_minutes,guaranteed_username,winners_history,post_message_id,screenshot_required,subscription_enabled "
             "FROM contests WHERE id=? AND status='open'",
             (contest_id,),
         ).fetchone()
@@ -1085,7 +1097,7 @@ async def contest_draw(contest_id, reason="Итоги конкурса"):
             return
         db.execute("UPDATE contests SET status='drawing' WHERE id=? AND status='open'", (contest_id,))
         db.commit()
-        channels = json.loads(row[0] or "[]") if contest_setting("contest_subscription_enabled", "1") else []
+        channels = json.loads(row[0] or "[]") if bool(row[6]) else []
         claim_minutes = int(row[1] or 10)
         guaranteed = (row[2] or "").lstrip("@").lower()
         history = json.loads(row[3] or "[]")
@@ -1167,11 +1179,10 @@ async def contest_start(message: Message, state: FSMContext):
     await state.update_data(photo_file_id=source.photo[-1].file_id)
     if source.caption:
         await state.update_data(post_text=source.caption)
-        await state.set_state(ContestForm.conditions)
+        await state.set_state(ContestForm.subscription_enabled)
         await message.answer(
             "📝 Текст конкурса взял из подписи к фото.\n\n"
-            "Напиши дополнительные условия: реакция, уведомления, комментарии и т.п. "
-            "Они будут показаны в посте конкурса. Нужен ли скриншот для подтверждения — выберешь на следующем шаге. Если условий нет — напиши «нет»."
+            "📢 Нужна ли обязательная подписка на каналы, указанные далее? Ответь «да» или «нет»."
         )
     else:
         await state.set_state(ContestForm.text)
@@ -1181,8 +1192,44 @@ async def contest_start(message: Message, state: FSMContext):
 @router.message(ContestForm.text, F.text)
 async def contest_text_step(message: Message, state: FSMContext):
     await state.update_data(post_text=message.text)
+    await state.set_state(ContestForm.subscription_enabled)
+    await message.answer("📢 Нужна ли обязательная подписка на каналы, указанные далее? Ответь «да» или «нет».")
+
+
+@router.message(ContestForm.subscription_enabled, F.text)
+async def contest_subscription_setting_step(message: Message, state: FSMContext):
+    value = message.text.strip().lower()
+    if value not in {"да", "нет", "1", "0", "включить", "выключить"}:
+        await message.answer("Ответь «да» или «нет»: нужна ли обязательная подписка?")
+        return
+    await state.update_data(subscription_enabled=value in {"да", "1", "включить"})
+    await state.set_state(ContestForm.captcha_enabled)
+    await message.answer("🧩 Включить капчу перед участием? Ответь «да» или «нет».")
+
+
+@router.message(ContestForm.captcha_enabled, F.text)
+async def contest_captcha_setting_step(message: Message, state: FSMContext):
+    value = message.text.strip().lower()
+    if value not in {"да", "нет", "1", "0", "включить", "выключить"}:
+        await message.answer("Ответь «да» или «нет»: включить капчу?")
+        return
+    await state.update_data(captcha_enabled=value in {"да", "1", "включить"})
+    await state.set_state(ContestForm.recheck_5m_enabled)
+    await message.answer("⏱ Проверять подписку повторно через 5 минут после участия? Ответь «да» или «нет».")
+
+
+@router.message(ContestForm.recheck_5m_enabled, F.text)
+async def contest_recheck_setting_step(message: Message, state: FSMContext):
+    value = message.text.strip().lower()
+    if value not in {"да", "нет", "1", "0", "включить", "выключить"}:
+        await message.answer("Ответь «да» или «нет»: нужна повторная проверка через 5 минут?")
+        return
+    await state.update_data(recheck_5m_enabled=value in {"да", "1", "включить"})
     await state.set_state(ContestForm.conditions)
-    await message.answer("Напиши дополнительные условия: реакция, уведомления, комментарии и т.п. Нужен ли скриншот для их подтверждения — выберешь на следующем шаге. Если условий нет — напиши «нет».")
+    await message.answer(
+        "Напиши дополнительные условия: реакция, уведомления, комментарии и т.п. "
+        "Они будут показаны в посте конкурса. Нужен ли скриншот для подтверждения — выберешь на следующем шаге. Если условий нет — напиши «нет»."
+    )
 
 
 @router.message(ContestForm.conditions, F.text)
@@ -1318,10 +1365,12 @@ async def contest_guaranteed_step(message: Message, state: FSMContext):
     data = await state.get_data()
     with connect_db() as db:
         cur = db.execute(
-            "INSERT INTO contests(photo_file_id,post_text,required_channels,publish_at,finish_at,target_count,claim_minutes,guaranteed_username,created_by,created_at,conditions_text,screenshot_required) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO contests(photo_file_id,post_text,required_channels,subscription_enabled,captcha_enabled,recheck_5m_enabled,publish_at,finish_at,target_count,claim_minutes,guaranteed_username,created_by,created_at,conditions_text,screenshot_required) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 data["photo_file_id"], data["post_text"], json.dumps(data.get("required_channels", []), ensure_ascii=False),
+                int(data.get("subscription_enabled", True)), int(data.get("captcha_enabled", True)),
+                int(data.get("recheck_5m_enabled", False)),
                 data["publish_at"], data.get("finish_at"), data.get("target_count"), data["claim_minutes"],
                 guaranteed, message.from_user.id, datetime.now(timezone.utc).isoformat(), data.get("conditions_text", ""),
                 int(data.get("screenshot_required", True)),
@@ -1525,7 +1574,9 @@ async def contest_recheck5_off(message: Message):
 
 async def contest_register_participant(contest_id, user, proof_file_id=None):
     now = datetime.now(timezone.utc)
-    delayed = contest_setting("contest_recheck_5m_enabled", "0")
+    with connect_db() as db:
+        option = db.execute("SELECT recheck_5m_enabled FROM contests WHERE id=?", (contest_id,)).fetchone()
+    delayed = bool(option and option[0])
     status = "pending_recheck" if delayed else ("pending" if proof_file_id else "approved")
     with connect_db() as db:
         db.execute(
@@ -1585,12 +1636,12 @@ async def contest_captcha_callback(query: CallbackQuery):
     with connect_db() as db:
         db.execute("DELETE FROM contest_captcha_requests WHERE contest_id=? AND user_id=?", (cid,user.id))
         contest = db.execute(
-            "SELECT required_channels,conditions_text,status,screenshot_required FROM contests WHERE id=?", (cid,)
+            "SELECT required_channels,conditions_text,status,screenshot_required,subscription_enabled FROM contests WHERE id=?", (cid,)
         ).fetchone()
     if not contest or contest[2] != "open":
         await query.answer("Конкурс уже завершён.", show_alert=True)
         return
-    channels = json.loads(contest[0] or "[]") if contest_setting("contest_subscription_enabled", "1") else []
+    channels = json.loads(contest[0] or "[]") if bool(contest[4]) else []
     ok, missing = await contest_membership_ok(user.id, channels)
     if ok is not True:
         await query.answer(f"Подписка не подтверждена: {missing or 'попробуй позже'}.", show_alert=True)
@@ -1625,7 +1676,7 @@ async def contest_join_callback(query: CallbackQuery):
         return
     with connect_db() as db:
         row = db.execute(
-            "SELECT required_channels,conditions_text,status,screenshot_required FROM contests WHERE id=?", (cid,)
+            "SELECT required_channels,conditions_text,status,screenshot_required,subscription_enabled,captcha_enabled FROM contests WHERE id=?", (cid,)
         ).fetchone()
         existing = db.execute(
             "SELECT proof_file_id,proof_status FROM contest_participants WHERE contest_id=? AND user_id=?",
@@ -1637,7 +1688,7 @@ async def contest_join_callback(query: CallbackQuery):
     if existing and existing[1] != "pending_recheck":
         await query.answer("✅ Ты уже участвуешь в этом конкурсе!", show_alert=True)
         return
-    channels = json.loads(row[0] or "[]") if contest_setting("contest_subscription_enabled", "1") else []
+    channels = json.loads(row[0] or "[]") if bool(row[4]) else []
     ok, missing = await contest_membership_ok(user.id, channels)
     if ok is None:
         await query.answer(f"Не удалось проверить {missing}. Сообщи администратору.", show_alert=True)
@@ -1646,7 +1697,7 @@ async def contest_join_callback(query: CallbackQuery):
         await query.answer(f"Сначала подпишись на {missing}, затем нажми ещё раз.", show_alert=True)
         return
 
-    if contest_setting("contest_captcha_enabled", "1"):
+    if bool(row[5]):
         x, y = random.randint(2, 9), random.randint(1, 8)
         correct = x + y
         options = list({correct, correct + random.randint(1, 3), max(1, correct - random.randint(1, 3)), correct + random.randint(4, 6)})
@@ -1709,7 +1760,7 @@ async def contest_proof_photo_handler(message: Message):
         return
     with connect_db() as db:
         pending = db.execute(
-            "SELECT r.contest_id,c.status,c.required_channels FROM contest_proof_requests r "
+            "SELECT r.contest_id,c.status,c.required_channels,c.subscription_enabled FROM contest_proof_requests r "
             "JOIN contests c ON c.id=r.contest_id WHERE r.user_id=? ORDER BY r.requested_at DESC LIMIT 1",
             (message.from_user.id,),
         ).fetchone()
@@ -1721,7 +1772,7 @@ async def contest_proof_photo_handler(message: Message):
             db.execute("DELETE FROM contest_proof_requests WHERE contest_id=? AND user_id=?", (cid,message.from_user.id))
         await message.answer("Этот конкурс уже завершён или закрыт. Скриншот не принят.")
         return
-    channels = json.loads(channels_raw or "[]") if contest_setting("contest_subscription_enabled", "1") else []
+    channels = json.loads(channels_raw or "[]") if bool(pending[3]) else []
     ok, missing = await contest_membership_ok(message.from_user.id, channels)
     if ok is None:
         await message.answer(f"Не получилось проверить подписку на {missing}. Попробуй позже.")
@@ -1783,7 +1834,7 @@ async def contest_scheduler():
                     (now.isoformat(),),
                 ).fetchall()
                 rechecks = db.execute(
-                    "SELECT r.contest_id,r.user_id,c.required_channels,c.target_count,c.post_message_id "
+                    "SELECT r.contest_id,r.user_id,c.required_channels,c.target_count,c.post_message_id,c.subscription_enabled "
                     "FROM contest_rechecks r JOIN contests c ON c.id=r.contest_id "
                     "WHERE r.check_at<=? AND c.status='open'",
                     (now.isoformat(),),
@@ -1800,8 +1851,8 @@ async def contest_scheduler():
                 if cid not in contest_countdown_tasks:
                     task = asyncio.create_task(contest_countdown(cid))
                     contest_countdown_tasks[cid] = task
-            for cid, uid, channels_raw, target_count, post_message_id in rechecks:
-                channels = json.loads(channels_raw or "[]") if contest_setting("contest_subscription_enabled", "1") else []
+            for cid, uid, channels_raw, target_count, post_message_id, subscription_enabled in rechecks:
+                channels = json.loads(channels_raw or "[]") if bool(subscription_enabled) else []
                 ok, missing = await contest_membership_ok(uid, channels)
                 if ok is None:
                     with connect_db() as db:
