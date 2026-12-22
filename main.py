@@ -275,6 +275,9 @@ def init_db():
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('bot_balance_stars', '88536')")
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('gift_drops_enabled', '1')")
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('roulette_enabled', '1')")
+        db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('contest_subscription_enabled', '1')")
+        db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('contest_captcha_enabled', '1')")
+        db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('contest_recheck_5m_enabled', '0')")
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('referrals_enabled', '0')")
         # Применяем обновлённые базовые веса /gift один раз; дальше их можно менять через /setweight.
         defaults_applied = db.execute(
@@ -395,6 +398,19 @@ def init_db():
                 contest_id INTEGER NOT NULL,
                 user_id INTEGER NOT NULL,
                 requested_at TEXT NOT NULL,
+                PRIMARY KEY(contest_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS contest_captcha_requests (
+                contest_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                answer INTEGER NOT NULL,
+                expires_at TEXT NOT NULL,
+                PRIMARY KEY(contest_id,user_id)
+            );
+            CREATE TABLE IF NOT EXISTS contest_rechecks (
+                contest_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                check_at TEXT NOT NULL,
                 PRIMARY KEY(contest_id,user_id)
             );
         """)
@@ -1435,6 +1451,169 @@ async def contest_reroll_command(message: Message):
         db.execute("UPDATE contests SET status='open',winner_id=NULL,winner_username=NULL,claim_deadline=NULL,winners_history=? WHERE id=?", (json.dumps(history),cid))
     await contest_draw(cid, "Ручной перевыбор")
     await message.answer("🔄 Победитель выбран заново.")
+
+
+def contest_setting(key, default="0"):
+    with connect_db() as db:
+        row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return (row[0] if row else default) == "1"
+
+
+def set_contest_setting(key, enabled):
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, "1" if enabled else "0"),
+        )
+
+
+@router.message(Command("contest_settings"))
+async def contest_settings_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        return
+    sub = contest_setting("contest_subscription_enabled", "1")
+    captcha = contest_setting("contest_captcha_enabled", "1")
+    recheck = contest_setting("contest_recheck_5m_enabled", "0")
+    await message.answer(
+        "⚙️ <b>Настройки конкурсов</b>\n\n"
+        f"📢 Обязательная подписка: {'включена' if sub else 'выключена'}\n"
+        f"🧩 Капча перед участием: {'включена' if captcha else 'выключена'}\n"
+        f"⏱ Повторная проверка подписки через 5 минут: {'включена' if recheck else 'выключена'}\n\n"
+        "Команды:\n/contest_sub_on и /contest_sub_off\n"
+        "/contest_captcha_on и /contest_captcha_off\n"
+        "/contest_recheck5_on и /contest_recheck5_off",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def contest_toggle_command(message: Message, key, enabled, title):
+    if not message.from_user or not is_admin(message.from_user.id):
+        return
+    set_contest_setting(key, enabled)
+    await message.answer(f"✅ {title}: {'включена' if enabled else 'выключена'}.")
+
+
+@router.message(Command("contest_sub_on"))
+async def contest_sub_on(message: Message):
+    await contest_toggle_command(message, "contest_subscription_enabled", True, "Обязательная подписка")
+
+
+@router.message(Command("contest_sub_off"))
+async def contest_sub_off(message: Message):
+    await contest_toggle_command(message, "contest_subscription_enabled", False, "Обязательная подписка")
+
+
+@router.message(Command("contest_captcha_on"))
+async def contest_captcha_on(message: Message):
+    await contest_toggle_command(message, "contest_captcha_enabled", True, "Капча")
+
+
+@router.message(Command("contest_captcha_off"))
+async def contest_captcha_off(message: Message):
+    await contest_toggle_command(message, "contest_captcha_enabled", False, "Капча")
+
+
+@router.message(Command("contest_recheck5_on"))
+async def contest_recheck5_on(message: Message):
+    await contest_toggle_command(message, "contest_recheck_5m_enabled", True, "Повторная проверка подписки через 5 минут")
+
+
+@router.message(Command("contest_recheck5_off"))
+async def contest_recheck5_off(message: Message):
+    await contest_toggle_command(message, "contest_recheck_5m_enabled", False, "Повторная проверка подписки через 5 минут")
+
+
+async def contest_register_participant(contest_id, user, proof_file_id=None):
+    now = datetime.now(timezone.utc)
+    delayed = contest_setting("contest_recheck_5m_enabled", "0")
+    status = "pending_recheck" if delayed else ("pending" if proof_file_id else "approved")
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO contest_participants(contest_id,user_id,username,full_name,joined_at,proof_file_id,proof_status) "
+            "VALUES(?,?,?,?,?,?,?) ON CONFLICT(contest_id,user_id) DO UPDATE SET "
+            "username=excluded.username,full_name=excluded.full_name,joined_at=excluded.joined_at,"
+            "proof_file_id=COALESCE(excluded.proof_file_id,contest_participants.proof_file_id),proof_status=excluded.proof_status",
+            (contest_id,user.id,user.username,user.full_name,now.isoformat(),proof_file_id,status),
+        )
+        if delayed:
+            db.execute(
+                "INSERT INTO contest_rechecks(contest_id,user_id,check_at) VALUES(?,?,?) "
+                "ON CONFLICT(contest_id,user_id) DO UPDATE SET check_at=excluded.check_at",
+                (contest_id,user.id,(now+timedelta(minutes=5)).isoformat()),
+            )
+        count = db.execute(
+            "SELECT COUNT(*) FROM contest_participants WHERE contest_id=? AND proof_status!='pending_recheck'",
+            (contest_id,),
+        ).fetchone()[0]
+        target = db.execute("SELECT target_count,post_message_id FROM contests WHERE id=?", (contest_id,)).fetchone()
+    if target and target[1]:
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=f"🎉 Участвовать · {count}", callback_data=f"contest_join:{contest_id}")
+        ]])
+        try:
+            await bot.edit_message_reply_markup(chat_id=CHANNEL_ID,message_id=target[1],reply_markup=keyboard)
+        except Exception:
+            logger.exception("Не удалось обновить счётчик конкурса #%s",contest_id)
+    if target and target[0] and count >= target[0]:
+        asyncio.create_task(contest_draw(contest_id, "Набрано нужное количество участников"))
+    return count, delayed
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("contest_captcha:"))
+async def contest_captcha_callback(query: CallbackQuery):
+    user = query.from_user
+    if not user:
+        await query.answer("Не удалось определить участника.", show_alert=True)
+        return
+    try:
+        _, cid_raw, answer_raw = query.data.split(":")
+        cid, answer = int(cid_raw), int(answer_raw)
+    except Exception:
+        await query.answer("Капча устарела. Нажми «Участвовать» ещё раз.", show_alert=True)
+        return
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT answer,expires_at FROM contest_captcha_requests WHERE contest_id=? AND user_id=?",
+            (cid,user.id),
+        ).fetchone()
+    if not row or datetime.fromisoformat(row[1]) < datetime.now(timezone.utc):
+        await query.answer("Время капчи истекло. Нажми «Участвовать» ещё раз.", show_alert=True)
+        return
+    if answer != row[0]:
+        await query.answer("❌ Неверно. Попробуй ещё раз.", show_alert=True)
+        return
+    with connect_db() as db:
+        db.execute("DELETE FROM contest_captcha_requests WHERE contest_id=? AND user_id=?", (cid,user.id))
+        contest = db.execute(
+            "SELECT required_channels,conditions_text,status,screenshot_required FROM contests WHERE id=?", (cid,)
+        ).fetchone()
+    if not contest or contest[2] != "open":
+        await query.answer("Конкурс уже завершён.", show_alert=True)
+        return
+    channels = json.loads(contest[0] or "[]") if contest_setting("contest_subscription_enabled", "1") else []
+    ok, missing = await contest_membership_ok(user.id, channels)
+    if ok is not True:
+        await query.answer(f"Подписка не подтверждена: {missing or 'попробуй позже'}.", show_alert=True)
+        return
+    if contest[3]:
+        with connect_db() as db:
+            db.execute(
+                "INSERT INTO contest_proof_requests(contest_id,user_id,requested_at) VALUES(?,?,?) "
+                "ON CONFLICT(contest_id,user_id) DO UPDATE SET requested_at=excluded.requested_at",
+                (cid,user.id,datetime.now(timezone.utc).isoformat()),
+            )
+        await bot.send_message(
+            user.id,
+            f"✅ Капча пройдена!\n\n📋 Условия: {escape(contest[1] or 'Выполни условия конкурса.')}\n\nОтправь скриншот сюда.",
+            parse_mode=ParseMode.HTML,
+        )
+        await query.answer("✅ Капча пройдена! Отправь скриншот боту.", show_alert=True)
+        return
+    count, delayed = await contest_register_participant(cid, user)
+    await query.answer(
+        "✅ Капча пройдена! Ты участвуешь." + (" Подписка будет повторно проверена через 5 минут." if delayed else ""),
+        show_alert=True,
+    )
 
 
 @router.callback_query(lambda q: q.data and q.data.startswith("contest_join:"))
