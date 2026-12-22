@@ -1440,72 +1440,88 @@ async def contest_reroll_command(message: Message):
 @router.callback_query(lambda q: q.data and q.data.startswith("contest_join:"))
 async def contest_join_callback(query: CallbackQuery):
     cid = int(query.data.split(":",1)[1])
-    if not query.from_user:
+    user = query.from_user
+    if not user:
         await query.answer("Не удалось определить участника.", show_alert=True)
         return
     with connect_db() as db:
-        row = db.execute("SELECT required_channels,conditions_text,status,screenshot_required FROM contests WHERE id=?", (cid,)).fetchone()
+        row = db.execute(
+            "SELECT required_channels,conditions_text,status,screenshot_required FROM contests WHERE id=?", (cid,)
+        ).fetchone()
+        existing = db.execute(
+            "SELECT proof_file_id,proof_status FROM contest_participants WHERE contest_id=? AND user_id=?",
+            (cid,user.id),
+        ).fetchone()
     if not row or row[2] != "open":
         await query.answer("Конкурс уже недоступен.", show_alert=True)
         return
-    channels = json.loads(row[0] or "[]")
-    ok, missing = await contest_membership_ok(query.from_user.id, channels)
+    if existing and existing[1] != "pending_recheck":
+        await query.answer("✅ Ты уже участвуешь в этом конкурсе!", show_alert=True)
+        return
+    channels = json.loads(row[0] or "[]") if contest_setting("contest_subscription_enabled", "1") else []
+    ok, missing = await contest_membership_ok(user.id, channels)
     if ok is None:
         await query.answer(f"Не удалось проверить {missing}. Сообщи администратору.", show_alert=True)
         return
     if not ok:
         await query.answer(f"Сначала подпишись на {missing}, затем нажми ещё раз.", show_alert=True)
         return
-    if not bool(row[3]):
+
+    if contest_setting("contest_captcha_enabled", "1"):
+        x, y = random.randint(2, 9), random.randint(1, 8)
+        correct = x + y
+        options = list({correct, correct + random.randint(1, 3), max(1, correct - random.randint(1, 3)), correct + random.randint(4, 6)})
+        random.shuffle(options)
+        expires = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
         with connect_db() as db:
-            existing = db.execute("SELECT 1 FROM contest_participants WHERE contest_id=? AND user_id=?", (cid,query.from_user.id)).fetchone()
-            if existing:
-                await query.answer("✅ Ты уже участвуешь в этом конкурсе!", show_alert=True)
-                return
             db.execute(
-                "INSERT INTO contest_participants(contest_id,user_id,username,full_name,joined_at,proof_file_id,proof_status) "
-                "VALUES(?,?,?,?,?,NULL,'approved')",
-                (cid,query.from_user.id,query.from_user.username,query.from_user.full_name,datetime.now(timezone.utc).isoformat()),
+                "INSERT INTO contest_captcha_requests(contest_id,user_id,answer,expires_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(contest_id,user_id) DO UPDATE SET answer=excluded.answer,expires_at=excluded.expires_at",
+                (cid,user.id,correct,expires),
             )
-            count = db.execute("SELECT COUNT(*) FROM contest_participants WHERE contest_id=?", (cid,)).fetchone()[0]
-            target = db.execute("SELECT target_count,post_message_id FROM contests WHERE id=?", (cid,)).fetchone()
-        if target and target[1]:
-            keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text=f"🎉 Участвовать · {count}", callback_data=f"contest_join:{cid}")
-            ]])
-            try:
-                await bot.edit_message_reply_markup(chat_id=CHANNEL_ID,message_id=target[1],reply_markup=keyboard)
-            except Exception:
-                logger.exception("Не удалось обновить счётчик конкурса #%s",cid)
-        await query.answer("✅ Ты участвуешь в конкурсе!", show_alert=True)
-        if target and target[0] and count >= target[0]:
-            asyncio.create_task(contest_draw(cid, "Набрано нужное количество участников"))
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=str(value), callback_data=f"contest_captcha:{cid}:{value}")]
+            for value in options
+        ])
+        try:
+            await bot.send_message(
+                user.id,
+                f"🧩 <b>Проверка перед участием в конкурсе #{cid}</b>\n\nСколько будет <b>{x} + {y}</b>?\nВыбери правильный ответ в течение 5 минут.",
+                reply_markup=keyboard,
+                parse_mode=ParseMode.HTML,
+            )
+            await query.answer("📩 Я отправил капчу в личные сообщения бота.", show_alert=True)
+        except Exception:
+            me = await bot.get_me()
+            await query.answer(
+                "Сначала открой бота и нажми Start, затем вернись к конкурсу и нажми «Участвовать» ещё раз.",
+                show_alert=True,
+            )
         return
 
-    with connect_db() as db:
-        existing = db.execute("SELECT proof_file_id FROM contest_participants WHERE contest_id=? AND user_id=?", (cid,query.from_user.id)).fetchone()
-        if existing and existing[0]:
-            await query.answer("✅ Твой скриншот уже принят, ты участвуешь!", show_alert=True)
-            return
-        db.execute(
-            "INSERT INTO contest_proof_requests(contest_id,user_id,requested_at) VALUES(?,?,?) "
-            "ON CONFLICT(contest_id,user_id) DO UPDATE SET requested_at=excluded.requested_at",
-            (cid,query.from_user.id,datetime.now(timezone.utc).isoformat()),
-        )
-    condition_text = row[1] or "Выполни условия, указанные в посте конкурса."
-    try:
-        await bot.send_message(
-            chat_id=query.from_user.id,
-            text=f"🎉 <b>Ты почти участвуешь в конкурсе #{cid}!</b>\n\n📋 <b>Условия:</b>\n{escape(condition_text)}\n\nОтправь сюда скриншот выполнения условий. После отправки бот добавит тебя в список участников.",
-            parse_mode=ParseMode.HTML,
-        )
-        await query.answer("📩 Пришли скриншот в личные сообщения боту.", show_alert=True)
-    except Exception:
-        # Telegram не позволяет боту нажать Start за пользователя. Ссылка открывает
-        # бота с параметром конкурса, а одно нажатие Start запускает этот сценарий.
-        me = await bot.get_me()
-        deep_link = f"https://t.me/{me.username}?start=contest_{cid}"
-        await query.answer(url=deep_link)
+    if row[3]:
+        with connect_db() as db:
+            db.execute(
+                "INSERT INTO contest_proof_requests(contest_id,user_id,requested_at) VALUES(?,?,?) "
+                "ON CONFLICT(contest_id,user_id) DO UPDATE SET requested_at=excluded.requested_at",
+                (cid,user.id,datetime.now(timezone.utc).isoformat()),
+            )
+        try:
+            await bot.send_message(
+                user.id,
+                f"🎉 <b>Ты почти участвуешь в конкурсе #{cid}!</b>\n\n📋 <b>Условия:</b>\n{escape(row[1] or 'Выполни условия конкурса.')}\n\nОтправь сюда скриншот выполнения условий.",
+                parse_mode=ParseMode.HTML,
+            )
+            await query.answer("📩 Пришли скриншот в личные сообщения боту.", show_alert=True)
+        except Exception:
+            await query.answer("Открой личные сообщения с ботом и нажми Start, затем нажми «Участвовать» ещё раз.", show_alert=True)
+        return
+
+    count, delayed = await contest_register_participant(cid, user)
+    await query.answer(
+        "✅ Ты участвуешь в конкурсе!" + (" Подписка будет повторно проверена через 5 минут." if delayed else ""),
+        show_alert=True,
+    )
 
 
 @router.message(F.photo, F.chat.type == "private")
@@ -1526,7 +1542,7 @@ async def contest_proof_photo_handler(message: Message):
             db.execute("DELETE FROM contest_proof_requests WHERE contest_id=? AND user_id=?", (cid,message.from_user.id))
         await message.answer("Этот конкурс уже завершён или закрыт. Скриншот не принят.")
         return
-    channels = json.loads(channels_raw or "[]")
+    channels = json.loads(channels_raw or "[]") if contest_setting("contest_subscription_enabled", "1") else []
     ok, missing = await contest_membership_ok(message.from_user.id, channels)
     if ok is None:
         await message.answer(f"Не получилось проверить подписку на {missing}. Попробуй позже.")
@@ -1536,18 +1552,14 @@ async def contest_proof_photo_handler(message: Message):
         return
     proof_file_id = message.photo[-1].file_id
     with connect_db() as db:
-        db.execute(
-            "INSERT INTO contest_participants(contest_id,user_id,username,full_name,joined_at,proof_file_id,proof_status) "
-            "VALUES(?,?,?,?,?,?, 'pending') ON CONFLICT(contest_id,user_id) DO UPDATE SET "
-            "username=excluded.username,full_name=excluded.full_name,proof_file_id=excluded.proof_file_id,"
-            "proof_status='pending',joined_at=excluded.joined_at",
-            (cid,message.from_user.id,message.from_user.username,message.from_user.full_name,
-             datetime.now(timezone.utc).isoformat(),proof_file_id),
-        )
         db.execute("DELETE FROM contest_proof_requests WHERE contest_id=? AND user_id=?", (cid,message.from_user.id))
-        count = db.execute("SELECT COUNT(*) FROM contest_participants WHERE contest_id=?", (cid,)).fetchone()[0]
+    count, delayed = await contest_register_participant(cid, message.from_user, proof_file_id)
+
         target = db.execute("SELECT target_count,post_message_id FROM contests WHERE id=?", (cid,)).fetchone()
-    await message.answer(f"✅ Скриншот принят! Ты участвуешь в конкурсе #{cid}.\n👥 Сейчас участников: {count}.")
+    await message.answer(
+        f"✅ Скриншот принят! Ты " + ("попал в список ожидания проверки подписки на 5 минут." if delayed else "участвуешь в конкурсе!") +
+        f"\n👥 Сейчас участников: {count}."
+    )
     if target and target[1]:
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text=f"🎉 Участвовать · {count}", callback_data=f"contest_join:{cid}")
