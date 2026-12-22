@@ -20,7 +20,7 @@ from aiogram.types import WebAppInfo
 from aiohttp import web
 from ai_assistant import init_ii_abum_db, handle_ii_abum_message
 import hmac, hashlib, json, time, urllib.parse, re
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -979,8 +979,12 @@ async def contest_publish(contest_id):
         ).fetchone()
     if not row or row[2] not in {"scheduled", "countdown"}:
         return
+    bot_username = (await bot.get_me()).username
+    if not bot_username:
+        raise RuntimeError("У бота не задан username для ссылки участия")
+    join_url = f"https://t.me/{bot_username}?start=contest_{contest_id}"
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🎉 Участвовать · 0", callback_data=f"contest_join:{contest_id}")
+        InlineKeyboardButton(text="🎉 Участвовать · 0", url=join_url)
     ]])
     try:
         caption = row[1] or ""
@@ -1602,7 +1606,7 @@ async def contest_register_participant(contest_id, user, proof_file_id=None):
         target = db.execute("SELECT target_count,post_message_id FROM contests WHERE id=?", (contest_id,)).fetchone()
     if target and target[1]:
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text=f"🎉 Участвовать · {count}", callback_data=f"contest_join:{contest_id}")
+            InlineKeyboardButton(text=f"🎉 Участвовать · {count}", url=f"https://t.me/{(await bot.get_me()).username}?start=contest_{contest_id}")
         ]])
         try:
             await bot.edit_message_reply_markup(chat_id=CHANNEL_ID,message_id=target[1],reply_markup=keyboard)
@@ -1705,35 +1709,27 @@ async def contest_captcha_callback(query: CallbackQuery):
     )
 
 
-@router.callback_query(lambda q: q.data and q.data.startswith("contest_join:"))
-async def contest_join_callback(query: CallbackQuery):
-    cid = int(query.data.split(":",1)[1])
-    user = query.from_user
-    if not user:
-        await query.answer("Не удалось определить участника.", show_alert=True)
-        return
+async def contest_begin_for_user(cid, user):
+    """Begin contest participation from either the channel button or a bot deep link."""
     with connect_db() as db:
         row = db.execute(
-            "SELECT required_channels,conditions_text,status,screenshot_required,subscription_enabled,captcha_enabled FROM contests WHERE id=?", (cid,)
+            "SELECT required_channels,conditions_text,status,screenshot_required,subscription_enabled,captcha_enabled FROM contests WHERE id=?",
+            (cid,),
         ).fetchone()
         existing = db.execute(
             "SELECT proof_file_id,proof_status FROM contest_participants WHERE contest_id=? AND user_id=?",
             (cid,user.id),
         ).fetchone()
     if not row or row[2] != "open":
-        await query.answer("Конкурс уже недоступен.", show_alert=True)
-        return
+        return "❌ Конкурс уже недоступен."
     if existing and existing[1] != "pending_recheck":
-        await query.answer("✅ Ты уже участвуешь в этом конкурсе!", show_alert=True)
-        return
+        return "✅ Ты уже участвуешь в этом конкурсе!"
     channels = json.loads(row[0] or "[]") if bool(row[4]) else []
     ok, missing = await contest_membership_ok(user.id, channels)
     if ok is None:
-        await query.answer(f"Не удалось проверить {missing}. Сообщи администратору.", show_alert=True)
-        return
+        return f"⚠️ Не удалось проверить подписку на {missing}. Сообщи администратору."
     if not ok:
-        await query.answer(f"Сначала подпишись на {missing}, затем нажми ещё раз.", show_alert=True)
-        return
+        return f"📢 Сначала подпишись на {missing}, затем снова нажми «Участвовать»."
 
     if bool(row[5]):
         captcha_image, correct, shape_label = create_contest_shape_captcha()
@@ -1746,26 +1742,18 @@ async def contest_join_callback(query: CallbackQuery):
                 "ON CONFLICT(contest_id,user_id) DO UPDATE SET answer=excluded.answer,expires_at=excluded.expires_at",
                 (cid,user.id,correct,expires),
             )
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=str(value), callback_data=f"contest_captcha:{cid}:{value}") for value in options[:2]],
-            [InlineKeyboardButton(text=str(value), callback_data=f"contest_captcha:{cid}:{value}") for value in options[2:]],
-        ])
-        try:
-            from aiogram.types import BufferedInputFile
-            await bot.send_photo(
-                user.id,
-                photo=BufferedInputFile(captcha_image.getvalue(), filename="contest_captcha.png"),
-                caption=f"🧩 <b>Проверка перед участием в конкурсе #{cid}</b>\\n\\nПосчитай, сколько <b>{shape_label}</b> на картинке.\\nВыбери правильный ответ в течение 5 минут.",
-                reply_markup=keyboard,
-                parse_mode=ParseMode.HTML,
-            )
-            await query.answer("📩 Я отправил визуальную капчу в личные сообщения бота.", show_alert=True)
-        except Exception:
-            await query.answer(
-                "Сначала открой бота и нажми Start, затем вернись к конкурсу и нажми «Участвовать» ещё раз.",
-                show_alert=True,
-            )
-        return
+        from aiogram.types import BufferedInputFile
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=str(value), callback_data=f"contest_captcha:{cid}:{value}") for value in options
+        ]])
+        await bot.send_photo(
+            user.id,
+            photo=BufferedInputFile(captcha_image.getvalue(), filename="contest_captcha.png"),
+            caption=f"🧩 <b>Проверка перед участием в конкурсе #{cid}</b>\n\nПосчитай, сколько <b>{shape_label}</b> на картинке.\nВыбери правильный ответ в течение 5 минут.",
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+        return "🧩 Проверка открыта в личных сообщениях. Реши капчу, и бот автоматически добавит тебя в конкурс."
 
     if row[3]:
         with connect_db() as db:
@@ -1774,22 +1762,30 @@ async def contest_join_callback(query: CallbackQuery):
                 "ON CONFLICT(contest_id,user_id) DO UPDATE SET requested_at=excluded.requested_at",
                 (cid,user.id,datetime.now(timezone.utc).isoformat()),
             )
-        try:
-            await bot.send_message(
-                user.id,
-                f"🎉 <b>Ты почти участвуешь в конкурсе #{cid}!</b>\n\n📋 <b>Условия:</b>\n{escape(row[1] or 'Выполни условия конкурса.')}\n\nОтправь сюда скриншот выполнения условий.",
-                parse_mode=ParseMode.HTML,
-            )
-            await query.answer("📩 Пришли скриншот в личные сообщения боту.", show_alert=True)
-        except Exception:
-            await query.answer("Открой личные сообщения с ботом и нажми Start, затем нажми «Участвовать» ещё раз.", show_alert=True)
-        return
+        await bot.send_message(
+            user.id,
+            f"🎉 <b>Ты почти участвуешь в конкурсе #{cid}!</b>\n\n📋 <b>Условия:</b>\n{escape(row[1] or 'Выполни условия конкурса.')}\n\nОтправь сюда скриншот выполнения условий.",
+            parse_mode=ParseMode.HTML,
+        )
+        return "📸 Отправил условия в личные сообщения. Пришли скриншот, чтобы завершить участие."
 
     count, delayed = await contest_register_participant(cid, user)
-    await query.answer(
-        "✅ Ты участвуешь в конкурсе!" + (" Подписка будет повторно проверена через 5 минут." if delayed else ""),
-        show_alert=True,
-    )
+    return "✅ Ты участвуешь в конкурсе!" + (f" Подписка будет повторно проверена через 5 минут. Сейчас участников: {count}." if delayed else f" Сейчас участников: {count}.")
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("contest_join:"))
+async def contest_join_callback(query: CallbackQuery):
+    user = query.from_user
+    if not user:
+        await query.answer("Не удалось определить участника.", show_alert=True)
+        return
+    try:
+        cid = int(query.data.split(":",1)[1])
+        result = await contest_begin_for_user(cid, user)
+    except Exception:
+        logger.exception("Ошибка запуска участия в конкурсе из кнопки")
+        result = "⚠️ Не получилось начать участие. Попробуй ещё раз или сообщи администратору."
+    await query.answer(result, show_alert=True)
 
 
 @router.message(F.photo, F.chat.type == "private")
@@ -2189,15 +2185,17 @@ async def start_command(message: Message):
     if await security_block_notice(message):
         return
 
-    # Contest deep links only open the bot; the user must press Participate again
-    # so the same subscription and captcha checks are applied as in the channel.
+    # Contest deep links immediately start participation; no second click is needed.
     start_parts = (message.text or "").split(maxsplit=1)
     payload = start_parts[1].strip() if len(start_parts) > 1 else ""
     if payload.startswith("contest_") and payload[8:].isdigit():
         contest_id = int(payload[8:])
-        await message.answer(
-            f"Бот готов к участию в конкурсе #{contest_id}. Вернись к посту и нажми «Участвовать» ещё раз."
-        )
+        try:
+            result = await contest_begin_for_user(contest_id, user)
+            await message.answer(result, parse_mode=ParseMode.HTML)
+        except Exception:
+            logger.exception("Ошибка автоматического участия по deep link в конкурсе #%s", contest_id)
+            await message.answer("⚠️ Не получилось начать участие. Попробуй нажать кнопку конкурса ещё раз или сообщи администратору.")
         return
 
     rows = []
