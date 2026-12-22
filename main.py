@@ -1384,6 +1384,9 @@ async def contest_guaranteed_step(message: Message, state: FSMContext):
         f"✅ <b>Конкурс #{contest_id} создан!</b>\n\n"
         f"📢 Публикация: {contest_local_time(data['publish_at'])}\n"
         f"📌 Каналы: {escape(channel_text)}\n"
+        f"🔔 Обязательная подписка: {'да' if data.get('subscription_enabled', True) else 'нет'}\n"
+        f"🧩 Капча: {'да' if data.get('captcha_enabled', True) else 'нет'}\n"
+        f"⏱ Проверка через 5 минут: {'да' if data.get('recheck_5m_enabled', False) else 'нет'}\n"
         f"📝 Доп. условия: {escape(data.get('conditions_text') or 'нет')}\n"
         f"📸 Скриншот: {'нужен' if data.get('screenshot_required', True) else 'не нужен'}\n"
         f"🏁 Итоги: {escape(mode_text)}\n"
@@ -1525,12 +1528,9 @@ async def contest_settings_command(message: Message):
     recheck = contest_setting("contest_recheck_5m_enabled", "0")
     await message.answer(
         "⚙️ <b>Настройки конкурсов</b>\n\n"
-        f"📢 Обязательная подписка: {'включена' if sub else 'выключена'}\n"
-        f"🧩 Капча перед участием: {'включена' if captcha else 'выключена'}\n"
-        f"⏱ Повторная проверка подписки через 5 минут: {'включена' if recheck else 'выключена'}\n\n"
-        "Команды:\n/contest_sub_on и /contest_sub_off\n"
-        "/contest_captcha_on и /contest_captcha_off\n"
-        "/contest_recheck5_on и /contest_recheck5_off",
+        "Теперь параметры задаются отдельно при создании каждого конкурса. "
+        "После отправки фото и текста бот спросит про обязательную подписку, капчу и повторную проверку через 5 минут.\n\n"
+        "Эти параметры не влияют на уже созданные конкурсы.",
         parse_mode=ParseMode.HTML,
     )
 
@@ -1766,7 +1766,7 @@ async def contest_proof_photo_handler(message: Message):
         ).fetchone()
     if not pending:
         return
-    cid, status, channels_raw = pending
+    cid, status, channels_raw = pending[:3]
     if status != "open":
         with connect_db() as db:
             db.execute("DELETE FROM contest_proof_requests WHERE contest_id=? AND user_id=?", (cid,message.from_user.id))
