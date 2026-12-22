@@ -956,7 +956,7 @@ async def contest_publish(contest_id):
     try:
         caption = row[1] or ""
         conditions = row[3] or ""
-        required_channels = json.loads(row[4] or "[]")
+        required_channels = json.loads(row[4] or "[]") if contest_setting("contest_subscription_enabled", "1") else []
         if conditions:
             caption += "\n\n📋 <b>Дополнительные условия:</b>\n" + escape(conditions)
         if required_channels:
@@ -1077,7 +1077,7 @@ async def contest_draw(contest_id, reason="Итоги конкурса"):
         screenshot_required = bool(row[5])
         participants = db.execute(
             "SELECT user_id,username,full_name FROM contest_participants "
-            "WHERE contest_id=? AND (?=0 OR proof_file_id IS NOT NULL)",
+            "WHERE contest_id=? AND proof_status!='pending_recheck' AND (?=0 OR proof_file_id IS NOT NULL)",
             (contest_id, int(screenshot_required)),
         ).fetchall()
 
@@ -1343,7 +1343,7 @@ async def contests_list_command(message: Message):
     if not rows:
         await message.answer("Конкурсов пока нет.")
         return
-    labels = {"scheduled":"запланирован", "open":"идёт", "awaiting_claim":"ожидает подтверждения", "drawing":"подводим итоги", "finished":"завершён", "cancelled":"отменён"}
+    labels = {"scheduled":"запланирован", "countdown":"обратный отсчёт", "open":"идёт", "awaiting_claim":"ожидает подтверждения", "drawing":"подводим итоги", "finished":"завершён", "cancelled":"отменён"}
     lines = ["📋 <b>Последние конкурсы</b>"]
     for cid, status, pub, finish, target, winner, count in rows:
         ending = contest_local_time(finish) if finish else f"{target} участников"
@@ -1409,7 +1409,7 @@ async def contest_cancel_command(message: Message):
         return
     with connect_db() as db:
         cur = db.execute(
-            "UPDATE contests SET status='cancelled' WHERE id=? AND status IN ('scheduled','open','drawing','awaiting_claim')",
+            "UPDATE contests SET status='cancelled' WHERE id=? AND status IN ('scheduled','countdown','open','drawing','awaiting_claim')",
             (int(parts[1]),),
         )
     await message.answer("✅ Конкурс отменён." if cur.rowcount else "Активный конкурс с таким ID не найден.")
@@ -1554,8 +1554,6 @@ async def contest_proof_photo_handler(message: Message):
     with connect_db() as db:
         db.execute("DELETE FROM contest_proof_requests WHERE contest_id=? AND user_id=?", (cid,message.from_user.id))
     count, delayed = await contest_register_participant(cid, message.from_user, proof_file_id)
-
-        target = db.execute("SELECT target_count,post_message_id FROM contests WHERE id=?", (cid,)).fetchone()
     await message.answer(
         f"✅ Скриншот принят! Ты " + ("попал в список ожидания проверки подписки на 5 минут." if delayed else "участвуешь в конкурсе!") +
         f"\n👥 Сейчас участников: {count}."
@@ -1614,6 +1612,12 @@ async def contest_scheduler():
                     "SELECT id,winner_id,winners_history FROM contests WHERE status='awaiting_claim' AND claim_deadline<=?",
                     (now.isoformat(),),
                 ).fetchall()
+                rechecks = db.execute(
+                    "SELECT r.contest_id,r.user_id,c.required_channels,c.target_count,c.post_message_id "
+                    "FROM contest_rechecks r JOIN contests c ON c.id=r.contest_id "
+                    "WHERE r.check_at<=? AND c.status='open'",
+                    (now.isoformat(),),
+                ).fetchall()
                 for (cid,) in scheduled:
                     db.execute(
                         "UPDATE contests SET status='countdown' WHERE id=? AND status='scheduled'",
@@ -1626,6 +1630,44 @@ async def contest_scheduler():
                 if cid not in contest_countdown_tasks:
                     task = asyncio.create_task(contest_countdown(cid))
                     contest_countdown_tasks[cid] = task
+            for cid, uid, channels_raw, target_count, post_message_id in rechecks:
+                channels = json.loads(channels_raw or "[]") if contest_setting("contest_subscription_enabled", "1") else []
+                ok, missing = await contest_membership_ok(uid, channels)
+                if ok is None:
+                    with connect_db() as db:
+                        db.execute(
+                            "UPDATE contest_rechecks SET check_at=? WHERE contest_id=? AND user_id=?",
+                            ((now+timedelta(minutes=2)).isoformat(),cid,uid),
+                        )
+                    continue
+                with connect_db() as db:
+                    db.execute("DELETE FROM contest_rechecks WHERE contest_id=? AND user_id=?", (cid,uid))
+                    if ok:
+                        db.execute(
+                            "UPDATE contest_participants SET proof_status=CASE WHEN proof_file_id IS NULL THEN 'approved' ELSE 'pending' END "
+                            "WHERE contest_id=? AND user_id=? AND proof_status='pending_recheck'",
+                            (cid,uid),
+                        )
+                    else:
+                        db.execute("DELETE FROM contest_participants WHERE contest_id=? AND user_id=? AND proof_status='pending_recheck'", (cid,uid))
+                    count = db.execute(
+                        "SELECT COUNT(*) FROM contest_participants WHERE contest_id=? AND proof_status!='pending_recheck'",
+                        (cid,),
+                    ).fetchone()[0]
+                try:
+                    await bot.send_message(
+                        uid,
+                        f"✅ Подписка повторно проверена через 5 минут. {'Ты остаёшься участником конкурса #' + str(cid) + '!' if ok else 'Ты отписался от обязательного канала, поэтому участие в конкурсе #' + str(cid) + ' отменено.'}",
+                    )
+                except Exception:
+                    pass
+                if ok and target_count and count >= target_count:
+                    asyncio.create_task(contest_draw(cid, "Набрано нужное количество участников"))
+            for cid, uid, channels_raw, target_count, post_message_id in rechecks:
+                # The queue row is removed above or rescheduled on API failure.
+                pass
+            for cid, uid, channels_raw, target_count, post_message_id in rechecks:
+                pass
             for (cid,) in open_due:
                 await contest_draw(cid, "Наступило время итогов")
             for cid, winner_id, history_raw in expired:
@@ -1885,54 +1927,16 @@ async def start_command(message: Message):
     if await security_block_notice(message):
         return
 
-    # Deep-link from a contest: restore the appropriate participation flow.
+    # Contest deep links only open the bot; the user must press Participate again
+    # so the same subscription and captcha checks are applied as in the channel.
     start_parts = (message.text or "").split(maxsplit=1)
     payload = start_parts[1].strip() if len(start_parts) > 1 else ""
     if payload.startswith("contest_") and payload[8:].isdigit():
         contest_id = int(payload[8:])
-        with connect_db() as db:
-            contest = db.execute(
-                "SELECT required_channels,conditions_text,status,screenshot_required FROM contests WHERE id=?",
-                (contest_id,),
-            ).fetchone()
-        if contest and contest[2] == "open":
-            channels = json.loads(contest[0] or "[]")
-            ok, missing = await contest_membership_ok(user.id, channels)
-            if ok is None:
-                await message.answer(f"Не удалось проверить подписку на {missing}. Попробуй ещё раз позже.")
-                return
-            if not ok:
-                await message.answer(
-                    f"Сначала подпишись на {missing}, затем вернись к посту конкурса и нажми «Участвовать» ещё раз."
-                )
-                return
-            if not bool(contest[3]):
-                with connect_db() as db:
-                    db.execute(
-                        "INSERT OR IGNORE INTO contest_participants(contest_id,user_id,username,full_name,joined_at,proof_file_id,proof_status) "
-                        "VALUES(?,?,?,?,?,NULL,'approved')",
-                        (contest_id,user.id,user.username,user.full_name,datetime.now(timezone.utc).isoformat()),
-                    )
-                    count = db.execute("SELECT COUNT(*) FROM contest_participants WHERE contest_id=?", (contest_id,)).fetchone()[0]
-                    target = db.execute("SELECT target_count,post_message_id FROM contests WHERE id=?", (contest_id,)).fetchone()
-                await message.answer(f"✅ Ты участвуешь в конкурсе #{contest_id}!\n👥 Сейчас участников: {count}.")
-                if target and target[0] and count >= target[0]:
-                    asyncio.create_task(contest_draw(contest_id, "Набрано нужное количество участников"))
-                return
-            with connect_db() as db:
-                db.execute(
-                    "INSERT INTO contest_proof_requests(contest_id,user_id,requested_at) VALUES(?,?,?) "
-                    "ON CONFLICT(contest_id,user_id) DO UPDATE SET requested_at=excluded.requested_at",
-                    (contest_id,user.id,datetime.now(timezone.utc).isoformat()),
-                )
-            condition_text = contest[1] or "Выполни условия, указанные в посте конкурса."
-            await message.answer(
-                f"🎉 <b>Поздравляем! Ты почти участвуешь в конкурсе #{contest_id}.</b>\n\n"
-                f"📋 <b>Условия:</b>\n{escape(condition_text)}\n\n"
-                "Отправь сюда скриншот выполнения условий. После проверки скриншота ты попадёшь в список участников.",
-                parse_mode=ParseMode.HTML,
-            )
-            return
+        await message.answer(
+            f"Бот готов к участию в конкурсе #{contest_id}. Вернись к посту и нажми «Участвовать» ещё раз."
+        )
+        return
 
     rows = []
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
