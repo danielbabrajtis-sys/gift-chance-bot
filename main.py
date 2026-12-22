@@ -2387,8 +2387,9 @@ def weekly_invite_leaders(start_at, limit=10):
             "SELECT r.inviter_id, COALESCE(u.username,''), "
             "MAX(0, COUNT(*) - COALESCE(MAX(a.amount), 0)) AS invited "
             "FROM referrals r LEFT JOIN users u ON u.user_id=r.inviter_id "
-            "LEFT JOIN weekly_invite_adjustments a "
-            "ON a.inviter_id=r.inviter_id AND a.period_start=? "
+            "LEFT JOIN (SELECT inviter_id, SUM(amount) AS amount "
+            "FROM weekly_invite_adjustments WHERE period_start=? GROUP BY inviter_id) a "
+            "ON a.inviter_id=r.inviter_id "
             "WHERE r.joined_at >= ? GROUP BY r.inviter_id "
             "HAVING MAX(0, COUNT(*) - COALESCE(MAX(a.amount), 0)) > 0 "
             "ORDER BY invited DESC, MIN(r.joined_at) ASC LIMIT ?",
