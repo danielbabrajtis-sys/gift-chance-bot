@@ -20,6 +20,7 @@ from aiogram.types import WebAppInfo
 from aiohttp import web
 from ai_assistant import init_ii_abum_db, handle_ii_abum_message
 import hmac, hashlib, json, time, urllib.parse, re
+from PIL import Image, ImageDraw
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -1610,6 +1611,47 @@ async def contest_register_participant(contest_id, user, proof_file_id=None):
     return count, delayed
 
 
+def create_contest_shape_captcha():
+    """Generate a visual shape-counting captcha."""
+    image = Image.new("RGB", (640, 480), "#f7f8fc")
+    draw = ImageDraw.Draw(image)
+    try:
+        title_font = ImageFont.truetype("DejaVuSans-Bold.ttf", 25)
+        small_font = ImageFont.truetype("DejaVuSans.ttf", 16)
+    except OSError:
+        title_font = ImageFont.load_default()
+        small_font = ImageFont.load_default()
+    shape_key, shape_label = random.choice([
+        ("circle", "кругов"), ("triangle", "треугольников"), ("square", "квадратов")
+    ])
+    correct = random.randint(4, 8)
+    cells = [(x, y) for y in range(4) for x in range(4)]
+    random.shuffle(cells)
+    other_shapes = [s for s in ("circle", "triangle", "square") if s != shape_key]
+    shapes = [shape_key] * correct + [random.choice(other_shapes) for _ in range(16 - correct)]
+    random.shuffle(shapes)
+    draw.rounded_rectangle((14, 14, 626, 466), radius=22, fill="white", outline="#d9deea", width=3)
+    draw.text((32, 27), "ПРОВЕРКА УЧАСТИЯ", fill="#20283a", font=title_font)
+    draw.text((34, 64), f"Посчитай: сколько {shape_label}?", fill="#596579", font=small_font)
+    palette = ["#3978d6", "#e05b55", "#28a879", "#a05acb", "#e39a32", "#278e9b"]
+    for (col, row), shape in zip(cells, shapes):
+        cx, cy = 92 + col * 152, 145 + row * 76
+        size, color = random.randint(19, 25), random.choice(palette)
+        if shape == "circle":
+            draw.ellipse((cx-size, cy-size, cx+size, cy+size), fill=color, outline="#263247", width=2)
+        elif shape == "square":
+            draw.rounded_rectangle((cx-size, cy-size, cx+size, cy+size), radius=4, fill=color, outline="#263247", width=2)
+        else:
+            points = [(cx, cy-size-3), (cx-size-3, cy+size), (cx+size+3, cy+size)]
+            draw.polygon(points, fill=color, outline="#263247")
+            draw.line(points + [points[0]], fill="#263247", width=2)
+    draw.text((34, 430), "Выбери количество кнопкой под изображением", fill="#7a8496", font=small_font)
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    output.seek(0)
+    return output, correct, shape_label
+
+
 @router.callback_query(lambda q: q.data and q.data.startswith("contest_captcha:"))
 async def contest_captcha_callback(query: CallbackQuery):
     user = query.from_user
@@ -1698,9 +1740,13 @@ async def contest_join_callback(query: CallbackQuery):
         return
 
     if bool(row[5]):
-        x, y = random.randint(2, 9), random.randint(1, 8)
-        correct = x + y
-        options = list({correct, correct + random.randint(1, 3), max(1, correct - random.randint(1, 3)), correct + random.randint(4, 6)})
+        captcha_image, correct, shape_label = create_contest_shape_captcha()
+        options = {correct}
+        while len(options) < 4:
+            candidate = correct + random.choice([-3, -2, -1, 1, 2, 3])
+            if 1 <= candidate <= 12:
+                options.add(candidate)
+        options = list(options)
         random.shuffle(options)
         expires = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
         with connect_db() as db:
@@ -1710,19 +1756,20 @@ async def contest_join_callback(query: CallbackQuery):
                 (cid,user.id,correct,expires),
             )
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=str(value), callback_data=f"contest_captcha:{cid}:{value}")]
-            for value in options
+            [InlineKeyboardButton(text=str(value), callback_data=f"contest_captcha:{cid}:{value}") for value in options[:2]],
+            [InlineKeyboardButton(text=str(value), callback_data=f"contest_captcha:{cid}:{value}") for value in options[2:]],
         ])
         try:
-            await bot.send_message(
+            from aiogram.types import BufferedInputFile
+            await bot.send_photo(
                 user.id,
-                f"🧩 <b>Проверка перед участием в конкурсе #{cid}</b>\n\nСколько будет <b>{x} + {y}</b>?\nВыбери правильный ответ в течение 5 минут.",
+                photo=BufferedInputFile(captcha_image.getvalue(), filename="contest_captcha.png"),
+                caption=f"🧩 <b>Проверка перед участием в конкурсе #{cid}</b>\\n\\nПосчитай, сколько <b>{shape_label}</b> на картинке.\\nВыбери правильный ответ в течение 5 минут.",
                 reply_markup=keyboard,
                 parse_mode=ParseMode.HTML,
             )
-            await query.answer("📩 Я отправил капчу в личные сообщения бота.", show_alert=True)
+            await query.answer("📩 Я отправил визуальную капчу в личные сообщения бота.", show_alert=True)
         except Exception:
-            me = await bot.get_me()
             await query.answer(
                 "Сначала открой бота и нажми Start, затем вернись к конкурсу и нажми «Участвовать» ещё раз.",
                 show_alert=True,
