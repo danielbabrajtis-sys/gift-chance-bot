@@ -196,6 +196,8 @@ def init_db():
         # Отдельный баланс самого бота. Значение задаётся только при первом запуске.
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('bot_balance_stars', '88536')")
         db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('gift_drops_enabled', '1')")
+        # Реферальные ссылки временно выключены по умолчанию для защиты от накрутки.
+        db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('referrals_enabled', '0')")
         # Применяем обновлённые базовые веса /gift один раз; дальше их можно менять через /setweight.
         defaults_applied = db.execute(
             "SELECT value FROM settings WHERE key = 'gift_weights_v3_applied'"
@@ -365,6 +367,12 @@ def gifts_enabled():
     with connect_db() as db:
         row = db.execute("SELECT value FROM settings WHERE key = 'gift_drops_enabled'").fetchone()
     return row is None or row[0] == '1'
+
+
+def referrals_enabled():
+    with connect_db() as db:
+        row = db.execute("SELECT value FROM settings WHERE key = 'referrals_enabled'").fetchone()
+    return row is not None and row[0] == '1'
 
 
 def set_gifts_enabled(enabled, actor_id=None):
@@ -931,10 +939,53 @@ async def start_command(message: Message):
 
 
 # =========================
+# УПРАВЛЕНИЕ ПРИГЛАШЕНИЯМИ
+# =========================
+@router.message(Command("invite_off"))
+async def invite_off_command(message: Message):
+    if not message.from_user or not is_owner(message.from_user.id):
+        await message.answer("⛔ Команда доступна только владельцу бота.")
+        return
+    with connect_db() as db:
+        links = db.execute("SELECT link FROM invite_links").fetchall()
+        db.execute("UPDATE settings SET value='0' WHERE key='referrals_enabled'")
+    revoked = 0
+    failed = 0
+    for (link,) in links:
+        try:
+            await bot.revoke_chat_invite_link(chat_id=CHANNEL_ID, invite_link=link)
+            revoked += 1
+        except Exception:
+            failed += 1
+            logger.exception("Не удалось отозвать реферальную ссылку")
+    with connect_db() as db:
+        db.execute("DELETE FROM invite_links")
+    await message.answer(
+        "⛔ <b>Приглашения отключены.</b>\n"
+        "Команда /invite больше не выдаёт ссылки, а начисление билетов за новые вступления остановлено.\n"
+        f"Отозвано старых ссылок: {revoked}. Ошибок отзыва: {failed}.",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(Command("invite_on"))
+async def invite_on_command(message: Message):
+    if not message.from_user or not is_owner(message.from_user.id):
+        await message.answer("⛔ Команда доступна только владельцу бота.")
+        return
+    with connect_db() as db:
+        db.execute("UPDATE settings SET value='1' WHERE key='referrals_enabled'")
+    await message.answer("✅ Приглашения снова включены. Команда /invite выдаёт новые личные ссылки.")
+
+
+# =========================
 # ЛИЧНАЯ ССЫЛКА
 # =========================
 @router.message(Command("invite"))
 async def invite_command(message: Message):
+    if not referrals_enabled():
+        await message.answer("⛔ Приглашения временно отключены администрацией. Попробуй позже.")
+        return
     user = message.from_user
     register_user(user.id, user.username)
     if await security_block_notice(message):
@@ -1024,6 +1075,8 @@ def is_target_channel(chat):
 
 @router.chat_member()
 async def track_referral(event: ChatMemberUpdated):
+    if not referrals_enabled():
+        return
     if not is_target_channel(event.chat):
         return
     if is_active_member(event.old_chat_member) or not is_active_member(event.new_chat_member):
@@ -3330,7 +3383,6 @@ async def main():
         public_commands = [
             BotCommand(command="start", description="Инструкция и правила"),
             BotCommand(command="profile", description="Мой профиль и статистика"),
-            BotCommand(command="invite", description="Личная ссылка и билеты"),
             BotCommand(command="gift", description="Открыть рулетку"),
             BotCommand(command="quests", description="Ежедневные задания"),
             BotCommand(command="streak", description="Серия активности"),
@@ -3351,6 +3403,8 @@ async def main():
         ]
         await bot.set_my_commands(public_commands)
         admin_commands = public_commands + [
+            BotCommand(command="invite_on", description="Включить приглашения"),
+            BotCommand(command="invite_off", description="Отключить приглашения и отозвать ссылки"),
             BotCommand(command="admin", description="Панель управления"),
             BotCommand(command="admins", description="Команды управления, топы и события"),
             BotCommand(command="cases", description="Список обращений"),
