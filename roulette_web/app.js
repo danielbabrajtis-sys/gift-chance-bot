@@ -61,7 +61,7 @@ function renderWheel() {
   </svg>`;
   rotor.querySelectorAll(".wheel-sector").forEach(sector => {
     sector.addEventListener("click", () => {
-      if (confirmed || spinning) return;
+      if (confirmed || spinning || !state?.rouletteEnabled) return;
       const index = Number(sector.dataset.cell);
       if (selected.includes(index)) selected = selected.filter(item => item !== index);
       else if (selected.length < 2) selected = [...selected, index];
@@ -75,8 +75,10 @@ function updateControls() {
   $("selectionHelp").textContent = confirmed
     ? "Ставки зафиксированы. Запускай колесо!"
     : `Выбрано секторов: ${selected.length} из 2`;
-  $("confirm").disabled = selected.length !== 2 || confirmed || spinning;
-  $("spin").disabled = !confirmed || spinning || !state || state.tickets < 1;
+  const rouletteEnabled = !!state?.rouletteEnabled;
+  $("confirm").disabled = !rouletteEnabled || selected.length !== 2 || confirmed || spinning;
+  $("spin").disabled = !rouletteEnabled || !confirmed || spinning || !state || state.tickets < 1;
+  $("quickSpin").disabled = !rouletteEnabled;
   $("tickets").textContent = state ? state.tickets : "—";
   $("chance").textContent = state ? state.winChance + "%" : "—";
 }
@@ -98,9 +100,11 @@ async function load() {
     state = await api("/api/roulette/state");
     renderHistory(state.history || []);
     updateControls();
-    $("status").textContent = state.tickets < 1
-      ? "Билеты закончились. Приглашай друзей командой /invite."
-      : "Выбери два сектора на колесе и крути!";
+    $("status").textContent = !state.rouletteEnabled
+      ? "Рулетка временно отключена администрацией."
+      : state.tickets < 1
+        ? "Билеты закончились. Приглашай друзей командой /invite."
+        : "Выбери два сектора на колесе и крути!";
   } catch (error) {
     $("status").textContent = error.message;
     $("confirm").disabled = true;
@@ -148,7 +152,7 @@ function showResult(data) {
 }
 
 async function spin() {
-  if (spinning || !confirmed || !state || state.tickets < 1) return;
+  if (spinning || !confirmed || !state || !state.rouletteEnabled || state.tickets < 1) return;
   spinning = true;
   $("spin").disabled = true;
   $("spin").textContent = "КОЛЕСО КРУТИТСЯ…";
