@@ -66,3 +66,35 @@ footer{text-align:center;color:#716481;font-size:10px;letter-spacing:1.5px;margi
 .prize-item{min-width:0;display:flex;flex-direction:column;align-items:center;gap:5px;padding:10px 3px;border-radius:12px;background:#ffffff08;color:#f8e9c8}
 .prize-item span{font-size:23px}.prize-item b{font-size:10px;white-space:nowrap}
 @media(max-width:390px){.prize-grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}.prize-item{padding:8px 1px}.prize-item span{font-size:20px}.prize-item b{font-size:9px}}
+
+/* Green prediction slider and Mystery Box tab */
+.game-tabs{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:18px 0 6px}
+.game-tab{border:1px solid #ffffff1b;border-radius:13px;padding:13px 8px;background:#ffffff09;color:#b9abc9;font-weight:900;font-size:13px}
+.game-tab.active{background:linear-gradient(100deg,#176c47,#20945d);border-color:#5ce59a;color:#fff;box-shadow:0 6px 20px #1fa76538}
+.guess-control{padding:13px 15px 10px;margin:0 0 12px;border:1px solid #ffffff18;border-radius:14px;background:#100d18}
+.guess-heading{display:flex;justify-content:space-between;align-items:center;color:#a99fbc;font-size:10px;font-weight:900;letter-spacing:1px}
+.guess-heading strong{color:#6af0a4;font-size:12px}
+#guess{display:block;width:100%;margin:17px 0 6px;accent-color:#38e88d;height:8px;cursor:grab}
+#guess:disabled{opacity:.5;cursor:default}
+.guess-scale{display:flex;justify-content:space-between;color:#847895;font-size:9px;font-weight:900}
+.wheel-sector.chosen path{fill:#168653;stroke:#80ffb3;stroke-width:5}
+.wheel-sector.landed-win path{fill:#168653;stroke:#fff;stroke-width:7;filter:drop-shadow(0 0 9px #66ffab)}
+.wheel-sector.landed-lose path{fill:#6b3048;stroke:#ffb1c2;stroke-width:7;filter:drop-shadow(0 0 9px #ff8da8)}
+.case-stage{height:220px;display:grid;place-items:center;position:relative;overflow:hidden}
+.case-aura{position:absolute;width:190px;height:150px;border-radius:50%;background:#a44dff30;filter:blur(35px);transition:all .5s}
+.case-box{position:relative;width:150px;height:135px;z-index:2;filter:drop-shadow(0 13px 18px #0009)}
+.case-body{position:absolute;bottom:0;left:8px;width:134px;height:91px;border:3px solid #e8caff;border-radius:12px 12px 18px 18px;background:linear-gradient(145deg,#b77bff,#6334a5 72%);display:grid;place-items:center;font-size:54px;box-shadow:inset 0 -12px 20px #30145b88}
+.case-lid{position:absolute;top:13px;left:0;width:150px;height:40px;border:3px solid #f0d8ff;border-radius:12px 12px 7px 7px;background:linear-gradient(145deg,#e4bdff,#8750c9);z-index:3;transition:transform .8s cubic-bezier(.2,.8,.2,1)}
+.case-lock{position:absolute;top:48px;left:0;width:150px;text-align:center;z-index:4;color:#fff2b0;font-size:20px;text-shadow:0 0 12px #fff}
+.case-stage.opening .case-lid{transform:translateY(-56px) rotate(-13deg)}
+.case-stage.opening .case-box{animation:caseShake .22s ease-in-out 5}
+.case-stage.opened .case-lid{transform:translateY(-56px) rotate(-13deg)}
+.case-stage.opened .case-aura{background:#fff0a655;filter:blur(45px)}
+@keyframes caseShake{0%,100%{transform:translateX(0) rotate(0)}25%{transform:translateX(-5px) rotate(-3deg)}75%{transform:translateX(5px) rotate(3deg)}}
+.mystery-odds{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:6px 0 16px}
+.mystery-odds div{padding:13px 8px;text-align:center;border-radius:13px;background:#100d18;border:1px solid #ffffff18}
+.mystery-odds strong{display:block;font-size:22px;color:#ff9da9}
+.mystery-odds div:last-child strong{color:#7df3ae}
+.mystery-odds span{display:block;margin-top:3px;color:#a99fbc;font-size:10px}
+.case-button{width:100%;border:0;border-radius:15px;padding:16px;background:linear-gradient(100deg,#7040b8,#a15be4);color:#fff;font-size:14px;font-weight:1000;letter-spacing:.7px;box-shadow:0 8px 25px #8b4ad944}
+.case-button:disabled{opacity:.5}
