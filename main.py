@@ -5507,6 +5507,86 @@ async def roulette_api(request):
             "gifts": [{"key": key, "name": name, "rare": bool(rare)} for key, name, weight, rare in gifts],
         })
 
+    if request.path.endswith("/mystery") and request.method == "POST":
+        day = today_utc()
+        # Одна бесплатная попытка в день, как в существующей команде /mystery.
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            free_used = db.execute(
+                "SELECT 1 FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1 LIMIT 1",
+                (uid, day),
+            ).fetchone()
+            if free_used:
+                db.rollback()
+                return web.json_response({
+                    "error": "Ежедневная попытка уже использована. Возвращайся завтра!",
+                    "available": False,
+                }, status=400)
+            db.execute(
+                "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?,'daily',1)",
+                (uid, day),
+            )
+            update_streak_for_activity(db, uid, day)
+            db.commit()
+
+        secure_random = random.SystemRandom()
+        won = should_award_mystery(secure_random.random())
+        gift_key = None
+        gift_name = None
+        if won:
+            pool = [
+                ("teddy", "🧸 Мишка", 100), ("heart", "❤️ Сердце", 100),
+                ("rose", "🌹 Роза", 35), ("mystery", "🎁 Подарок", 30),
+                ("cake", "🎂 Торт", 12), ("bottle", "🍾 Шампанское", 10),
+                ("bouquet", "💐 Букет", 10), ("rocket", "🚀 Ракета", 8),
+                ("ring", "💍 Кольцо", 2), ("diamond", "💎 Алмаз", 2),
+                ("cup", "🏆 Кубок", 1), ("nft", "✨ NFT", 0.01),
+            ]
+            gift_key, gift_name, _weight = secure_random.choices(
+                pool, weights=[item[2] for item in pool], k=1
+            )[0]
+            with connect_db() as db:
+                db.execute(
+                    "INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)",
+                    (uid, gift_key, gift_name, utc_timestamp_string()),
+                )
+            log_action(f"Выигрыш в Mystery Box: {gift_name}", actor_id=uid)
+            try:
+                await bot.send_message(
+                    uid,
+                    f"🎉 Поздравляем! В Mystery Box тебе выпало: {gift_name}",
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception:
+                logger.info("Не удалось отправить личное уведомление Mystery Box пользователю %s", uid)
+            announcement_chat_id = await resolve_discussion_group_chat_id()
+            if announcement_chat_id is not None:
+                winner_name = escape(user.get("first_name", "Игрок"))
+                username = user.get("username")
+                winner_link = (
+                    f'<a href="https://t.me/{escape(username, quote=True)}">{winner_name}</a>'
+                    if username else f'<a href="tg://user?id={uid}">{winner_name}</a>'
+                )
+                try:
+                    sent = await bot.send_message(
+                        chat_id=announcement_chat_id,
+                        text=f"🎉 <b>Выигрыш в Mystery Box!</b>\nПобедитель: {winner_link}\nПодарок: {gift_name}",
+                        parse_mode=ParseMode.HTML,
+                    )
+                    await bot.pin_chat_message(
+                        chat_id=announcement_chat_id,
+                        message_id=sent.message_id,
+                        disable_notification=True,
+                    )
+                except Exception:
+                    logger.exception("Не удалось опубликовать выигрыш Mystery Box")
+        return web.json_response({
+            "won": bool(won),
+            "giftKey": gift_key,
+            "giftName": gift_name,
+            "message": f"Тебе выпало: {gift_name}" if won else "Кейс пустой. Попробуй завтра!",
+        })
+
     if request.path.startswith("/api/roulette/spin") and request.method == "POST":
         # Telegram Android WebView has been observed sending this POST with an
         # empty body despite fetch() receiving a JSON object. Prefer the
@@ -5538,11 +5618,12 @@ async def roulette_api(request):
 
         if (
             not isinstance(selected_cells, list)
-            or len(selected_cells) != 2
-            or any(type(cell) is not int or cell < 0 or cell > 9 for cell in selected_cells)
-            or selected_cells[0] == selected_cells[1]
+            or len(selected_cells) != 1
+            or type(selected_cells[0]) is not int
+            or selected_cells[0] < 0
+            or selected_cells[0] > 9
         ):
-            return web.json_response({"error": "Выбери ровно две разные клетки."}, status=400)
+            return web.json_response({"error": "Выбери один сектор зелёным указателем."}, status=400)
 
         secure_random = random.SystemRandom()
         selected = None
@@ -5669,6 +5750,7 @@ async def start_upgrader_web_server():
     app.router.add_get("/roulette-v7", roulette_index)
     app.router.add_get("/api/roulette/state", roulette_api)
     app.router.add_post("/api/roulette/spin", roulette_api)
+    app.router.add_post("/api/roulette/mystery", roulette_api)
     app.router.add_post("/api/roulette/announce", roulette_api)
     app.router.add_post("/api/roulette/spin/{cells}", roulette_api)
     app.router.add_get("/roulette/assets/{filename}", roulette_asset)
