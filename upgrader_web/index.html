@@ -14,33 +14,54 @@
       <div class="logo">ABUM<span>ROULETTE</span></div>
       <div id="user" class="user">Загрузка…</div>
     </header>
-
     <section class="stats">
       <div class="stat"><span>🎟️ БИЛЕТЫ</span><strong id="tickets">—</strong></div>
       <div class="stat"><span>👥 ПРИГЛАШЕНО</span><strong id="referrals">—</strong></div>
-      <div class="stat"><span>🍀 ШАНС ПОБЕДЫ</span><strong id="chance">25%</strong></div>
+      <div class="stat"><span>🍀 ШАНС ПРИЗА</span><strong id="chance">25%</strong></div>
     </section>
-
-    <main class="panel">
+    <nav class="tabs" aria-label="Игры">
+      <button class="tab active" data-tab="roulette">🎯 Рулетка</button>
+      <button class="tab" data-tab="mystery">🎁 Mystery Box</button>
+    </nav>
+    <main id="roulettePanel" class="panel">
       <div class="hero">
-        <div class="eyebrow">ТВОЯ УДАЧА — ТВОЙ ВЫБОР</div>
-        <h1>Выбери <span>2 клетки</span></h1>
-        <p>Отметь две клетки, которые станут зелёными, подтверди выбор и запускай рулетку.</p>
+        <div class="eyebrow">ПОПРОБУЙ УГАДАТЬ</div>
+        <h1>Куда упадёт <span>стрелка?</span></h1>
+        <p>Передвинь зелёный указатель на сектор, где, по твоему мнению, остановится стрелка.</p>
       </div>
-
-      <div id="cells" class="cells" aria-label="Десять клеток рулетки"></div>
-      <div id="selectionHelp" class="hint">Выбрано: 0 из 2</div>
-
-      <button id="confirm" class="primary" disabled>ПОДТВЕРДИТЬ КЛЕТКИ</button>
-      <button id="spin" class="primary spin hidden" disabled>🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ</button>
-      <button id="quickSpin" class="quick hidden" type="button" aria-pressed="false">⚡ БЫСТРОЕ ВРАЩЕНИЕ: ВЫКЛ</button>
-      <button id="again" class="secondary hidden">ВЫБРАТЬ КЛЕТКИ ЗАНОВО</button>
-
+      <div class="wheel-wrap">
+        <div class="wheel-pointer">▼</div>
+        <div id="wheel" class="wheel" aria-label="Рулетка из десяти секторов"></div>
+        <div class="wheel-center">ABUM</div>
+      </div>
+      <div class="guess-block">
+        <div class="guess-label"><span>ТВОЯ СТАВКА</span><strong id="guessValue">СЕКТОР 1</strong></div>
+        <input id="guess" type="range" min="0" max="9" step="1" value="0" aria-label="Выбрать сектор">
+        <div class="range-labels"><span>01</span><span>05</span><span>10</span></div>
+      </div>
+      <button id="spin" class="primary">🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ</button>
       <div id="result" class="result hidden" aria-live="polite"></div>
-      <p class="disclaimer">Одна попытка стоит один билет. Шанс получить подарок — прежние 25%, шанс проигрыша — 75%. Выбор зелёных клеток не меняет вероятность: результат определяет сервер.</p>
+      <p class="disclaimer">Одна попытка стоит один билет. Шанс получить подарок — 25%. Выбранный сектор влияет на направление угадывания, но не меняет вероятность выигрыша.</p>
       <p id="disabledNotice" class="notice hidden">Выпадение подарков временно отключено администрацией.</p>
     </main>
-
+    <main id="mysteryPanel" class="panel hidden">
+      <div class="hero">
+        <div class="eyebrow">ОТКРОЙ ТАЙНУЮ КОРОБКУ</div>
+        <h1>Mystery <span>Box</span></h1>
+        <p>Внутри может оказаться подарок… а может быть ничего. Всё решает удача.</p>
+      </div>
+      <div id="caseStage" class="case-stage">
+        <div id="caseBox" class="case-box"><div class="case-lock">✦</div><div class="case-lid"></div><div class="case-body">🎁</div><div class="case-glow"></div></div>
+        <div class="case-shadow"></div>
+      </div>
+      <div class="odds">
+        <div><strong>99,5%</strong><span>Пустой кейс</span></div>
+        <div><strong>0,5%</strong><span>Подарок</span></div>
+      </div>
+      <button id="openCase" class="primary case-button">🔓 ОТКРЫТЬ КЕЙС</button>
+      <div id="caseResult" class="result hidden" aria-live="polite"></div>
+      <p class="disclaimer">Одна бесплатная попытка в день. Дополнительные попытки можно получить за ежедневные задания в /quests.</p>
+    </main>
     <footer>ABUM • PLAY SMART</footer>
   </div>
   <script src="app.js"></script>
