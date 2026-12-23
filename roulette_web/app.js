@@ -96,4 +96,6 @@ async function openCase(){
   }finally{caseBusy=false;$("openCase").disabled=false;$("openCase").textContent="🔓 ОТКРЫТЬ КЕЙС";}
 }
 $("openCase").addEventListener("click",openCase);
-$("guess").value="0";renderWheel();load();
+$("guess").value="0";renderWheel();
+if(new URLSearchParams(window.location.search).get("tab")==="mystery")setTab("mysteryPanel");
+load();
