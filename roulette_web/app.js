@@ -1,4 +1,4 @@
-// Gift Chance roulette + Mystery Box build 2026-12-24
+// Gift Chance roulette + Mystery Box + quests + batch spins
 const tg = window.Telegram?.WebApp;
 tg?.ready(); tg?.expand();
 const $ = id => document.getElementById(id);
@@ -23,12 +23,26 @@ function renderWheel(active=-1,landed=lastLanded,won=lastWon){
   }).join("");
   rotor.innerHTML=`<svg viewBox="0 0 320 320" role="img" aria-label="Рулетка из десяти секторов">${sectors}<circle cx="160" cy="160" r="35" fill="#171027" stroke="#f4d58c" stroke-width="5"/><circle cx="160" cy="160" r="25" fill="#d9a64e"/><text x="160" y="166" text-anchor="middle" class="wheel-center-fallback">🎁</text><image href="/roulette/bot-avatar" x="138" y="138" width="44" height="44" preserveAspectRatio="xMidYMid slice"/></svg>`;
 }
+function selectedSpinCount(){
+  const raw=Number.parseInt($("spinCount").value||"1",10);
+  return Math.max(1,Math.min(100,Number.isFinite(raw)?raw:1));
+}
 function updateControls(){
   $("tickets").textContent=state?state.tickets:"—";
   $("chance").textContent=state?state.winChance+"%":"20%";
-  $("spin").disabled=spinning||!state||!state.rouletteEnabled||state.tickets<1;
+  const count=selectedSpinCount(),tickets=state?.tickets||0;
+  $("spinCount").max=String(Math.max(1,Math.min(100,tickets)));
+  $("spinCost").textContent=`Стоимость: ${count} ${count===1?"билет":"билетов"}`;
+  $("spin").disabled=spinning||!state||!state.rouletteEnabled||tickets<1||count>tickets;
   $("guess").disabled=spinning||!state?.rouletteEnabled;
+  $("spinCount").disabled=spinning||!state?.rouletteEnabled;
   $("quickSpin").disabled=spinning;
+  if(!$("openCase").dataset.busy){
+    const available=!!state?.mysteryAvailable;
+    $("openCase").disabled=caseBusy||!available;
+    $("openCase").textContent=available?"🔓 ОТКРЫТЬ КЕЙС":"НЕТ ПОПЫТОК";
+  }
+  $("mysteryAttempts").textContent=state?`Бесплатная попытка сегодня: ${state.mysteryDailyFree?"доступна":"использована"} · Дополнительные: ${state.mysteryBonusAttempts||0}`:"Загрузка попыток…";
 }
 function renderHistory(items){
   $("history").innerHTML=items.length?items.map(item=>{
@@ -36,14 +50,24 @@ function renderHistory(items){
     return `<div class="history-item"><div><strong>${item.won?"🎁 "+String(item.giftName):"🌙 Без выигрыша"}</strong><small>${date} · сектор ${Number.isInteger(item.cell)?item.cell+1:"—"}</small></div><span class="${item.won?"win":"lose"}">${item.won?"ПОБЕДА":"МИМО"}</span></div>`;
   }).join(""):'<p class="empty">История пока пуста</p>';
 }
+function renderQuests(quests=[]){
+  const names={invite_3:"Пригласи 3 новых участников в канал",messages_500:"Напиши 500 сообщений в чате"};
+  $("questList").innerHTML=quests.map(q=>{
+    const progress=Math.min(q.target,Math.max(0,q.progress||0)),percent=Math.round(progress/q.target*100);
+    return `<article class="quest-card">
+      <div class="quest-top"><strong>${names[q.key]||q.title}</strong><span class="quest-reward">+1 попытка</span></div>
+      <div class="quest-progress-line"><span>${progress} / ${q.target}</span><b>${q.claimed?"ВЫПОЛНЕНО":percent+"%"}</b></div>
+      <div class="quest-track"><i style="width:${percent}%"></i></div>
+      <small>${q.claimed?"Награда уже начислена":"Выполни задание — попытка начислится автоматически."}</small>
+    </article>`;
+  }).join("");
+}
 async function load(){
   try{
-    state=await api("/api/roulette/state");renderHistory(state.history||[]);updateControls();
+    state=await api("/api/roulette/state");renderHistory(state.history||[]);renderQuests(state.mysteryQuests||[]);updateControls();
     $("status").textContent=!state.rouletteEnabled?"Рулетка временно отключена администрацией.":state.tickets<1?"Билеты закончились. Приглашай друзей командой /invite.":"Передвинь зелёный указатель и запускай колесо!";
     $("guessValue").textContent="СЕКТОР "+(selected[0]+1);
     $("guess").value=String(selected[0]);renderWheel();
-    $("openCase").disabled=!state.mysteryAvailable;
-    if(!state.mysteryAvailable)$("openCase").textContent="ПРИХОДИ ЗАВТРА";
   }catch(e){$("status").textContent=e.message;$("spin").disabled=true;$("openCase").disabled=true;}
 }
 function setTab(tab){
@@ -55,10 +79,16 @@ document.querySelectorAll(".game-tab").forEach(b=>b.addEventListener("click",()=
 $("guess").addEventListener("input",()=>{
   if(spinning)return;selected=[Number($("guess").value)];lastLanded=-1;$("guessValue").textContent="СЕКТОР "+(selected[0]+1);renderWheel();
 });
+$("spinCount").addEventListener("input",updateControls);
 async function animateToCell(target,fast=false,won=false){
-  const rotor=$("wheelRotor"),duration=fast?1600:4800,current=((wheelRotation%360)+360)%360,needed=(360-target*36-current+360)%360;
-  wheelRotation+=360*(fast?4:6)+needed;rotor.style.transition=`transform ${duration}ms ${fast?"cubic-bezier(.18,.72,.16,1)":"cubic-bezier(.10,.72,.08,1)"}`;rotor.style.transform=`rotate(${wheelRotation}deg)`;
-  await sleep(duration+150);renderWheel(-1,target,won);rotor.style.transition="none";rotor.style.transform=`rotate(${wheelRotation}deg)`;
+  const rotor=$("wheelRotor"),duration=fast?760:3000,current=((wheelRotation%360)+360)%360,needed=(360-target*36-current+360)%360;
+  wheelRotation+=360*(fast?3:5)+needed;
+  rotor.style.transition=`transform ${duration}ms ${fast?"cubic-bezier(.18,.72,.16,1)":"cubic-bezier(.10,.72,.08,1)"}`;
+  rotor.style.transform=`rotate(${wheelRotation}deg)`;
+  await sleep(duration+100);
+  lastLanded=target;lastWon=!!won;renderWheel(-1,target,won);
+  rotor.style.transition="transform 260ms ease-out";rotor.style.transform="rotate(0deg)";
+  await sleep(280);rotor.style.transition="none";wheelRotation=0;
 }
 function showResult(data){
   $("result").className="result "+(data.won?"success":"failure");$("resultIcon").textContent=data.won?"🎉":"😿";$("resultTitle").textContent=data.won?"Поздравляем!":"В этот раз мимо";
@@ -67,33 +97,50 @@ function showResult(data){
 }
 async function spin(){
   if(spinning||!state||!state.rouletteEnabled||state.tickets<1)return;
-  spinning=true;updateControls();$("spin").textContent="КОЛЕСО КРУТИТСЯ…";$("status").textContent="Колесо набирает скорость…";$("result").classList.add("hidden");
+  const requested=selectedSpinCount();
+  if(requested>state.tickets){$("status").textContent="У тебя недостаточно билетов для такого количества прокруток.";return;}
+  spinning=true;updateControls();$("result").classList.add("hidden");
+  const wins=[];let lastData=null,completed=0;
   try{
-    const data=await api(`/api/roulette/spin/${encodeURIComponent(JSON.stringify([selected[0]]))}`,"POST");
-    lastLanded=data.cell;lastWon=!!data.won;
-    await animateToCell(data.cell,quickSpin,data.won);
-    await api("/api/roulette/announce","POST",{attemptId:data.attemptId});
-    state.tickets=data.tickets;showResult(data);$("status").textContent=data.tickets>0?"Можешь попробовать ещё раз.":"Билеты закончились. Приглашай друзей!";
+    for(let i=0;i<requested;i++){
+      $("spin").textContent=requested>1?`ПРОКРУТКА ${i+1} ИЗ ${requested}…`:"КОЛЕСО КРУТИТСЯ…";
+      $("status").textContent=requested>1?`Быстрая прокрутка ${i+1}/${requested}`:"Колесо набирает скорость…";
+      const data=await api(`/api/roulette/spin/${encodeURIComponent(JSON.stringify([selected[0]]))}`,"POST");
+      lastData=data;completed++;state.tickets=data.tickets;updateControls();
+      if(data.won)wins.push(data.giftName||"Подарок");
+      await animateToCell(data.cell,requested>1||quickSpin,data.won);
+      try{await api("/api/roulette/announce","POST",{attemptId:data.attemptId});}
+      catch(announceError){console.warn("Не удалось отправить объявление о результате",announceError);}
+      if(requested>1)$("status").textContent=`Готово ${completed}/${requested}. Выигрышей: ${wins.length}. Осталось билетов: ${state.tickets}.`;
+      if(i+1<requested)await sleep(100);
+    }
+    if(lastData)showResult(lastData);
     await load();
-  }catch(e){$("status").textContent=e.message;}
-  finally{spinning=false;$("spin").textContent="🎡 КРУТИТЬ ЗА 1 БИЛЕТ";updateControls();}
+    $("status").textContent=requested>1?
+      `Завершено: ${completed} из ${requested}. Выигрышей: ${wins.length}${wins.length?" ("+wins.join(", ")+")":""}. Осталось билетов: ${state.tickets}.`:
+      (state.tickets>0?"Можешь попробовать ещё раз.":"Билеты закончились. Приглашай друзей!");
+  }catch(e){
+    $("status").textContent=`Выполнено ${completed} из ${requested}. ${e.message}`;
+    await load();
+  }finally{spinning=false;$("spin").textContent="🎡 КРУТИТЬ";updateControls();}
 }
 $("spin").addEventListener("click",spin);
 $("quickSpin").addEventListener("click",()=>{quickSpin=!quickSpin;$("quickSpin").textContent=quickSpin?"⚡ Быстрое вращение: ВКЛ":"⚡ Быстрое вращение: ВЫКЛ";$("quickSpin").classList.toggle("quick-on",quickSpin);});
 async function openCase(){
-  if(caseBusy)return;caseBusy=true;$("openCase").disabled=true;$("openCase").textContent="КЕЙС ОТКРЫВАЕТСЯ…";$("caseResult").classList.add("hidden");
+  if(caseBusy||!state?.mysteryAvailable)return;
+  caseBusy=true;$("openCase").dataset.busy="1";$("openCase").disabled=true;$("openCase").textContent="КЕЙС ОТКРЫВАЕТСЯ…";$("caseResult").classList.add("hidden");
   $("caseStage").classList.remove("opened");$("caseStage").classList.add("opening");
   try{
     await sleep(1450);
     const data=await api("/api/roulette/mystery","POST",{});
     $("caseStage").classList.remove("opening");$("caseStage").classList.add("opened");await sleep(550);
     $("caseResult").className="result "+(data.won?"success":"failure");$("caseResultIcon").textContent=data.won?"✨":"😿";$("caseResultTitle").textContent=data.won?"НЕВЕРОЯТНО!":"КЕЙС ПУСТОЙ";
-    $("caseResultText").textContent=data.won?"Тебе выпало: "+data.giftName:"В этот раз ничего не выпало. Возвращайся завтра!";
+    $("caseResultText").textContent=data.won?"Тебе выпало: "+data.giftName:"В этот раз ничего не выпало. Попробуй выполнить задания или приходи завтра!";
     $("caseResult").classList.remove("hidden");
-    $("openCase").disabled=true;$("openCase").textContent="ПРИХОДИ ЗАВТРА";
+    await load();
   }catch(e){
     $("caseStage").classList.remove("opening");$("caseResult").className="result failure";$("caseResultIcon").textContent="⚠️";$("caseResultTitle").textContent="Не удалось открыть";$("caseResultText").textContent=e.message;$("caseResult").classList.remove("hidden");
-  }finally{caseBusy=false;$("openCase").disabled=false;$("openCase").textContent="🔓 ОТКРЫТЬ КЕЙС";}
+  }finally{caseBusy=false;delete $("openCase").dataset.busy;updateControls();}
 }
 $("openCase").addEventListener("click",openCase);
 $("guess").value="0";renderWheel();
