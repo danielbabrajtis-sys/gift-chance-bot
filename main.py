@@ -2578,90 +2578,19 @@ async def streak_command(message: Message):
 
 @router.message(Command("mystery"))
 async def mystery_command(message: Message):
-    # Команда доступна и в личке, и в группах. Анонимные сообщения не имеют
-    # user_id, поэтому их нельзя безопасно привязать к ежедневной попытке.
-    user = message.from_user
-    if not user or user.is_bot:
-        await message.answer("⚠️ Запусти Mystery Box от своего аккаунта, не анонимно.")
+    # Старый отдельный запуск заменён вкладкой Mystery Box внутри Mini App.
+    if message.chat.type != "private":
+        await message.answer("🎁 Mystery Box теперь находится во второй вкладке мини-приложения. Открой бота в личных сообщениях и нажми /gift.")
         return
-    uid = user.id
-    register_user(uid, user.username)
-    day = today_utc()
-    with connect_db() as db:
-        db.execute("BEGIN IMMEDIATE")
-        free_used = db.execute(
-            "SELECT 1 FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1 LIMIT 1",
-            (uid, day),
-        ).fetchone()
-        if free_used:
-            db.rollback()
-            already_used = True
-        else:
-            db.execute(
-                "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?, 'daily',1)",
-                (uid, day),
-            )
-            update_streak_for_activity(db, uid, day)
-            db.commit()
-            already_used = False
-    if already_used:
-        await message.answer(
-            "🎁 Ежедневная попытка Mystery Box уже использована. Возвращайся завтра!",
-            parse_mode=ParseMode.HTML,
-        )
+    base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    mystery_url = base_url + "/roulette-v8?build=20261224-1&tab=mystery" if base_url.startswith("https://") else ""
+    if not mystery_url:
+        await message.answer("🎁 Mystery Box теперь находится во второй вкладке рулетки. Открой /gift.")
         return
-
-    if not should_award_mystery(random.random()):
-        await message.answer(
-            "🎁 <b>Mystery Box</b>\n\nВ этот раз ничего не выпало 😔\nПопробуй снова завтра!",
-            parse_mode=ParseMode.HTML,
-        )
-        return
-
-    pool = [
-        ("teddy", "🧸 Мишка", 100), ("heart", "❤️ Сердце", 100),
-        ("rose", "🌹 Роза", 35), ("mystery", "🎁 Подарок", 30),
-        ("cake", "🎂 Торт", 12), ("bottle", "🍾 Шампанское", 10),
-        ("bouquet", "💐 Букет", 10), ("rocket", "🚀 Ракета", 8),
-        ("ring", "💍 Кольцо", 2), ("diamond", "💎 Алмаз", 2),
-        ("cup", "🏆 Кубок", 1), ("nft", "✨ NFT", 0.01),
-    ]
-    key, name, _weight = random.choices(pool, weights=[item[2] for item in pool], k=1)[0]
-    with connect_db() as db:
-        db.execute(
-            "INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)",
-            (uid, key, name, utc_timestamp_string()),
-        )
-    await message.answer(
-        f"🎁 <b>Mystery Box</b>\n\nТебе выпало: {name}\n\nШанс получить подарок — 0,5%.",
-        parse_mode=ParseMode.HTML,
-    )
-
-    # Если Mystery запущен в группе — объявляем выигрыш там же.
-    # В личке используем привязанную группу обсуждений.
-    announcement_chat_id = (
-        message.chat.id if message.chat.type in ("group", "supergroup")
-        else await resolve_discussion_group_chat_id()
-    )
-    if announcement_chat_id is not None:
-        winner_name = escape(user.full_name)
-        winner_link = (
-            f'<a href="https://t.me/{escape(user.username, quote=True)}">{winner_name}</a>'
-            if user.username else f'<a href="tg://user?id={user.id}">{winner_name}</a>'
-        )
-        public_text = f"🎉 <b>Выигрыш в Mystery Box!</b>\nПобедитель: {winner_link}\nПодарок: {name}"
-        try:
-            sent = await bot.send_message(
-                chat_id=announcement_chat_id, text=public_text,
-                parse_mode=ParseMode.HTML,
-            )
-            await bot.pin_chat_message(
-                chat_id=announcement_chat_id, message_id=sent.message_id,
-                disable_notification=True,
-            )
-        except Exception:
-            logger.exception("Не удалось опубликовать или закрепить выигрыш Mystery Box в чате %s", announcement_chat_id)
-
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🎁 Открыть Mystery Box", web_app=WebAppInfo(url=mystery_url))
+    ]])
+    await message.answer("🎁 <b>Mystery Box</b> теперь внутри рулетки. Нажми кнопку ниже, чтобы открыть кейс.", parse_mode=ParseMode.HTML, reply_markup=keyboard)
 
 
 @router.message(Command("profile"))
@@ -5843,7 +5772,6 @@ async def main():
             BotCommand(command="remove_invites", description="Корректировка недельного топа (админ)"),
             BotCommand(command="gift", description="Рулетка за билет"),
             BotCommand(command="streak", description="Серия активности"),
-            BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="roulette", description="Открыть рулетку подарков"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
