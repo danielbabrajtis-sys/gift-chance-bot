@@ -307,6 +307,18 @@ def init_db():
             CREATE TABLE IF NOT EXISTS user_streaks (user_id INTEGER PRIMARY KEY, last_day TEXT, streak INTEGER NOT NULL DEFAULT 0, best_streak INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS streak_rewards (user_id INTEGER NOT NULL, milestone INTEGER NOT NULL, rewarded_at TEXT NOT NULL, PRIMARY KEY(user_id,milestone));
             CREATE TABLE IF NOT EXISTS mystery_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, day TEXT NOT NULL, source TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS mystery_attempt_balances (
+                user_id INTEGER PRIMARY KEY,
+                attempts INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS mystery_quest_progress (
+                user_id INTEGER NOT NULL,
+                quest_key TEXT NOT NULL,
+                progress INTEGER NOT NULL DEFAULT 0,
+                claimed INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(user_id, quest_key)
+            );
             CREATE TABLE IF NOT EXISTS mystery_wins (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, gift_name TEXT NOT NULL, won_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS tiktok_videos (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, added_by INTEGER NOT NULL, added_at TEXT DEFAULT CURRENT_TIMESTAMP, active INTEGER NOT NULL DEFAULT 1);
             CREATE TABLE IF NOT EXISTS tiktok_likes (user_id INTEGER NOT NULL, video_id INTEGER NOT NULL, liked_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id, video_id));
@@ -2200,7 +2212,7 @@ async def start_command(message: Message):
 
     rows = []
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
-    roulette_url = (base_url + "/roulette-v8?build=20261224-1") if base_url.startswith("https://") else ""
+    roulette_url = (base_url + "/roulette-v9?build=20261224-2") if base_url.startswith("https://") else ""
     if roulette_url.startswith("https://"):
         rows.append([InlineKeyboardButton(text="🎡 Открыть рулетку", web_app=WebAppInfo(url=roulette_url))])
     rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
@@ -2362,6 +2374,39 @@ async def remember_group_when_bot_added(event):
         logger.exception("Не удалось обновить список групп при изменении статуса бота")
 
 
+def update_mystery_quest_progress(db, user_id, quest_key, increment=1):
+    """Update a one-time Mystery Box quest and credit one bonus opening when completed."""
+    targets = {"invite_3": 3, "messages_500": 500}
+    target = targets.get(quest_key)
+    if target is None or increment <= 0:
+        return False
+    db.execute(
+        "INSERT OR IGNORE INTO mystery_quest_progress(user_id,quest_key,progress,claimed) VALUES(?,?,0,0)",
+        (user_id, quest_key),
+    )
+    row = db.execute(
+        "SELECT progress,claimed FROM mystery_quest_progress WHERE user_id=? AND quest_key=?",
+        (user_id, quest_key),
+    ).fetchone()
+    progress, claimed = row
+    if claimed:
+        return False
+    progress = min(target, progress + int(increment))
+    completed = progress >= target
+    db.execute(
+        "UPDATE mystery_quest_progress SET progress=?,claimed=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND quest_key=?",
+        (progress, int(completed), user_id, quest_key),
+    )
+    if completed:
+        db.execute(
+            "INSERT INTO mystery_attempt_balances(user_id,attempts) VALUES(?,1) "
+            "ON CONFLICT(user_id) DO UPDATE SET attempts=attempts+1",
+            (user_id,),
+        )
+        return True
+    return False
+
+
 @router.chat_member()
 async def track_referral(event: ChatMemberUpdated):
     """Единая точка обработки вступлений: Telegram передаёт chat_member только одному обработчику."""
@@ -2405,6 +2450,8 @@ async def track_referral(event: ChatMemberUpdated):
             recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
                                 (inviter_id, cutoff)).fetchone()[0]
             total = credit_referral(db, joined.id, inviter_id)
+            if total is not None:
+                update_mystery_quest_progress(db, inviter_id, "invite_3", 1)
         if total is None:
             logger.info("Повторное приглашение: invited=%s inviter=%s", joined.id, inviter_id)
             return
@@ -2583,7 +2630,7 @@ async def mystery_command(message: Message):
         await message.answer("🎁 Mystery Box теперь находится во второй вкладке мини-приложения. Открой бота в личных сообщениях и нажми /gift.")
         return
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
-    mystery_url = base_url + "/roulette-v8?build=20261224-1&tab=mystery" if base_url.startswith("https://") else ""
+    mystery_url = base_url + "/roulette-v9?build=20261224-2&tab=mystery" if base_url.startswith("https://") else ""
     if not mystery_url:
         await message.answer("🎁 Mystery Box теперь находится во второй вкладке рулетки. Открой /gift.")
         return
@@ -2591,6 +2638,48 @@ async def mystery_command(message: Message):
         InlineKeyboardButton(text="🎁 Открыть Mystery Box", web_app=WebAppInfo(url=mystery_url))
     ]])
     await message.answer("🎁 <b>Mystery Box</b> теперь внутри рулетки. Нажми кнопку ниже, чтобы открыть кейс.", parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
+@router.message(Command("mystery_add"))
+async def mystery_add_command(message: Message):
+    if not message.from_user or not is_owner(message.from_user.id):
+        await message.answer("⛔ Дополнительные попытки Mystery Box может выдавать только владелец бота.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3:
+        await message.answer("Формат: /mystery_add @username количество\nМожно также указать Telegram ID.")
+        return
+    target_text = parts[1].strip()
+    try:
+        amount = int(parts[2])
+    except ValueError:
+        await message.answer("⛔ Количество попыток должно быть целым числом.")
+        return
+    if amount < 1 or amount > 10000:
+        await message.answer("⛔ Можно выдать от 1 до 10000 попыток за команду.")
+        return
+    with connect_db() as db:
+        if target_text.lstrip("-").isdigit():
+            target_id = int(target_text)
+        else:
+            username = target_text.lstrip("@").lower()
+            row = db.execute("SELECT user_id FROM users WHERE lower(username)=?", (username,)).fetchone()
+            target_id = row[0] if row else None
+        if not target_id:
+            await message.answer("⛔ Пользователь не найден. Он должен хотя бы один раз запустить бота.")
+            return
+        db.execute(
+            "INSERT INTO mystery_attempt_balances(user_id,attempts) VALUES(?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET attempts=attempts+excluded.attempts",
+            (target_id, amount),
+        )
+        balance = db.execute("SELECT attempts FROM mystery_attempt_balances WHERE user_id=?", (target_id,)).fetchone()[0]
+    log_action(f"Выдано {amount} дополнительных попыток Mystery Box", actor_id=message.from_user.id, target_id=target_id)
+    await message.answer(
+        f"✅ Выдано <b>{amount}</b> дополнительных попыток Mystery Box.\n"
+        f"🆔 Игрок: <code>{target_id}</code>\n🎁 Дополнительных попыток теперь: <b>{balance}</b>.",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 @router.message(Command("profile"))
@@ -4940,6 +5029,10 @@ async def last_comment_game_handler(message: Message):
     if (message.text or "").lstrip().startswith("/"):
         return
 
+    # Считаем обычные сообщения в группе обсуждений для Mystery Box-квеста.
+    with connect_db() as db:
+        update_mystery_quest_progress(db, user.id, "messages_500", 1)
+
     # Регистрируем username участника и проверяем персональные призы.
     register_user(user.id, user.username)
 
@@ -5428,6 +5521,17 @@ async def roulette_api(request):
                 "SELECT 1 FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1 LIMIT 1",
                 (uid, today_utc()),
             ).fetchone()
+            mystery_bonus_row = db.execute(
+                "SELECT attempts FROM mystery_attempt_balances WHERE user_id=?", (uid,)
+            ).fetchone()
+            mystery_bonus = mystery_bonus_row[0] if mystery_bonus_row else 0
+            quest_rows = {
+                key: (progress, claimed)
+                for key, progress, claimed in db.execute(
+                    "SELECT quest_key,progress,claimed FROM mystery_quest_progress WHERE user_id=?",
+                    (uid,),
+                ).fetchall()
+            }
         history = [
             {"won": bool(won), "giftName": gift_name or "Ничего", "date": created_at,
              "cell": result_cell}
@@ -5438,7 +5542,13 @@ async def roulette_api(request):
             "winChance": int(GIFT_PROBABILITY * 100),
             "giftsEnabled": gift_drops_enabled,
             "rouletteEnabled": roulette_enabled,
-            "mysteryAvailable": not bool(mystery_used),
+            "mysteryAvailable": (not bool(mystery_used)) or mystery_bonus > 0,
+            "mysteryDailyFree": not bool(mystery_used),
+            "mysteryBonusAttempts": mystery_bonus,
+            "mysteryQuests": [
+                {"key":"invite_3","title":"Пригласи 3 новых участников в канал","progress":quest_rows.get("invite_3",(0,0))[0],"target":3,"claimed":bool(quest_rows.get("invite_3",(0,0))[1]),"reward":1},
+                {"key":"messages_500","title":"Напиши 500 сообщений в чате","progress":quest_rows.get("messages_500",(0,0))[0],"target":500,"claimed":bool(quest_rows.get("messages_500",(0,0))[1]),"reward":1},
+            ],
             "history": history,
             "gifts": [{"key": key, "name": name, "rare": bool(rare)} for key, name, weight, rare in gifts],
         })
@@ -5452,15 +5562,26 @@ async def roulette_api(request):
                 "SELECT 1 FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1 LIMIT 1",
                 (uid, day),
             ).fetchone()
+            source = "daily"
             if free_used:
-                db.rollback()
-                return web.json_response({
-                    "error": "Ежедневная попытка уже использована. Возвращайся завтра!",
-                    "available": False,
-                }, status=400)
+                bonus_row = db.execute(
+                    "SELECT attempts FROM mystery_attempt_balances WHERE user_id=?", (uid,)
+                ).fetchone()
+                bonus_count = bonus_row[0] if bonus_row else 0
+                if bonus_count < 1:
+                    db.rollback()
+                    return web.json_response({
+                        "error": "Попытки закончились. Выполни квесты или получи дополнительную попытку от владельца.",
+                        "available": False,
+                    }, status=400)
+                db.execute(
+                    "UPDATE mystery_attempt_balances SET attempts=attempts-1 WHERE user_id=? AND attempts>0",
+                    (uid,),
+                )
+                source = "bonus"
             db.execute(
-                "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?,'daily',1)",
-                (uid, day),
+                "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?,?,1)",
+                (uid, day, source),
             )
             update_streak_for_activity(db, uid, day)
             db.commit()
@@ -5685,6 +5806,7 @@ async def start_upgrader_web_server():
     app.router.add_get("/roulette", roulette_index)
     app.router.add_get("/roulette-v7", roulette_index)
     app.router.add_get("/roulette-v8", roulette_index)
+    app.router.add_get("/roulette-v9", roulette_index)
     app.router.add_get("/api/roulette/state", roulette_api)
     app.router.add_post("/api/roulette/spin", roulette_api)
     app.router.add_post("/api/roulette/mystery", roulette_api)
@@ -5799,6 +5921,7 @@ async def main():
             BotCommand(command="nftroulette", description="NFT в следующей прокрутке /gift"),
             BotCommand(command="roulette_on", description="Включить рулетку"),
             BotCommand(command="roulette_off", description="Выключить рулетку"),
+            BotCommand(command="mystery_add", description="Выдать попытки Mystery Box (владелец)"),
             BotCommand(command="set_nft_image", description="Установить картинку NFT"),
             BotCommand(command="send_gifts", description="Шуточный выигрыш ничего"),
             BotCommand(command="send_giftss", description="Шуточный выигрыш 1 звезды"),
