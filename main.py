@@ -2544,7 +2544,7 @@ async def gift_command(message: Message):
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     # Always issue a versioned, never-before-used Mini App URL.
     # Telegram Android may keep an old WebView alive even after asset cache headers change.
-    roulette_url = (base_url + "/roulette-v8?build=20261224-1") if base_url.startswith("https://") else ""
+    roulette_url = (base_url + "/roulette-v9?build=20261224-2") if base_url.startswith("https://") else ""
     if not roulette_url.startswith("https://"):
         await message.answer(
             "🎡 Рулетка пока не подключена. Попробуй немного позже.",
