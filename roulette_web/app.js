@@ -3,7 +3,7 @@ const tg = window.Telegram?.WebApp;
 tg?.ready(); tg?.expand();
 const $ = id => document.getElementById(id);
 const initData = tg?.initData || "";
-let state = null, selected = [0], spinning = false, wheelRotation = 0, quickSpin = false, caseBusy = false;
+let state = null, selected = [0], spinning = false, wheelRotation = 0, quickSpin = false, caseBusy = false, lastLanded = -1, lastWon = false;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function api(path,method="GET",body=null){
   const headers={"X-Telegram-Init-Data":initData,"Accept":"application/json"};
@@ -15,7 +15,7 @@ async function api(path,method="GET",body=null){
 }
 function polar(radius,degrees){const r=degrees*Math.PI/180;return{x:160+radius*Math.cos(r),y:160+radius*Math.sin(r)};}
 function sectorPath(index){const center=-90+index*36,start=polar(145,center-18),end=polar(145,center+18);return `M 160 160 L ${start.x.toFixed(2)} ${start.y.toFixed(2)} A 145 145 0 0 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)} Z`;}
-function renderWheel(active=-1,landed=-1,won=false){
+function renderWheel(active=-1,landed=lastLanded,won=lastWon){
   const rotor=$("wheelRotor");if(!rotor)return;
   const sectors=Array.from({length:10},(_,i)=>{
     const guess=selected[0]===i,label=polar(99,-90+i*36),fill=guess?"#168653":(i%2?"#392650":"#50336d"),cls=[guess?"chosen":"",i===active?"active":"",i===landed?(won?"landed-win":"landed-lose"):""].join(" ");
@@ -53,7 +53,7 @@ function setTab(tab){
 }
 document.querySelectorAll(".game-tab").forEach(b=>b.addEventListener("click",()=>setTab(b.dataset.tab)));
 $("guess").addEventListener("input",()=>{
-  if(spinning)return;selected=[Number($("guess").value)];$("guessValue").textContent="СЕКТОР "+(selected[0]+1);renderWheel();
+  if(spinning)return;selected=[Number($("guess").value)];lastLanded=-1;$("guessValue").textContent="СЕКТОР "+(selected[0]+1);renderWheel();
 });
 async function animateToCell(target,fast=false,won=false){
   const rotor=$("wheelRotor"),duration=fast?1600:4800,current=((wheelRotation%360)+360)%360,needed=(360-target*36-current+360)%360;
@@ -70,6 +70,7 @@ async function spin(){
   spinning=true;updateControls();$("spin").textContent="КОЛЕСО КРУТИТСЯ…";$("status").textContent="Колесо набирает скорость…";$("result").classList.add("hidden");
   try{
     const data=await api(`/api/roulette/spin/${encodeURIComponent(JSON.stringify([selected[0]]))}`,"POST");
+    lastLanded=data.cell;lastWon=!!data.won;
     await animateToCell(data.cell,quickSpin,data.won);
     await api("/api/roulette/announce","POST",{attemptId:data.attemptId});
     state.tickets=data.tickets;showResult(data);$("status").textContent=data.tickets>0?"Можешь попробовать ещё раз.":"Билеты закончились. Приглашай друзей!";
