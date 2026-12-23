@@ -98,3 +98,21 @@ footer{text-align:center;color:#716481;font-size:10px;letter-spacing:1.5px;margi
 .mystery-odds span{display:block;margin-top:3px;color:#a99fbc;font-size:10px}
 .case-button{width:100%;border:0;border-radius:15px;padding:16px;background:linear-gradient(100deg,#7040b8,#a15be4);color:#fff;font-size:14px;font-weight:1000;letter-spacing:.7px;box-shadow:0 8px 25px #8b4ad944}
 .case-button:disabled{opacity:.5}
+
+/* Batch ticket selection and Mystery Box quests */
+.spin-quantity{display:grid;grid-template-columns:1fr auto;align-items:center;gap:7px 12px;margin:12px 0;padding:13px;border:1px solid #ffffff18;border-radius:13px;background:#100d18}
+.spin-quantity label{font-size:10px;font-weight:900;letter-spacing:.8px;color:#c5b7d7}
+.spin-quantity input{width:76px;padding:9px 7px;border-radius:9px;border:1px solid #6f5a8b;background:#211735;color:#fff;text-align:center;font-size:16px;font-weight:900}
+.spin-quantity span{grid-column:1/-1;color:#9e90b1;font-size:10px}
+.quests-panel{margin-top:16px;padding:16px;border:1px solid #ffffff18;border-radius:18px;background:linear-gradient(145deg,#211735,#171027)}
+.quests-description{font-size:12px;line-height:1.5;color:#a99fbc;margin:0 0 13px}
+.quest-list{display:grid;gap:10px}
+.quest-card{padding:13px;border:1px solid #ffffff14;border-radius:13px;background:#100d18}
+.quest-top,.quest-progress-line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.quest-top strong{font-size:12px;color:#f6edff}
+.quest-reward{font-size:10px;font-weight:900;color:#7df3ae;white-space:nowrap}
+.quest-progress-line{margin-top:11px;color:#a99fbc;font-size:10px}
+.quest-progress-line b{color:#f3d18a}
+.quest-track{height:7px;border-radius:99px;background:#ffffff16;overflow:hidden;margin:7px 0}
+.quest-track i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#168653,#70efaa)}
+.quest-card small{font-size:10px;color:#8f829f}
