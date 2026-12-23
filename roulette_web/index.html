@@ -4,63 +4,77 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#100b20">
-  <title>Gift Chance — Рулетка</title>
-  <link rel="stylesheet" href="/roulette/assets/style.css?v=roulette-20261221-10">
+  <title>Gift Chance — Игры</title>
+  <link rel="stylesheet" href="/roulette/assets/style.css?v=roulette-20261224-1">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
   <main class="app">
     <header class="topbar">
       <div class="brand-mark">GC</div>
-      <div><p class="eyebrow">GIFT CHANCE</p><h1>Рулетка подарков</h1></div>
+      <div><p class="eyebrow">GIFT CHANCE</p><h1>Игровая зона</h1></div>
       <div class="ticket-pill"><span>🎟️</span><strong id="tickets">—</strong></div>
     </header>
-
-    <section class="intro">
-      <p class="eyebrow">ТВОЙ ШАНС</p>
-      <h2>Сделай ставку на два сектора</h2>
-      <p>Нажми на любые два сектора колеса, подтверди ставку и запускай вращение. Одна попытка стоит один билет.</p>
+    <nav class="game-tabs" aria-label="Игры">
+      <button class="game-tab active" data-tab="roulettePanel">🎯 Рулетка</button>
+      <button class="game-tab" data-tab="mysteryPanel">🎁 Mystery Box</button>
+    </nav>
+    <section id="roulettePanel">
+      <section class="intro">
+        <p class="eyebrow">ТВОЙ ШАНС</p>
+        <h2>Угадай сектор</h2>
+        <p>Передвинь зелёный ползунок на сектор, где, по твоему мнению, остановится стрелка. Затем запускай рулетку!</p>
+      </section>
+      <section class="game-panel">
+        <div class="wheel-stage"><div class="wheel-pointer" aria-hidden="true">↓</div><div id="wheelRotor" class="wheel-rotor"></div></div>
+        <div class="guess-control">
+          <div class="guess-heading"><span>ТВОЙ ПРОГНОЗ</span><strong id="guessValue">СЕКТОР 1</strong></div>
+          <input id="guess" type="range" min="0" max="9" step="1" value="0" aria-label="Передвинуть зелёный указатель на выбранный сектор">
+          <div class="guess-scale"><span>01</span><span>05</span><span>10</span></div>
+        </div>
+        <button class="quick-spin-button" id="quickSpin" type="button">⚡ Быстрое вращение: ВЫКЛ</button>
+        <button class="spin-button" id="spin" disabled>🎡 КРУТИТЬ ЗА 1 БИЛЕТ</button>
+        <p class="hint" id="status">Подключаем рулетку…</p>
+        <div class="odds-note">Шанс выигрыша — <strong id="chance">20%</strong>. Прогноз задаёт сектор, а шанс приза остаётся прежним.</div>
+      </section>
+      <section class="prizes-panel">
+        <div class="section-heading"><h2>Какие призы можно выиграть</h2><span>ПРИЗЫ РУЛЕТКИ</span></div>
+        <div class="prize-grid">
+          <div class="prize-item"><span>✨</span><b>NFT</b></div><div class="prize-item"><span>💎</span><b>Алмаз</b></div>
+          <div class="prize-item"><span>💍</span><b>Кольцо</b></div><div class="prize-item"><span>🏆</span><b>Кубок</b></div>
+          <div class="prize-item"><span>💐</span><b>Букет</b></div><div class="prize-item"><span>🎂</span><b>Торт</b></div>
+          <div class="prize-item"><span>🌹</span><b>Роза</b></div><div class="prize-item"><span>🧸</span><b>Мишка</b></div>
+          <div class="prize-item"><span>❤️</span><b>Сердце</b></div><div class="prize-item"><span>🎁</span><b>Подарок</b></div>
+        </div>
+      </section>
+      <section class="result hidden" id="result">
+        <div class="result-icon" id="resultIcon">🎁</div><h2 id="resultTitle">Результат</h2><p id="resultText"></p>
+      </section>
+      <section class="history-section">
+        <div class="section-heading"><h2>История попыток</h2><span>ПОСЛЕДНИЕ 15</span></div>
+        <div id="history" class="history-list"><p class="empty">История пока пуста</p></div>
+      </section>
     </section>
-
-    <section class="game-panel">
-      <div class="wheel-stage"><div class="wheel-pointer" aria-hidden="true"></div><div id="wheelRotor" class="wheel-rotor"></div></div>
-      <p class="selection-hint" id="selectionHelp">Выбрано: 0 из 2</p>
-      <button class="confirm-button" id="confirm" disabled>ПОДТВЕРДИТЬ СТАВКУ</button>
-      <button class="quick-spin-button" id="quickSpin" type="button">⚡ Быстрое вращение: ВЫКЛ</button>
-      <button class="spin-button hidden" id="spin" disabled>🎡 КРУТИТЬ ЗА 1 БИЛЕТ</button>
-      <button class="again-button hidden" id="again">ВЫБРАТЬ КЛЕТКИ ЗАНОВО</button>
-      <p class="hint" id="status">Подключаем рулетку…</p>
-      <div class="odds-note">Шанс выигрыша — <strong id="chance">20%</strong>. Результат честно определяет сервер, а колесо показывает выпавший сектор.</div>
-    </section>
-
-    <section class="prizes-panel">
-      <div class="section-heading"><h2>Какие призы можно выиграть</h2><span>ПРИЗЫ РУЛЕТКИ</span></div>
-      <div class="prize-grid">
-        <div class="prize-item"><span>✨</span><b>NFT</b></div>
-        <div class="prize-item"><span>💎</span><b>Алмаз</b></div>
-        <div class="prize-item"><span>💍</span><b>Кольцо</b></div>
-        <div class="prize-item"><span>🏆</span><b>Кубок</b></div>
-        <div class="prize-item"><span>💐</span><b>Букет</b></div>
-        <div class="prize-item"><span>🎂</span><b>Торт</b></div>
-        <div class="prize-item"><span>🌹</span><b>Роза</b></div>
-        <div class="prize-item"><span>🧸</span><b>Мишка</b></div>
-        <div class="prize-item"><span>❤️</span><b>Сердце</b></div>
-        <div class="prize-item"><span>🎁</span><b>Подарок</b></div>
-      </div>
-    </section>
-
-    <section class="result hidden" id="result">
-      <div class="result-icon" id="resultIcon">🎁</div>
-      <h2 id="resultTitle">Результат</h2>
-      <p id="resultText"></p>
-    </section>
-
-    <section class="history-section">
-      <div class="section-heading"><h2>История попыток</h2><span>ПОСЛЕДНИЕ 15</span></div>
-      <div id="history" class="history-list"><p class="empty">История пока пуста</p></div>
+    <section id="mysteryPanel" class="hidden">
+      <section class="intro">
+        <p class="eyebrow">СЕКРЕТ ВНУТРИ</p><h2>Mystery Box</h2>
+        <p>Открой кейс и проверь удачу. Почти всегда он пустой, но внутри может быть настоящий подарок.</p>
+      </section>
+      <section class="game-panel mystery-game">
+        <div id="caseStage" class="case-stage">
+          <div class="case-aura"></div><div class="case-box"><div class="case-lid"></div><div class="case-lock">✦</div><div class="case-body">🎁</div></div>
+        </div>
+        <div class="mystery-odds">
+          <div><strong>99,5%</strong><span>Ничего не выпадет</span></div>
+          <div><strong>0,5%</strong><span>Выпадет подарок</span></div>
+        </div>
+        <button class="case-button" id="openCase">🔓 ОТКРЫТЬ КЕЙС</button>
+        <p class="hint">Одна бесплатная попытка в день. Возвращайся завтра!</p>
+        <section class="result hidden" id="caseResult"><div class="result-icon" id="caseResultIcon">🎁</div><h2 id="caseResultTitle">Mystery Box</h2><p id="caseResultText"></p></section>
+      </section>
     </section>
     <footer>GIFT CHANCE <span>•</span> Удачи в игре</footer>
   </main>
-  <script src="/roulette/assets/app.js?v=roulette-20261222-1"></script>
+  <script src="/roulette/assets/app.js?v=roulette-20261224-1"></script>
 </body>
 </html>
