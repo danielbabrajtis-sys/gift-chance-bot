@@ -5416,6 +5416,8 @@ def normalize_roulette_cells(body):
     if isinstance(raw_cells, str):
         try:
             raw_cells = json.loads(raw_cells)
+            if type(raw_cells) is int:
+                raw_cells = [raw_cells]
         except (TypeError, ValueError, json.JSONDecodeError):
             raw_cells = re.split(r"[,;\s]+", raw_cells.strip())
 
@@ -5493,6 +5495,10 @@ async def roulette_api(request):
                 "SELECT value FROM settings WHERE key='roulette_enabled'"
             ).fetchone()
             roulette_enabled = roulette_switch is None or roulette_switch[0] == '1'
+            mystery_used = db.execute(
+                "SELECT 1 FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1 LIMIT 1",
+                (uid, today_utc()),
+            ).fetchone()
         history = [
             {"won": bool(won), "giftName": gift_name or "Ничего", "date": created_at,
              "cell": result_cell}
@@ -5503,6 +5509,7 @@ async def roulette_api(request):
             "winChance": int(GIFT_PROBABILITY * 100),
             "giftsEnabled": gift_drops_enabled,
             "rouletteEnabled": roulette_enabled,
+            "mysteryAvailable": not bool(mystery_used),
             "history": history,
             "gifts": [{"key": key, "name": name, "rare": bool(rare)} for key, name, weight, rare in gifts],
         })
