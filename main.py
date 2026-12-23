@@ -3132,11 +3132,12 @@ async def upgrader_api(request):
             return web.json_response({"error": "Некорректный запрос."}, status=400)
         if (
             not isinstance(selected_cells, list)
-            or len(selected_cells) != 2
-            or any(type(cell) is not int or cell < 0 or cell > 9 for cell in selected_cells)
-            or selected_cells[0] == selected_cells[1]
+            or len(selected_cells) != 1
+            or type(selected_cells[0]) is not int
+            or selected_cells[0] < 0
+            or selected_cells[0] > 9
         ):
-            return web.json_response({"error": "Выбери ровно две разные клетки."}, status=400)
+            return web.json_response({"error": "Передвинь зелёный указатель на одну позицию."}, status=400)
         if not try_consume_ticket(uid):
             return web.json_response({"error": "У тебя закончились билеты. Пригласи участника через /invite."}, status=400)
 
@@ -3167,13 +3168,13 @@ async def upgrader_api(request):
                     (uid, gift_key, gift_name),
                 )
             log_action(f"Победа в рулетке: {gift_name}; билет потрачен", actor_id=uid)
-            result_cell = secure_random.choice(selected_cells)
+            result_cell = selected_cells[0]
             # Публикация результата откладывается до завершения анимации в Mini App.
         else:
             gift_key = None
             gift_name = None
             is_rare = False
-            losing_cells = [cell for cell in range(10) if cell not in selected_cells]
+            losing_cells = [cell for cell in range(10) if cell != selected_cells[0]]
             result_cell = secure_random.choice(losing_cells)
             log_action("Поражение в рулетке; билет потрачен", actor_id=uid)
             # Публикация результата откладывается до завершения анимации в Mini App.
@@ -3193,6 +3194,72 @@ async def upgrader_api(request):
             "activeReferrals": active_referrals,
             "questCompleted": quest_completed,
             "message": ("Поздравляем! Тебе выпал подарок: " + gift_name) if won else "В этот раз без подарка. Попробуй удачу снова!",
+        })
+    if request.path.endswith("/mystery"):
+        day = today_utc()
+        # Одна бесплатная попытка в день плюс дополнительные попытки за задания.
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            free_used = db.execute(
+                "SELECT COUNT(*) FROM mystery_attempts WHERE user_id=? AND day=? AND source='daily' AND used=1",
+                (uid, day),
+            ).fetchone()[0]
+            extra = db.execute(
+                "SELECT id FROM mystery_attempts WHERE user_id=? AND day=? AND source='quest' AND used=0 ORDER BY id LIMIT 1",
+                (uid, day),
+            ).fetchone()
+            if not free_used:
+                db.execute(
+                    "INSERT INTO mystery_attempts(user_id,day,source,used) VALUES(?,?,'daily',1)",
+                    (uid, day),
+                )
+            elif extra:
+                db.execute("UPDATE mystery_attempts SET used=1 WHERE id=?", (extra[0],))
+            else:
+                db.rollback()
+                return web.json_response({
+                    "error": "Ежедневная попытка уже использована. Выполняй задания в /quests, чтобы получить дополнительную.",
+                    "available": False,
+                }, status=400)
+            db.commit()
+
+        secure_random = random.SystemRandom()
+        won = secure_random.random() < 0.005 and gifts_enabled()
+        gift_key = None
+        gift_name = None
+        is_rare = False
+        if won:
+            total_referrals, active_referrals, gifts = get_current_gift_weights(uid)
+            normalized_weights = normalize_gift_weights(gifts)
+            if gifts and normalized_weights:
+                selected_gift = secure_random.choices(gifts, weights=normalized_weights, k=1)[0]
+                gift_key, gift_name, _weight, is_rare, _boost = selected_gift
+                with connect_db() as db:
+                    db.execute(
+                        "INSERT INTO mystery_wins(user_id,gift_key,gift_name,won_at) VALUES(?,?,?,?)",
+                        (uid, gift_key, gift_name, utc_timestamp_string()),
+                    )
+                    db.execute(
+                        "INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",
+                        (uid, gift_key, gift_name),
+                    )
+                log_action(f"Победа в Mystery Box: {gift_name}", actor_id=uid)
+                try:
+                    await bot.send_message(
+                        uid,
+                        f"🎉 Поздравляем! В Mystery Box тебе выпало: {gift_name}",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception:
+                    logger.info("Не удалось отправить личное уведомление о выигрыше Mystery Box пользователю %s", uid)
+            else:
+                won = False
+        return web.json_response({
+            "won": won,
+            "gift": gift_name,
+            "available": True,
+            "tickets": get_ticket_count(uid),
+            "message": f"🎉 Тебе выпало: {gift_name}" if won else "😿 В этот раз кейс оказался пустым.",
         })
     if request.path.endswith("/announce"):
         with connect_db() as db:
@@ -3263,6 +3330,7 @@ async def start_upgrader_web_server():
     app.router.add_get("/", upgrader_index)
     app.router.add_get("/api/state", upgrader_api)
     app.router.add_post("/api/spin", upgrader_api)
+    app.router.add_post("/api/mystery", upgrader_api)
     app.router.add_post("/api/announce", upgrader_api)
     app.router.add_static("/", UPGRADER_WEB_DIR, show_index=False)
     runner = web.AppRunner(app)
