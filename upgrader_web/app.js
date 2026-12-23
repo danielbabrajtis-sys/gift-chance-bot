@@ -1,173 +1,88 @@
 const tg = window.Telegram?.WebApp;
-tg?.ready();
-tg?.expand();
-
+tg?.ready(); tg?.expand();
 const $ = id => document.getElementById(id);
 const initData = tg?.initData || "";
-let state = null;
-let selected = [];
-let confirmed = false;
-let busy = false;
-let quickSpin = false;
-
+let state = null, busy = false, lastResult = null;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-async function api(path, method = "GET", body = null) {
-  const response = await fetch(path, {
-    method,
-    headers: {
-      "X-Telegram-Init-Data": initData,
-      "Content-Type": "application/json"
-    },
-    body: body ? JSON.stringify(body) : undefined
-  });
+async function api(path, method="GET", body=null) {
+  const response = await fetch(path,{method,headers:{"X-Telegram-Init-Data":initData,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Ошибка запроса");
+  if(!response.ok) throw new Error(data.error || "Ошибка запроса");
   return data;
 }
-
-function renderCells() {
-  $("cells").innerHTML = Array.from({ length: 10 }, (_, index) => {
-    const chosen = selected.includes(index);
-    return `<button class="cell ${chosen ? "chosen" : ""} ${index === 0 ? "pointer-home" : ""}" data-cell="${index}" ${confirmed || busy ? "disabled" : ""} aria-pressed="${chosen}">
-      <span class="cell-pointer" aria-hidden="true">▼</span>
-      <span class="cell-number">${String(index + 1).padStart(2, "0")}</span>
-      <span class="cell-mark">${chosen ? "✓" : "＋"}</span>
-      <span class="cell-label">${chosen ? "ЗЕЛЁНАЯ" : "КЛЕТКА"}</span>
-    </button>`;
-  }).join("");
-
-  document.querySelectorAll(".cell").forEach(button => {
-    button.addEventListener("click", () => {
-      if (confirmed || busy) return;
-      const index = Number(button.dataset.cell);
-      if (selected.includes(index)) {
-        selected = selected.filter(item => item !== index);
-      } else if (selected.length < 2) {
-        selected = [...selected, index];
-      }
-      renderCells();
-      updateControls();
-    });
-  });
+function drawWheel(active=-1, guessed=Number($("guess").value), finalClass="") {
+  $("wheel").innerHTML = Array.from({length:10},(_,i)=>`<div class="sector ${i===guessed?"guessed":""} ${i===active?"active":""} ${i===active?finalClass:""}"><small>${String(i+1).padStart(2,"0")}</small><b>${i===guessed?"✓":"◆"}</b></div>`).join("");
 }
-
-function updateControls() {
-  $("selectionHelp").textContent = confirmed
-    ? "Зелёные клетки зафиксированы. Теперь запускай рулетку!"
-    : `Выбрано: ${selected.length} из 2`;
-
-  $("confirm").disabled = selected.length !== 2 || busy || confirmed;
-  $("spin").disabled = !confirmed || busy || !state || state.tickets < 1;
-  $("quickSpin").classList.toggle("hidden", !confirmed);
-  $("quickSpin").classList.toggle("enabled", quickSpin);
-  $("quickSpin").disabled = busy;
-  $("quickSpin").setAttribute("aria-pressed", String(quickSpin));
-  $("quickSpin").textContent = quickSpin ? "⚡ БЫСТРОЕ ВРАЩЕНИЕ: ВКЛ" : "⚡ БЫСТРОЕ ВРАЩЕНИЕ: ВЫКЛ";
-  $("tickets").textContent = state ? state.tickets : "—";
-  $("referrals").textContent = state ? state.referrals : "—";
-  $("chance").textContent = state ? `${Math.round(state.winChance * 100)}%` : "—";
-  $("disabledNotice").classList.toggle("hidden", !state || state.enabled);
-  if (state && !state.enabled) $("disabledNotice").classList.remove("hidden");
+function updateState() {
+  $("tickets").textContent=state?state.tickets:"—";
+  $("referrals").textContent=state?state.referrals:"—";
+  $("chance").textContent=state?Math.round(state.winChance*100)+"%":"25%";
+  $("disabledNotice").classList.toggle("hidden",!state||state.enabled);
+  $("spin").disabled=busy||!state||state.tickets<1||!state.enabled;
 }
-
-async function animateToCell(target, won, fast = false) {
-  const cells = [...document.querySelectorAll(".cell")];
-  cells.forEach(cell => cell.classList.remove("active", "pointer-home", "landed", "win-cell", "lose-cell"));
-  const steps = 20 + target;
-  for (let step = 0; step <= steps; step++) {
-    const index = step % 10;
-    cells.forEach(cell => cell.classList.remove("active"));
-    cells[index]?.classList.add("active");
-    const baseDelay = step < steps - 6 ? 55 : 75 + (step - (steps - 6)) * 55;
-    await sleep(fast ? Math.max(18, Math.round(baseDelay * 0.38)) : baseDelay);
-  }
-  cells.forEach(cell => cell.classList.remove("active"));
-  cells[target]?.classList.add("landed", won ? "win-cell" : "lose-cell");
-  // Стрелка после остановки всегда возвращается к стартовой клетке 01.
-  cells[0]?.classList.add("pointer-home");
+function setTab(tab) {
+  $("roulettePanel").classList.toggle("hidden",tab!=="roulette");
+  $("mysteryPanel").classList.toggle("hidden",tab!=="mystery");
+  document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
 }
-
+document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>setTab(b.dataset.tab)));
+$("guess").addEventListener("input",()=>{
+  $("guessValue").textContent="СЕКТОР "+(Number($("guess").value)+1);
+  drawWheel();
+});
 async function load() {
   try {
-    state = await api("/api/state");
-    $("user").textContent = state.user?.name || "Игрок";
-    updateControls();
-  } catch (error) {
-    $("user").textContent = "Открой через Telegram";
-    $("result").classList.remove("hidden");
-    $("result").textContent = error.message;
-    $("confirm").disabled = true;
+    state=await api("/api/state");
+    $("user").textContent=state.user?.name||"Игрок";
+    updateState();
+    drawWheel();
+  } catch(e) {
+    $("user").textContent="Открой через Telegram";
+    $("result").className="result failure"; $("result").textContent=e.message; $("result").classList.remove("hidden");
+    $("spin").disabled=true; $("openCase").disabled=true;
   }
 }
-
-$("confirm").addEventListener("click", () => {
-  if (selected.length !== 2 || busy) return;
-  confirmed = true;
-  renderCells();
-  $("confirm").classList.add("hidden");
-  $("spin").classList.remove("hidden");
-  updateControls();
-});
-
-$("quickSpin").addEventListener("click", () => {
-  if (busy) return;
-  quickSpin = !quickSpin;
-  updateControls();
-});
-
-$("spin").addEventListener("click", async () => {
-  if (!confirmed || busy || !state || state.tickets < 1) return;
-  busy = true;
-  $("spin").disabled = true;
-  $("spin").textContent = "РУЛЕТКА КРУТИТСЯ…";
-  $("result").classList.add("hidden");
-  renderCells();
-
+async function animateWheel(target,won) {
+  const guessed=Number($("guess").value), total=24+target;
+  for(let n=0;n<=total;n++) {
+    drawWheel(n%10,guessed);
+    await sleep(n<total-7?65:100+(n-(total-7))*55);
+  }
+  drawWheel(target,guessed,won?"won":"lost");
+}
+$("spin").addEventListener("click",async()=>{
+  if(busy||!state||state.tickets<1||!state.enabled)return;
+  busy=true; updateState(); $("spin").textContent="РУЛЕТКА КРУТИТСЯ…"; $("result").classList.add("hidden");
+  const guess=Number($("guess").value);
   try {
-    const result = await api("/api/spin", "POST", { green_cells: selected });
-    await animateToCell(result.cell, result.won, quickSpin);
-    // Публикуем результат в чате только после полного завершения анимации.
-    try {
-      await api("/api/announce", "POST", {});
-    } catch (announceError) {
-      console.warn("Не удалось опубликовать результат рулетки:", announceError);
-    }
-    state.tickets = result.tickets;
-    state.referrals = result.referrals;
-    state.activeReferrals = result.activeReferrals;
-    updateControls();
-
-    $("result").className = "result " + (result.won ? "success" : "failure");
-    $("result").textContent = result.won
-      ? `🎉 ПОБЕДА! ${result.gift}`
-      : "😿 В этот раз без подарка. Не расстраивайся — попробуй ещё раз!";
+    const result=await api("/api/spin","POST",{green_cells:[guess]});
+    await animateWheel(result.cell,result.won);
+    try{await api("/api/announce","POST",{});}catch(e){console.warn("Не удалось опубликовать результат",e);}
+    state.tickets=result.tickets; updateState();
+    $("result").className="result "+(result.won?"success":"failure");
+    $("result").textContent=result.won?"🎉 ПОБЕДА! "+result.gift:"😿 Стрелка остановилась на другом секторе. В этот раз без подарка!";
     $("result").classList.remove("hidden");
-    $("spin").classList.add("hidden");
-    $("again").classList.remove("hidden");
-  } catch (error) {
-    $("result").className = "result failure";
-    $("result").textContent = error.message;
-    $("result").classList.remove("hidden");
-    $("spin").textContent = "🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ";
-    renderCells();
+  } catch(e) {
+    $("result").className="result failure"; $("result").textContent=e.message; $("result").classList.remove("hidden");
+  } finally {busy=false; $("spin").textContent="🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ"; updateState();}
+});
+$("openCase").addEventListener("click",async()=>{
+  if(busy)return;
+  busy=true; $("openCase").disabled=true; $("openCase").textContent="ОТКРЫВАЕМ…"; $("caseResult").classList.add("hidden");
+  $("caseStage").classList.remove("opened"); $("caseStage").classList.add("opening");
+  try {
+    await sleep(1150);
+    const result=await api("/api/mystery","POST",{});
+    $("caseStage").classList.remove("opening"); $("caseStage").classList.add("opened");
+    await sleep(500);
+    $("caseResult").className="result "+(result.won?"success":"failure");
+    $("caseResult").textContent=result.won?"✨ НЕВЕРОЯТНО! "+result.gift+" выпал из кейса!":"😿 Кейс пустой. Попробуй завтра или выполни задания в /quests.";
+    $("caseResult").classList.remove("hidden");
+  } catch(e) {
+    $("caseStage").classList.remove("opening");
+    $("caseResult").className="result failure"; $("caseResult").textContent=e.message; $("caseResult").classList.remove("hidden");
   } finally {
-    busy = false;
-    updateControls();
+    busy=false; $("openCase").disabled=false; $("openCase").textContent="🔓 ОТКРЫТЬ КЕЙС";
   }
 });
-
-$("again").addEventListener("click", () => {
-  selected = [];
-  confirmed = false;
-  $("again").classList.add("hidden");
-  $("spin").classList.add("hidden");
-  $("confirm").classList.remove("hidden");
-  $("spin").textContent = "🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ";
-  $("result").classList.add("hidden");
-  renderCells();
-  updateControls();
-});
-
-renderCells();
-load();
+drawWheel(); load();
