@@ -42,6 +42,8 @@ async function load(){
     $("status").textContent=!state.rouletteEnabled?"Рулетка временно отключена администрацией.":state.tickets<1?"Билеты закончились. Приглашай друзей командой /invite.":"Передвинь зелёный указатель и запускай колесо!";
     $("guessValue").textContent="СЕКТОР "+(selected[0]+1);
     $("guess").value=String(selected[0]);renderWheel();
+    $("openCase").disabled=!state.mysteryAvailable;
+    if(!state.mysteryAvailable)$("openCase").textContent="ПРИХОДИ ЗАВТРА";
   }catch(e){$("status").textContent=e.message;$("spin").disabled=true;$("openCase").disabled=true;}
 }
 function setTab(tab){
@@ -53,10 +55,10 @@ document.querySelectorAll(".game-tab").forEach(b=>b.addEventListener("click",()=
 $("guess").addEventListener("input",()=>{
   if(spinning)return;selected=[Number($("guess").value)];$("guessValue").textContent="СЕКТОР "+(selected[0]+1);renderWheel();
 });
-async function animateToCell(target,fast=false){
+async function animateToCell(target,fast=false,won=false){
   const rotor=$("wheelRotor"),duration=fast?1600:4800,current=((wheelRotation%360)+360)%360,needed=(360-target*36-current+360)%360;
   wheelRotation+=360*(fast?4:6)+needed;rotor.style.transition=`transform ${duration}ms ${fast?"cubic-bezier(.18,.72,.16,1)":"cubic-bezier(.10,.72,.08,1)"}`;rotor.style.transform=`rotate(${wheelRotation}deg)`;
-  await sleep(duration+150);renderWheel(-1,target,true);rotor.style.transition="none";rotor.style.transform="rotate(0deg)";wheelRotation=0;
+  await sleep(duration+150);renderWheel(-1,target,won);rotor.style.transition="none";rotor.style.transform=`rotate(${wheelRotation}deg)`;
 }
 function showResult(data){
   $("result").className="result "+(data.won?"success":"failure");$("resultIcon").textContent=data.won?"🎉":"😿";$("resultTitle").textContent=data.won?"Поздравляем!":"В этот раз мимо";
@@ -67,8 +69,8 @@ async function spin(){
   if(spinning||!state||!state.rouletteEnabled||state.tickets<1)return;
   spinning=true;updateControls();$("spin").textContent="КОЛЕСО КРУТИТСЯ…";$("status").textContent="Колесо набирает скорость…";$("result").classList.add("hidden");
   try{
-    const data=await api(`/api/roulette/spin/${encodeURIComponent(String(selected[0]))}`,"POST");
-    await animateToCell(data.cell,quickSpin);
+    const data=await api(`/api/roulette/spin/${encodeURIComponent(JSON.stringify([selected[0]]))}`,"POST");
+    await animateToCell(data.cell,quickSpin,data.won);
     await api("/api/roulette/announce","POST",{attemptId:data.attemptId});
     state.tickets=data.tickets;showResult(data);$("status").textContent=data.tickets>0?"Можешь попробовать ещё раз.":"Билеты закончились. Приглашай друзей!";
     await load();
@@ -87,6 +89,7 @@ async function openCase(){
     $("caseResult").className="result "+(data.won?"success":"failure");$("caseResultIcon").textContent=data.won?"✨":"😿";$("caseResultTitle").textContent=data.won?"НЕВЕРОЯТНО!":"КЕЙС ПУСТОЙ";
     $("caseResultText").textContent=data.won?"Тебе выпало: "+data.giftName:"В этот раз ничего не выпало. Возвращайся завтра!";
     $("caseResult").classList.remove("hidden");
+    $("openCase").disabled=true;$("openCase").textContent="ПРИХОДИ ЗАВТРА";
   }catch(e){
     $("caseStage").classList.remove("opening");$("caseResult").className="result failure";$("caseResultIcon").textContent="⚠️";$("caseResultTitle").textContent="Не удалось открыть";$("caseResultText").textContent=e.message;$("caseResult").classList.remove("hidden");
   }finally{caseBusy=false;$("openCase").disabled=false;$("openCase").textContent="🔓 ОТКРЫТЬ КЕЙС";}
