@@ -16,6 +16,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, ChatMemberUpdated, FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from aiogram.enums import ChatMemberStatus, ParseMode
+from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest
 from aiogram.types import WebAppInfo
 from aiohttp import web
 from ai_assistant import init_ii_abum_db, handle_ii_abum_message
@@ -4998,10 +4999,7 @@ async def bot_minus_command(message: Message):
     log_action(f"Баланс бота уменьшен на {amount}; остаток {new_balance}", actor_id=message.from_user.id)
     await message.answer(
         f"✅ Списано: <b>{amount:,}</b> ⭐\n"
-        f"💰 Новый баланс бота: <b>{new_balance:,}</b> ⭐".replace(",", " ")
-    )
-
-@router.message(Command("fakecontest"))
+        f"💰 @router.message(Command("fakecontest"))
 async def fakecontest_command(message: Message):
     """Публикует бесконечный фальшивый отсчёт в канале одним редактируемым сообщением."""
     logger.info("Команда /fakecontest получена от user_id=%s", message.from_user.id if message.from_user else None)
@@ -5027,35 +5025,53 @@ async def fakecontest_command(message: Message):
 
     await message.answer("✅ Отсчёт опубликован в Telegram-канале. Удалите это сообщение в канале, чтобы остановить цикл.")
 
-    while True:
-        try:
-            for number in range(9, 0, -1):
-                await asyncio.sleep(1)
-                await status.edit_text(
-                    "🎉 <b>ВНИМАНИЕ!</b>\n\n"
-                    "Скоро начнётся конкурс!\n"
-                    "Подготовьтесь к участию.\n\n"
-                    f"⏳ До начала конкурса: <b>{number}</b>",
-                    parse_mode=ParseMode.HTML,
-                )
+    async def edit_countdown(text: str) -> bool:
+        while True:
+            try:
+                await status.edit_text(text, parse_mode=ParseMode.HTML)
+                return True
+            except TelegramRetryAfter as exc:
+                delay = max(1, int(exc.retry_after)) + 1
+                logger.warning("Telegram ограничил редактирование отсчёта. Повтор через %s сек.", delay)
+                await asyncio.sleep(delay)
+            except TelegramBadRequest as exc:
+                error_text = str(exc).lower()
+                if "message is not modified" in error_text:
+                    return True
+                logger.info("Фейковый отсчёт остановлен: сообщение удалено или недоступно: %s", exc)
+                return False
+            except Exception:
+                logger.exception("Ошибка редактирования фейкового отсчёта")
+                await asyncio.sleep(3)
 
+    while True:
+        for number in range(9, 0, -1):
             await asyncio.sleep(1)
-            await status.edit_text(
-                "⚠️ <b>Произошла ошибка!</b>\n"
-                "Не удалось запустить конкурс.\n"
-                "Отчёт начинается заново...",
-                parse_mode=ParseMode.HTML,
-            )
-            await asyncio.sleep(1)
-            await status.edit_text(
+            if not await edit_countdown(
                 "🎉 <b>ВНИМАНИЕ!</b>\n\n"
                 "Скоро начнётся конкурс!\n"
                 "Подготовьтесь к участию.\n\n"
-                "⏳ До начала конкурса: <b>10</b>",
-                parse_mode=ParseMode.HTML,
-            )
-        except Exception as exc:
-            logger.info("Фейковый отсчёт в канале остановлен (сообщение удалено или недоступно): %s", exc)
+                f"⏳ До начала конкурса: <b>{number}</b>"
+            ):
+                return
+
+        await asyncio.sleep(1)
+        if not await edit_countdown(
+            "⚠️ <b>Произошла ошибка!</b>\n"
+            "Не удалось запустить конкурс.\n"
+            "Отчёт начинается заново..."
+        ):
+            return
+
+        await asyncio.sleep(1)
+        if not await edit_countdown(
+            "🎉 <b>ВНИМАНИЕ!</b>\n\n"
+            "Скоро начнётся конкурс!\n"
+            "Подготовьтесь к участию.\n\n"
+            "⏳ До начала конкурса: <b>10</b>"
+        ):
+            return
+новлен (сообщение удалено или недоступно): %s", exc)
             break
 
 
