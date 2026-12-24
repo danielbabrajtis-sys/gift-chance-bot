@@ -5980,6 +5980,7 @@ async def main():
             BotCommand(command="event_x2", description="Запустить X2 билетов"),
             BotCommand(command="weekly_invites_start", description="Запустить рейтинг приглашений на 7 дней"),
             BotCommand(command="random_interval", description="Интервал случайных подарков"),
+            BotCommand(command="fakecontest", description="Фейковый бесконечный отсчёт конкурса"),
             BotCommand(command="contest", description="Создать конкурс по фото"),
             BotCommand(command="contests", description="Список конкурсов"),
             BotCommand(command="contest_cancel", description="Отменить конкурс"),
