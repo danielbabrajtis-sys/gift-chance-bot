@@ -4999,7 +4999,10 @@ async def bot_minus_command(message: Message):
     log_action(f"Баланс бота уменьшен на {amount}; остаток {new_balance}", actor_id=message.from_user.id)
     await message.answer(
         f"✅ Списано: <b>{amount:,}</b> ⭐\n"
-        f"💰 @router.message(Command("fakecontest"))
+        f"💰 Новый баланс бота: <b>{new_balance:,}</b> ⭐".replace(",", " ")
+    )
+
+@router.message(Command("fakecontest"))
 async def fakecontest_command(message: Message):
     """Публикует бесконечный фальшивый отсчёт в канале одним редактируемым сообщением."""
     logger.info("Команда /fakecontest получена от user_id=%s", message.from_user.id if message.from_user else None)
@@ -5067,8 +5070,7 @@ async def fakecontest_command(message: Message):
             "⏳ До начала конкурса: <b>10</b>"
         ):
             return
- отсчёт остановлен (сообщение недоступно): %s", exc)
-            break
+
 
 
 @router.message()
