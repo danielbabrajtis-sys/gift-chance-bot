@@ -5006,7 +5006,6 @@ async def fakecontest_command(message: Message):
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Эта команда доступна только администраторам.")
         return
-
     try:
         status = await bot.send_message(
             chat_id=CHANNEL_ID,
@@ -5022,8 +5021,7 @@ async def fakecontest_command(message: Message):
         logger.exception("Не удалось опубликовать фейковый отсчёт в канале %s", CHANNEL_ID)
         await message.answer("❌ Не удалось опубликовать сообщение в канале. Проверьте права бота.")
         return
-
-    await message.answer("✅ Отсчёт опубликован в Telegram-канале. Удалите это сообщение в канале, чтобы остановить цикл.")
+    await message.answer("✅ Отсчёт опубликован в Telegram-канале. При ограничении Telegram цифры могут задерживаться; удалите пост в канале, чтобы остановить цикл.")
 
     async def edit_countdown(text: str) -> bool:
         while True:
@@ -5054,7 +5052,6 @@ async def fakecontest_command(message: Message):
                 f"⏳ До начала конкурса: <b>{number}</b>"
             ):
                 return
-
         await asyncio.sleep(1)
         if not await edit_countdown(
             "⚠️ <b>Произошла ошибка!</b>\n"
@@ -5062,7 +5059,6 @@ async def fakecontest_command(message: Message):
             "Отчёт начинается заново..."
         ):
             return
-
         await asyncio.sleep(1)
         if not await edit_countdown(
             "🎉 <b>ВНИМАНИЕ!</b>\n\n"
@@ -5071,9 +5067,8 @@ async def fakecontest_command(message: Message):
             "⏳ До начала конкурса: <b>10</b>"
         ):
             return
-новлен (сообщение удалено или недоступно): %s", exc)
+ отсчёт остановлен (сообщение недоступно): %s", exc)
             break
-
 
 
 @router.message()
