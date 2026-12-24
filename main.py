@@ -5001,6 +5001,54 @@ async def bot_minus_command(message: Message):
         f"💰 Новый баланс бота: <b>{new_balance:,}</b> ⭐".replace(",", " ")
     )
 
+@router.message(Command("fakecontest"))
+async def fakecontest_command(message: Message):
+    """Запускает бесконечный фальшивый отсчёт в одном редактируемом сообщении."""
+    logger.info("Команда /fakecontest получена от user_id=%s", message.from_user.id if message.from_user else None)
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+
+    status = await message.answer(
+        "🎉 <b>ВНИМАНИЕ!</b>\n\n"
+        "Скоро начнётся конкурс!\n"
+        "Подготовьтесь к участию.\n\n"
+        "⏳ До начала конкурса: <b>10</b>",
+        parse_mode=ParseMode.HTML,
+    )
+
+    while True:
+        try:
+            for number in range(9, 0, -1):
+                await asyncio.sleep(1)
+                await status.edit_text(
+                    "🎉 <b>ВНИМАНИЕ!</b>\n\n"
+                    "Скоро начнётся конкурс!\n"
+                    "Подготовьтесь к участию.\n\n"
+                    f"⏳ До начала конкурса: <b>{number}</b>",
+                    parse_mode=ParseMode.HTML,
+                )
+
+            await asyncio.sleep(1)
+            await status.edit_text(
+                "⚠️ <b>Произошла ошибка!</b>\n"
+                "Не удалось запустить конкурс.\n"
+                "Отчёт начинается заново...",
+                parse_mode=ParseMode.HTML,
+            )
+            await asyncio.sleep(1)
+            await status.edit_text(
+                "🎉 <b>ВНИМАНИЕ!</b>\n\n"
+                "Скоро начнётся конкурс!\n"
+                "Подготовьтесь к участию.\n\n"
+                "⏳ До начала конкурса: <b>10</b>",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as exc:
+            logger.info("Фейковый отсчёт остановлен (сообщение недоступно): %s", exc)
+            break
+
+
 @router.message()
 async def last_comment_game_handler(message: Message):
     # Сначала обрабатываем команды и диалог с II-Abum, не затрагивая игровые механики.
@@ -5870,51 +5918,7 @@ async def weekend_x2_scheduler():
 # =========================
 # ЗАПУСК БОТА
 # =========================
-@router.message(Command("fakecontest"))
-async def fakecontest_command(message: Message):
-    """Запускает бесконечный фальшивый отсчёт в одном редактируемом сообщении."""
-    if not message.from_user or not is_admin(message.from_user.id):
-        await message.answer("⛔ Эта команда доступна только администраторам.")
-        return
 
-    status = await message.answer(
-        "🎉 <b>ВНИМАНИЕ!</b>\n\n"
-        "Скоро начнётся конкурс!\n"
-        "Подготовьтесь к участию.\n\n"
-        "⏳ До начала конкурса: <b>10</b>",
-        parse_mode=ParseMode.HTML,
-    )
-
-    while True:
-        try:
-            for number in range(9, 0, -1):
-                await asyncio.sleep(1)
-                await status.edit_text(
-                    "🎉 <b>ВНИМАНИЕ!</b>\n\n"
-                    "Скоро начнётся конкурс!\n"
-                    "Подготовьтесь к участию.\n\n"
-                    f"⏳ До начала конкурса: <b>{number}</b>",
-                    parse_mode=ParseMode.HTML,
-                )
-
-            await asyncio.sleep(1)
-            await status.edit_text(
-                "⚠️ <b>Произошла ошибка!</b>\n"
-                "Не удалось запустить конкурс.\n"
-                "Отчёт начинается заново...",
-                parse_mode=ParseMode.HTML,
-            )
-            await asyncio.sleep(1)
-            await status.edit_text(
-                "🎉 <b>ВНИМАНИЕ!</b>\n\n"
-                "Скоро начнётся конкурс!\n"
-                "Подготовьтесь к участию.\n\n"
-                "⏳ До начала конкурса: <b>10</b>",
-                parse_mode=ParseMode.HTML,
-            )
-        except Exception as exc:
-            logger.info("Фейковый отсчёт остановлен (сообщение недоступно): %s", exc)
-            break
 
 
 async def main():
