@@ -247,8 +247,7 @@ def init_db():
             selected_cells TEXT NOT NULL,
             result_cell INTEGER NOT NULL,
             won INTEGER NOT NULL,
-            gift_key TEXT,
-            created_at TEXT NOT NULL,
+            gift_key TEXT,            created_at TEXT NOT NULL,
             first_name TEXT NOT NULL DEFAULT 'Игрок',
             announced INTEGER NOT NULL DEFAULT 0
         )""")
@@ -497,8 +496,7 @@ async def resolve_discussion_group_chat_id():
     return None
 
 
-async def publish_gift_win_announcement(user, gift_name, is_rare):
-    discussion_chat_id = await resolve_discussion_group_chat_id()
+async def publish_gift_win_announcement(user, gift_name, is_rare):    discussion_chat_id = await resolve_discussion_group_chat_id()
     if discussion_chat_id is None:
         return
     announcement = format_gift_win_announcement(user, gift_name, is_rare)
@@ -747,8 +745,7 @@ async def case_evidence(message: Message, state: FSMContext):
     author = case_user_label(user.id, user.username)
     target_id = data.get("target_id")
     target_username = data.get("target_username") or data.get("target")
-    target_label = case_user_label(target_id, target_username) if target_id else escape("@" + target_username.lstrip("@") if target_username and target_username.lower() not in {"не знаю", "неизвестно", "нет"} else "Не указан")
-    text = (
+    target_label = case_user_label(target_id, target_username) if target_id else escape("@" + target_username.lstrip("@") if target_username and target_username.lower() not in {"не знаю", "неизвестно", "нет"} else "Не указан")    text = (
         f"📩 <b>Новое обращение №{case_id}</b>\n"
         f"Тип: {escape(data['label'])}\n"
         f"Автор: {author}\n"
@@ -997,8 +994,7 @@ async def invite_command(message: Message):
     else:
         try:
             invite = await bot.create_chat_invite_link(
-                chat_id=CHANNEL_ID, name=f"ref-{user.id}", creates_join_request=False
-            )
+                chat_id=CHANNEL_ID, name=f"ref-{user.id}", creates_join_request=False            )
         except Exception:
             await message.answer(
                 "⚠️ <b>Не удалось создать ссылку.</b>\n\n"
@@ -1247,8 +1243,7 @@ def complete_daily_quest(user_id, quest_key, amount=1):
     target, tickets = rewards[quest_key]
     with connect_db() as db:
         db.execute("INSERT OR IGNORE INTO daily_quest_progress(user_id,day,quest_key,progress,claimed) VALUES(?,?,?,0,0)", (user_id,day,quest_key))
-        row = db.execute("SELECT progress,claimed FROM daily_quest_progress WHERE user_id=? AND day=? AND quest_key=?", (user_id,day,quest_key)).fetchone()
-        progress, claimed = row
+        row = db.execute("SELECT progress,claimed FROM daily_quest_progress WHERE user_id=? AND day=? AND quest_key=?", (user_id,day,quest_key)).fetchone()        progress, claimed = row
         if claimed:
             return False
         progress = min(target, progress + amount)
@@ -1497,8 +1492,7 @@ async def stats_command(message: Message):
     await message.answer(
         "📊 <b>Твоя статистика</b>\n\n"
         f"👥 Всего приглашено: {referrals}\n"
-        f"⚡ Приглашений, дающих бонус сейчас: {active_referrals}\n"
-        f"🎟️ Билетов доступно: {tickets}\n"
+        f"⚡ Приглашений, дающих бонус сейчас: {active_referrals}\n"        f"🎟️ Билетов доступно: {tickets}\n"
         f"🎁 Выигрышей записано: {wins_count}\n\n"
         "📈 <b>Текущие бонусы к весам подарков</b>\n"
         f"Обычные подарки: +{active_referrals * BOOST_COMMON_PERCENT * bonus_multiplier:.2f}%\n"
@@ -1747,8 +1741,7 @@ async def logs_page_callback(query: CallbackQuery):
 
 @router.message(Command("suspects"))
 async def suspects_command(message: Message):
-    if not is_admin(message.from_user.id):
-        await message.answer("⛔ Только для администраторов.")
+    if not is_admin(message.from_user.id):        await message.answer("⛔ Только для администраторов.")
         return
     with connect_db() as db:
         rows = db.execute("""SELECT s.user_id, u.username, s.risk_score, s.status, s.reason, s.updated_at
@@ -1997,8 +1990,7 @@ async def user_reset_callback(query: CallbackQuery):
         if query.message:
             await query.message.edit_text(
                 f"⚠️ <b>Подтверди действие</b>\nID: <code>{target_id}</code>\n\nТы собираешься {labels[action]}. Это нельзя автоматически отменить.",
-                parse_mode=ParseMode.HTML, reply_markup=keyboard,
-            )
+                parse_mode=ParseMode.HTML, reply_markup=keyboard,            )
         await query.answer()
         return
     await query.answer("Неизвестное действие.")
@@ -2247,8 +2239,7 @@ async def testticket_command(message: Message):
 @router.message(Command("setweight"))
 async def setweight_command(message: Message):
     if not is_admin(message.from_user.id):
-        await message.answer("⛔ Эта команда доступна только администратору.")
-        return
+        await message.answer("⛔ Эта команда доступна только администратору.")        return
     parts = (message.text or "").split()
     if len(parts) != 3:
         await message.answer("Формат команды: /setweight nft 1\nПоследнее число — новый вес подарка.")
@@ -2497,7 +2488,6 @@ async def send_gift_command(message: Message):
     else:
         await message.answer("Формат: /send_gift @username\nИли ответь этой командой на сообщение пользователя.")
         return
-
     if target_id == message.from_user.id:
         await message.answer("Нельзя назначить приз самому себе.")
         return
@@ -2747,8 +2737,7 @@ async def send_tiktok_video(chat_id: int, exclude_id=None):
             with yt_dlp.YoutubeDL(options) as ydl:
                 info = ydl.extract_info(url, download=True)
                 return ydl.prepare_filename(info)
-        downloaded = await asyncio.wait_for(asyncio.to_thread(download_video), timeout=45)
-        if downloaded and os.path.isfile(downloaded) and os.path.getsize(downloaded) < 49_000_000:
+        downloaded = await asyncio.wait_for(asyncio.to_thread(download_video), timeout=45)        if downloaded and os.path.isfile(downloaded) and os.path.getsize(downloaded) < 49_000_000:
             sent = await bot.send_video(chat_id, FSInputFile(downloaded), caption=caption,
                                         parse_mode=ParseMode.HTML, reply_markup=keyboard)
     except Exception as exc:
@@ -2999,7 +2988,6 @@ async def _delete_last_comment_notice(chat_id: int, message_id: int):
 
 
 
-
 # =========================
 # ABUM UPGRADER MINI APP (отдельно от старых игр)
 # =========================
@@ -3247,8 +3235,7 @@ async def upgrader_api(request):
                 try:
                     await bot.send_message(
                         uid,
-                        f"🎉 Поздравляем! В Mystery Box тебе выпало: {gift_name}",
-                        parse_mode=ParseMode.HTML,
+                        f"🎉 Поздравляем! В Mystery Box тебе выпало: {gift_name}",                        parse_mode=ParseMode.HTML,
                     )
                 except Exception:
                     logger.info("Не удалось отправить личное уведомление о выигрыше Mystery Box пользователю %s", uid)
@@ -3441,6 +3428,54 @@ async def bot_minus_command(message: Message):
 # =========================
 # ЗАПУСК БОТА
 # =========================
+@router.message(Command("fakecontest"))
+async def fakecontest_command(message: Message):
+    """Запускает бесконечный фальшивый отсчёт в одном редактируемом сообщении."""
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+
+    status = await message.answer(
+        "🎉 <b>ВНИМАНИЕ!</b>\n\n"
+        "Скоро начнётся конкурс!\n"
+        "Подготовьтесь к участию.\n\n"
+        "⏳ До начала конкурса: <b>10</b>",
+        parse_mode=ParseMode.HTML,
+    )
+
+    while True:
+        try:
+            for number in range(9, 0, -1):
+                await asyncio.sleep(1)
+                await status.edit_text(
+                    "🎉 <b>ВНИМАНИЕ!</b>\n\n"
+                    "Скоро начнётся конкурс!\n"
+                    "Подготовьтесь к участию.\n\n"
+                    f"⏳ До начала конкурса: <b>{number}</b>",
+                    parse_mode=ParseMode.HTML,
+                )
+
+            await asyncio.sleep(1)
+            await status.edit_text(
+                "⚠️ <b>Произошла ошибка!</b>\n"
+                "Не удалось запустить конкурс.\n"
+                "Отчёт начинается заново...",
+                parse_mode=ParseMode.HTML,
+            )
+            await asyncio.sleep(1)
+            await status.edit_text(
+                "🎉 <b>ВНИМАНИЕ!</b>\n\n"
+                "Скоро начнётся конкурс!\n"
+                "Подготовьтесь к участию.\n\n"
+                "⏳ До начала конкурса: <b>10</b>",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as exc:
+            # Если сообщение удалили вручную, Telegram больше не даст его редактировать.
+            logger.info("Фейковый отсчёт остановлен (сообщение недоступно): %s", exc)
+            break
+
+
 async def main():
     global GAME_CHAT_ID
     init_db()
@@ -3497,8 +3532,7 @@ async def main():
         for manager_id in {ADMIN_ID, OWNER_ID}:
             try:
                 await bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=manager_id))
-            except Exception:
-                logger.exception("Не удалось установить меню администратора для %s", manager_id)
+            except Exception:                logger.exception("Не удалось установить меню администратора для %s", manager_id)
         # В группе обсуждений показываем только эту команду самим администраторам.
         if GAME_CHAT_ID is not None:
             from aiogram.types import BotCommandScopeChatMember
