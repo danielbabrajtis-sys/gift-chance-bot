@@ -5003,19 +5003,29 @@ async def bot_minus_command(message: Message):
 
 @router.message(Command("fakecontest"))
 async def fakecontest_command(message: Message):
-    """Запускает бесконечный фальшивый отсчёт в одном редактируемом сообщении."""
+    """Публикует бесконечный фальшивый отсчёт в канале одним редактируемым сообщением."""
     logger.info("Команда /fakecontest получена от user_id=%s", message.from_user.id if message.from_user else None)
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Эта команда доступна только администраторам.")
         return
 
-    status = await message.answer(
-        "🎉 <b>ВНИМАНИЕ!</b>\n\n"
-        "Скоро начнётся конкурс!\n"
-        "Подготовьтесь к участию.\n\n"
-        "⏳ До начала конкурса: <b>10</b>",
-        parse_mode=ParseMode.HTML,
-    )
+    try:
+        status = await bot.send_message(
+            chat_id=CHANNEL_ID,
+            text=(
+                "🎉 <b>ВНИМАНИЕ!</b>\n\n"
+                "Скоро начнётся конкурс!\n"
+                "Подготовьтесь к участию.\n\n"
+                "⏳ До начала конкурса: <b>10</b>"
+            ),
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception:
+        logger.exception("Не удалось опубликовать фейковый отсчёт в канале %s", CHANNEL_ID)
+        await message.answer("❌ Не удалось опубликовать сообщение в канале. Проверьте права бота.")
+        return
+
+    await message.answer("✅ Отсчёт опубликован в Telegram-канале. Удалите это сообщение в канале, чтобы остановить цикл.")
 
     while True:
         try:
@@ -5045,8 +5055,9 @@ async def fakecontest_command(message: Message):
                 parse_mode=ParseMode.HTML,
             )
         except Exception as exc:
-            logger.info("Фейковый отсчёт остановлен (сообщение недоступно): %s", exc)
+            logger.info("Фейковый отсчёт в канале остановлен (сообщение удалено или недоступно): %s", exc)
             break
+
 
 
 @router.message()
