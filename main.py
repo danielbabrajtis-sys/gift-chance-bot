@@ -5515,9 +5515,13 @@ async def admin_roulette_spin(request):
     if len(usernames) < 2:
         return web.json_response({"error": "Для рулетки нужны минимум 2 разных участника."}, status=400)
     requested_winner = str(body.get("guaranteed_winner", "")).strip().lstrip("@").lower()
-    winner = next((name for name in usernames if name.lower() == requested_winner), None)
-    if winner is None:
-        return web.json_response({"error": "Заранее выбранный победитель не входит в список участников."}, status=400)
+    demo_mode = bool(requested_winner)
+    if demo_mode:
+        winner = next((name for name in usernames if name.lower() == requested_winner), None)
+        if winner is None:
+            return web.json_response({"error": "Указанный для демо username не входит в список участников."}, status=400)
+    else:
+        winner = random.SystemRandom().choice(usernames)
     log_action(
         "Админская NFT-рулетка: NFT WIN для @" + winner + " из " + str(len(usernames)) + " участников",
         actor_id=admin_id,
@@ -5526,6 +5530,7 @@ async def admin_roulette_spin(request):
         "ok": True,
         "usernames": ["@" + name for name in usernames],
         "winner": "@" + winner,
+        "demo": demo_mode,
         "result": "NFT WIN",
         "prize": "NFT",
         "participant_count": len(usernames),
