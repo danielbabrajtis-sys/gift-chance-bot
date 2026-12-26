@@ -2585,7 +2585,7 @@ async def admin_roulette_command(message: Message):
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(
             text="🎰 Открыть NFT-рулетку",
-            web_app=WebAppInfo(url=base_url + "/admin-roulette?build=20261227-1"),
+            web_app=WebAppInfo(url=base_url + "/admin-roulette?build=20261227-2"),
         )
     ]])
     await message.answer(
