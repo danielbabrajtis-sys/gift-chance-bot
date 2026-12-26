@@ -2572,6 +2572,33 @@ async def gift_command(message: Message):
     )
 
 
+@router.message(Command("admin_roulette"))
+async def admin_roulette_command(message: Message):
+    user = message.from_user
+    if not user or not is_admin(user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    if not base_url.startswith("https://"):
+        await message.answer("⚠️ WEBAPP_URL не настроен. Админская рулетка пока недоступна.")
+        return
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text="🎰 Открыть NFT-рулетку",
+            web_app=WebAppInfo(url=base_url + "/admin-roulette?build=20261227-1"),
+        )
+    ]])
+    await message.answer(
+        "🎰 <b>Администраторская NFT-рулетка</b>\n"
+        "Укажи username игрока и запусти прокрутку.\n"
+        "✨ NFT — 20%\n"
+        "❌ Ничего — 80%\n\n"
+        "Результат только визуальный: призы, билеты и баланс не затрагиваются.",
+        reply_markup=keyboard,
+        parse_mode=ParseMode.HTML,
+    )
+
+
 # =========================
 # НОВЫЕ ФУНКЦИИ ОБНОВЛЕНИЯ
 # =========================
@@ -5453,6 +5480,43 @@ async def upgrader_api(request):
         return web.json_response({"ok":True,"message":"Заявка отправлена владельцу на ручную проверку."})
     return web.json_response({"error":"Неизвестный запрос."},status=404)
 
+async def admin_roulette_index(request):
+    return web.FileResponse(
+        os.path.join(ROULETTE_WEB_DIR, "admin_roulette.html"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
+
+async def admin_roulette_spin(request):
+    init_data = request.headers.get("X-Telegram-Init-Data", "")
+    user = verify_webapp_init_data(init_data)
+    if not user:
+        return web.json_response({"error": "Открой рулетку через Telegram-бота."}, status=401)
+    admin_id = int(user["id"])
+    if not is_admin(admin_id):
+        return web.json_response({"error": "Эта рулетка доступна только администраторам."}, status=403)
+    try:
+        body = await request.json()
+        username = str(body.get("username", "")).strip()
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return web.json_response({"error": "Некорректный запрос."}, status=400)
+    username = username.lstrip("@").strip()
+    if not username or len(username) > 64 or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", username):
+        return web.json_response({"error": "Введи корректный username игрока без пробелов."}, status=400)
+    won = random.SystemRandom().random() < 0.20
+    log_action(
+        "Админская NFT-рулетка: " + ("NFT WIN" if won else "NOTHING"),
+        actor_id=admin_id,
+    )
+    return web.json_response({
+        "ok": True,
+        "username": "@" + username,
+        "won": won,
+        "result": "NFT WIN" if won else "NOTHING",
+        "chance": 20,
+    })
+
+
 async def roulette_index(request):
     return web.FileResponse(
         os.path.join(ROULETTE_WEB_DIR, "index.html"),
@@ -5886,6 +5950,8 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/roulette/spin/{cells}", roulette_api)
     app.router.add_get("/roulette/assets/{filename}", roulette_asset)
     app.router.add_get("/roulette/bot-avatar", roulette_bot_avatar)
+    app.router.add_get("/admin-roulette", admin_roulette_index)
+    app.router.add_post("/api/admin-roulette/spin", admin_roulette_spin)
     app.router.add_static("/roulette/assets/", ROULETTE_WEB_DIR, show_index=False)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -5994,6 +6060,7 @@ async def main():
             BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
             BotCommand(command="gift_win", description="Назначить NFT за активность"),
             BotCommand(command="nftroulette", description="NFT в следующей прокрутке /gift"),
+            BotCommand(command="admin_roulette", description="Отдельная NFT-рулетка"),
             BotCommand(command="roulette_on", description="Включить рулетку"),
             BotCommand(command="roulette_off", description="Выключить рулетку"),
             BotCommand(command="mystery_add", description="Выдать попытки Mystery Box (владелец)"),
