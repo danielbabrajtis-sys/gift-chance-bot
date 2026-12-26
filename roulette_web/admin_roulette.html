@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#100b20"><title>Gift Chance — NFT Roulette</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#35205b 0,#160f27 48%,#0d0918 100%);color:#fff;font-family:Arial,sans-serif;padding:22px 16px 36px}
+main{max-width:520px;margin:auto}.brand{display:flex;align-items:center;gap:12px;margin:6px 0 26px}.logo{width:48px;height:48px;border-radius:15px;background:linear-gradient(135deg,#a855f7,#5b21b6);display:grid;place-items:center;font-weight:900;font-size:19px;box-shadow:0 8px 28px #9333ea55}.eyebrow{color:#c4a4ff;font-size:11px;letter-spacing:2px;font-weight:bold;margin:0 0 5px}.brand h1{font-size:20px;margin:0}.panel{background:#ffffff0b;border:1px solid #ffffff1a;border-radius:24px;padding:20px;box-shadow:0 18px 60px #0005}.panel h2{text-align:center;font-size:23px;margin:4px 0 8px}.sub{text-align:center;color:#b8accb;font-size:13px;line-height:1.5;margin:0 0 22px}
+label{display:block;color:#cfc1e4;font-size:11px;letter-spacing:1.4px;font-weight:bold;margin:0 0 9px}input{width:100%;border:1px solid #6f5495;background:#100b1d;color:white;border-radius:14px;padding:16px;font-size:17px;outline:none}input:focus{border-color:#c084fc;box-shadow:0 0 0 3px #a855f733}
+.wheel-wrap{position:relative;width:min(78vw,310px);aspect-ratio:1;margin:26px auto 22px}.wheel{width:100%;height:100%;border-radius:50%;border:8px solid #d8b4fe;box-shadow:0 0 0 5px #6b21a8,0 0 38px #a855f766;background:conic-gradient(#7e22ce 0 36deg,#24133e 36deg 72deg,#9333ea 72deg 108deg,#24133e 108deg 144deg,#7e22ce 144deg 180deg,#24133e 180deg 216deg,#9333ea 216deg 252deg,#24133e 252deg 288deg,#7e22ce 288deg 324deg,#24133e 324deg 360deg);display:grid;place-items:center;transition:transform 4.5s cubic-bezier(.12,.72,.08,1);position:relative}
+.wheel:before{content:"";position:absolute;inset:23%;border-radius:50%;background:radial-gradient(circle,#3b1b5b,#160d27);border:4px solid #e9d5ff;box-shadow:0 0 20px #0008}.wheel:after{content:"GC";position:absolute;font-weight:900;font-size:30px;color:#f3e8ff;text-shadow:0 2px 12px #a855f7}
+.pointer{position:absolute;z-index:2;top:-12px;left:50%;transform:translateX(-50%);font-size:34px;color:#facc15;text-shadow:0 2px 8px #000}
+.center{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:1}.username{background:#ffffff12;border:1px solid #ffffff20;border-radius:12px;padding:11px;text-align:center;color:#e9d5ff;font-weight:bold;min-height:42px}
+button{width:100%;border:0;border-radius:15px;padding:17px;font-size:15px;font-weight:900;color:#fff;background:linear-gradient(100deg,#9333ea,#6d28d9);box-shadow:0 9px 24px #7e22ce55;cursor:pointer;margin-top:16px}button:disabled{opacity:.55;cursor:wait}.odds{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.odds div{border-radius:14px;padding:13px;background:#ffffff0b;text-align:center}.odds strong{display:block;font-size:22px}.odds span{display:block;color:#b9abc9;font-size:11px;margin-top:4px}.win{color:#86efac}.lose{color:#fca5a5}.result{margin-top:20px;padding:19px;border-radius:17px;text-align:center;background:#ffffff0d;border:1px solid #ffffff20}.result strong{display:block;font-size:27px;margin-bottom:7px}.result p{margin:0;color:#c9bdd8;font-size:13px}.hidden{display:none!important}.foot{text-align:center;color:#746786;font-size:10px;letter-spacing:2px;margin-top:22px}
+</style></head>
+<body><main>
+<header class="brand"><div class="logo">GC</div><div><p class="eyebrow">GIFT CHANCE</p><h1>Администраторская рулетка</h1></div></header>
+<section class="panel"><h2>✨ NFT ROULETTE</h2><p class="sub">Персональная прокрутка для записи экрана</p>
+<label for="username">USERNAME ИГРОКА</label><input id="username" maxlength="65" placeholder="@username" autocomplete="off">
+<div class="wheel-wrap"><div class="pointer">▼</div><div class="wheel" id="wheel"></div></div>
+<div class="username" id="player">ОЖИДАЕТСЯ ИГРОК</div>
+<button id="spin">🎰 ЗАПУСТИТЬ РУЛЕТКУ</button>
+<div class="odds"><div><strong class="win">20%</strong><span>✨ NFT WIN</span></div><div><strong class="lose">80%</strong><span>❌ NOTHING</span></div></div>
+<div class="result hidden" id="result"><strong id="resultTitle"></strong><p id="resultText"></p></div>
+</section><div class="foot">GIFT CHANCE • ADMIN TOOL</div></main>
+<script>
+const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();
+const input=document.getElementById('username'),player=document.getElementById('player'),wheel=document.getElementById('wheel'),btn=document.getElementById('spin'),result=document.getElementById('result'),title=document.getElementById('resultTitle'),desc=document.getElementById('resultText');
+input.addEventListener('input',()=>{player.textContent=input.value.trim()?('@'+input.value.trim().replace(/^@/,'')):'ОЖИДАЕТСЯ ИГРОК'});
+let busy=false,rotation=0;
+btn.addEventListener('click',async()=>{
+ if(busy)return;
+ const username=input.value.trim().replace(/^@/,'');
+ if(!/^[A-Za-z0-9_]{1,64}$/.test(username)){player.textContent='ВВЕДИ КОРРЕКТНЫЙ USERNAME';return}
+ busy=true;btn.disabled=true;btn.textContent='⏳ РУЛЕТКА КРУТИТСЯ…';result.classList.add('hidden');
+ try{
+  const response=await fetch('/api/admin-roulette/spin',{method:'POST',headers:{'Content-Type':'application/json','X-Telegram-Init-Data':tg?.initData||''},body:JSON.stringify({username})});
+  const data=await response.json();if(!response.ok)throw new Error(data.error||'Не удалось запустить рулетку');
+  const sector=data.won?0:Math.floor(Math.random()*9)+1;
+  rotation+=360*6+(360-sector*36-18);wheel.style.transform='rotate('+rotation+'deg)';
+  await new Promise(resolve=>setTimeout(resolve,4700));
+  title.textContent=data.won?'✨ NFT WIN':'❌ NOTHING';title.className=data.won?'win':'lose';
+  desc.textContent=data.username+' — '+(data.won?'победил и выбил NFT!':'в этот раз ничего не выиграл.');
+  result.classList.remove('hidden');
+ }catch(e){title.textContent='ОШИБКА';title.className='lose';desc.textContent=e.message;result.classList.remove('hidden')}
+ finally{busy=false;btn.disabled=false;btn.textContent='↻ КРУТИТЬ ЕЩЁ РАЗ'}
+});
+</script></body></html>
