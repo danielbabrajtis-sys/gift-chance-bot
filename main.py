@@ -2590,9 +2590,9 @@ async def admin_roulette_command(message: Message):
     ]])
     await message.answer(
         "🎰 <b>Администраторская NFT-рулетка</b>\n"
-        "Укажи username игрока и запусти прокрутку.\n"
-        "✨ NFT — 20%\n"
-        "❌ Ничего — 80%\n\n"
+        "Введи username игрока и запусти прокрутку.\n"
+        "✨ NFT — 50%\n"
+        "❌ Без NFT — 50%\n\n"
         "Результат только визуальный: призы, билеты и баланс не затрагиваются.",
         reply_markup=keyboard,
         parse_mode=ParseMode.HTML,
@@ -5497,35 +5497,28 @@ async def admin_roulette_spin(request):
         return web.json_response({"error": "Эта рулетка доступна только администраторам."}, status=403)
     try:
         body = await request.json()
-        raw_usernames = body.get("usernames", [])
+        raw_username = body.get("username", "")
     except (TypeError, ValueError, json.JSONDecodeError):
         return web.json_response({"error": "Некорректный запрос."}, status=400)
-    if not isinstance(raw_usernames, list) or not 2 <= len(raw_usernames) <= 100:
-        return web.json_response({"error": "Добавь от 2 до 100 участников."}, status=400)
-    usernames = []
-    seen = set()
-    for raw in raw_usernames:
-        username = str(raw).strip().lstrip("@").strip()
-        if not username or len(username) > 64 or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", username):
-            return web.json_response({"error": "Один из username указан некорректно."}, status=400)
-        key = username.lower()
-        if key not in seen:
-            seen.add(key)
-            usernames.append(username)
-    if len(usernames) < 2:
-        return web.json_response({"error": "Для рулетки нужны минимум 2 разных участника."}, status=400)
-    winner = random.SystemRandom().choice(usernames)
+
+    username = str(raw_username).strip().lstrip("@").strip()
+    if not username or len(username) > 64 or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", username):
+        return web.json_response({"error": "Введи корректный username игрока."}, status=400)
+
+    # Результат выбирается на сервере: ровно 50% на NFT и 50% на отсутствие выигрыша.
+    won = random.SystemRandom().random() < 0.5
+    outcome = "NFT" if won else "NO_NFT"
     log_action(
-        "Админская NFT-рулетка: NFT WIN для @" + winner + " из " + str(len(usernames)) + " участников",
+        "Админская NFT-рулетка 50/50: @" + username + " — " + outcome,
         actor_id=admin_id,
     )
     return web.json_response({
         "ok": True,
-        "usernames": ["@" + name for name in usernames],
-        "winner": "@" + winner,
-        "result": "NFT WIN",
-        "prize": "NFT",
-        "participant_count": len(usernames),
+        "username": "@" + username,
+        "won": won,
+        "result": outcome,
+        "prize": "NFT" if won else None,
+        "chance": 50,
     })
 
 
