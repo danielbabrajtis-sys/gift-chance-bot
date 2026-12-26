@@ -2572,7 +2572,7 @@ async def gift_command(message: Message):
     )
 
 
-@router.message(Command("admin_roulette"))
+@router.message(Command("admin_roulette", "nft_roulette"))
 async def admin_roulette_command(message: Message):
     user = message.from_user
     if not user or not is_admin(user.id):
@@ -5497,23 +5497,35 @@ async def admin_roulette_spin(request):
         return web.json_response({"error": "Эта рулетка доступна только администраторам."}, status=403)
     try:
         body = await request.json()
-        username = str(body.get("username", "")).strip()
+        raw_usernames = body.get("usernames", [])
     except (TypeError, ValueError, json.JSONDecodeError):
         return web.json_response({"error": "Некорректный запрос."}, status=400)
-    username = username.lstrip("@").strip()
-    if not username or len(username) > 64 or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", username):
-        return web.json_response({"error": "Введи корректный username игрока без пробелов."}, status=400)
-    won = random.SystemRandom().random() < 0.20
+    if not isinstance(raw_usernames, list) or not 2 <= len(raw_usernames) <= 100:
+        return web.json_response({"error": "Добавь от 2 до 100 участников."}, status=400)
+    usernames = []
+    seen = set()
+    for raw in raw_usernames:
+        username = str(raw).strip().lstrip("@").strip()
+        if not username or len(username) > 64 or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", username):
+            return web.json_response({"error": "Один из username указан некорректно."}, status=400)
+        key = username.lower()
+        if key not in seen:
+            seen.add(key)
+            usernames.append(username)
+    if len(usernames) < 2:
+        return web.json_response({"error": "Для рулетки нужны минимум 2 разных участника."}, status=400)
+    winner = random.SystemRandom().choice(usernames)
     log_action(
-        "Админская NFT-рулетка: " + ("NFT WIN" if won else "NOTHING"),
+        "Админская NFT-рулетка: NFT WIN для @" + winner + " из " + str(len(usernames)) + " участников",
         actor_id=admin_id,
     )
     return web.json_response({
         "ok": True,
-        "username": "@" + username,
-        "won": won,
-        "result": "NFT WIN" if won else "NOTHING",
-        "chance": 20,
+        "usernames": ["@" + name for name in usernames],
+        "winner": "@" + winner,
+        "result": "NFT WIN",
+        "prize": "NFT",
+        "participant_count": len(usernames),
     })
 
 
