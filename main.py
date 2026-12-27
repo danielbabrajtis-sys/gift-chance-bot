@@ -5487,6 +5487,25 @@ async def upgrader_catalog_api(request):
             return web.json_response({**cached, "stale": True}, headers={"Cache-Control": "no-store"})
         return web.json_response({"error": "Каталог рыночных NFT временно недоступен.", "gifts": []}, status=503)
 
+async def upgrader_catalog_detail_api(request):
+    slug = request.match_info.get("slug", "")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", slug):
+        return web.json_response({"error": "Некорректная коллекция."}, status=400)
+    url = "https://starprice.net/api/v1/gifts/" + urllib.parse.quote(slug, safe="")
+    try:
+        timeout = aiohttp.ClientTimeout(total=12)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url, headers={"Accept": "application/json", "User-Agent": "SukunaUpgrader/1.0"}) as response:
+                if response.status != 200:
+                    return web.json_response({"error": "Данные коллекции пока недоступны."}, status=502)
+                data = await response.json(content_type=None)
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Некорректный ответ каталога."}, status=502)
+        return web.json_response(data, headers={"Cache-Control": "public, max-age=120"})
+    except Exception:
+        logger.exception("Не удалось загрузить NFT-коллекцию %s", slug)
+        return web.json_response({"error": "Не удалось загрузить модели этой коллекции."}, status=502)
+
 async def upgrader_index(request):
     return web.FileResponse(os.path.join(UPGRADER_WEB_DIR, "index.html"))
 
@@ -6011,6 +6030,7 @@ async def start_upgrader_web_server():
     app.router.add_get("/upgrader", upgrader_index)
     app.router.add_get("/api/upgrader/state", upgrader_api)
     app.router.add_get("/api/upgrader/catalog", upgrader_catalog_api)
+    app.router.add_get("/api/upgrader/catalog/{slug}", upgrader_catalog_detail_api)
     app.router.add_post("/api/upgrader/upgrade", upgrader_api)
     app.router.add_static("/upgrader/assets/", UPGRADER_WEB_DIR, show_index=False)
     app.router.add_get("/", roulette_index)
