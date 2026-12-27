@@ -97,3 +97,10 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .modal h2{font-size:16px}.modal p{font-size:12px;color:#b8b6c2;line-height:1.5;margin:12px 0 18px}
 .toast{position:fixed;z-index:30;left:50%;bottom:88px;transform:translateX(-50%);max-width:calc(100% - 30px);padding:11px 15px;border:1px solid #51445e;border-radius:10px;background:#25212d;color:#fff;font-size:11px;text-align:center;box-shadow:0 8px 24px #0008}
 @media(min-width:480px){.view{padding:20px 18px 30px}.gift-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+.spin-stage{position:relative;margin:15px 0 12px;padding:13px 10px 10px;border:1px solid #443853;border-radius:12px;background:#17141e;text-align:center;overflow:hidden}
+.spin-pointer{position:relative;z-index:2;color:#d4b8ff;font-size:13px;height:15px}
+.spin-track{height:44px;margin:2px 0 7px;overflow:hidden;border-left:2px solid #a66bff;border-right:2px solid #a66bff;border-radius:7px;background:#24202d}
+.spin-strip{height:44px;display:flex;align-items:center;white-space:nowrap;width:max-content;font-size:24px;animation:giftRoll .55s linear infinite}
+.spin-stage>small{font-size:8px;font-weight:900;letter-spacing:1px;color:#c5a5ff}
+@keyframes giftRoll{from{transform:translateX(0)}to{transform:translateX(-180px)}}
