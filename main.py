@@ -5366,21 +5366,12 @@ def load_nft_catalog():
 load_nft_catalog()
 
 def upgrader_chance(source_key, target_key):
-    """Chance is based on value increase. Kept server-side and mirrored in Mini App."""
+    """RubUP-style multiplier chance: 96% divided by the target multiplier."""
     source = UPGRADER_GIFTS[source_key][2]
     target = UPGRADER_GIFTS[target_key][2]
-    gap = target - source
-    if gap <= 0:
+    if source <= 0 or target <= source:
         return 0.0
-    if gap <= 10:
-        return 0.65
-    if gap <= 35:
-        return 0.25
-    if gap <= 100:
-        return 0.10
-    if gap <= 500:
-        return 0.03
-    return 0.005
+    return max(0.005, min(0.95, 0.96 * source / target))
 
 def is_upgrader_nft(key):
     return key == "nft" or key.startswith("nft_")
@@ -5548,7 +5539,7 @@ async def upgrader_api(request):
             target_value = int(UPGRADER_GIFTS[target][2])
             if target_value <= stake_stars:
                 return web.json_response({"error":"Цель должна быть дороже твоей ставки."}, status=400)
-            chance = max(0.005, min(0.65, stake_stars / target_value))
+            chance = max(0.005, min(0.95, 0.96 * stake_stars / target_value))
             with connect_db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
