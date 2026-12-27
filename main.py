@@ -453,6 +453,9 @@ def init_db():
             db.execute("ALTER TABLE contest_participants ADD COLUMN proof_status TEXT NOT NULL DEFAULT 'pending'")
 
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_inventory (user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, gift_key))")
+        db.execute("CREATE TABLE IF NOT EXISTS upgrader_wallets (user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        db.execute("CREATE TABLE IF NOT EXISTS upgrader_wallet_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL, reason TEXT NOT NULL, balance_after INTEGER NOT NULL, created_at TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS upgrader_star_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, stake INTEGER NOT NULL, target_key TEXT NOT NULL, chance REAL NOT NULL, won INTEGER NOT NULL, created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, source_key TEXT NOT NULL, target_key TEXT NOT NULL, chance REAL NOT NULL, won INTEGER NOT NULL, created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -5519,18 +5522,50 @@ async def upgrader_api(request):
             inv = db.execute("SELECT gift_key,quantity FROM upgrader_inventory WHERE user_id=? AND quantity>0", (uid,)).fetchall()
             attempts = db.execute("SELECT source_key,target_key,chance,won,created_at FROM upgrader_attempts WHERE user_id=? ORDER BY id DESC LIMIT 20", (uid,)).fetchall()
             claims = db.execute("SELECT id,gift_key,quantity,status,created_at FROM upgrader_claims WHERE user_id=? ORDER BY id DESC LIMIT 10", (uid,)).fetchall()
+            wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
+            star_attempts = db.execute("SELECT stake,target_key,chance,won,created_at FROM upgrader_star_attempts WHERE user_id=? ORDER BY id DESC LIMIT 20", (uid,)).fetchall()
+        balance = int(wallet[0]) if wallet else 0
         inventory = [{"key":k,"quantity":q,"emoji":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[0],"name":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[1],"value":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[2]} for k,q in inv]
-        history = [{"source":a,"target":b,"chance":c,"won":bool(w),"date":d} for a,b,c,w,d in attempts]
+        history = [{"source":a,"target":b,"chance":c,"won":bool(w),"date":d,"type":"gift"} for a,b,c,w,d in attempts]
+        history.extend([{"source":f"Ставка {format_stars(stake)} ⭐","target":UPGRADER_GIFTS.get(key,("🎁",key,0,0))[1],"chance":chance,"won":bool(won),"date":created,"type":"stars"} for stake,key,chance,won,created in star_attempts])
+        history.sort(key=lambda x: x.get("date") or "", reverse=True)
+        history = history[:20]
         claim_list = [{"id":i,"key":k,"quantity":q,"status":s,"date":d} for i,k,q,s,d in claims]
         gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
-        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","tickets":get_ticket_count(uid)})
+        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance})
     if request.path.endswith("/upgrade"):
         if not gifts_enabled():
             return web.json_response({"error":"Выдача подарков временно отключена."}, status=403)
         if upgrader_setting("enabled","1") != "1":
             return web.json_response({"error":"Апгрейдер временно отключён."}, status=403)
-        try: body = await request.json(); source = str(body.get("source")); target = str(body.get("target"))
+        try: body = await request.json(); source = str(body.get("source") or ""); target = str(body.get("target") or ""); stake_stars = int(body.get("stakeStars") or 0)
         except Exception: return web.json_response({"error":"Некорректный запрос."}, status=400)
+        if stake_stars > 0:
+            if stake_stars > 1000000:
+                return web.json_response({"error":"Максимальная ставка — 1 000 000 ⭐."}, status=400)
+            if target not in UPGRADER_GIFTS:
+                return web.json_response({"error":"Выбери цель из каталога."}, status=400)
+            target_value = int(UPGRADER_GIFTS[target][2])
+            if target_value <= stake_stars:
+                return web.json_response({"error":"Цель должна быть дороже твоей ставки."}, status=400)
+            chance = max(0.005, min(0.65, stake_stars / target_value))
+            with connect_db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
+                balance = int(wallet[0]) if wallet else 0
+                if balance < stake_stars:
+                    db.rollback()
+                    return web.json_response({"error":"Недостаточно игровых ⭐ на балансе."}, status=400)
+                losses_only = upgrader_setting("losses_only","0") == "1"
+                won = (random.SystemRandom().random() < chance) and not losses_only
+                new_balance = balance - stake_stars
+                db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=excluded.balance,updated_at=excluded.updated_at", (uid,new_balance,utc_timestamp_string()))
+                db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (uid,-stake_stars,"upgrade_bet",new_balance,utc_timestamp_string()))
+                if won:
+                    db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,1) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+1", (uid,target))
+                db.execute("INSERT INTO upgrader_star_attempts(user_id,stake,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)", (uid,stake_stars,target,chance,int(won),utc_timestamp_string()))
+                db.commit()
+            return web.json_response({"won":won,"chance":(0 if losses_only else chance),"lossesOnly":losses_only,"source":f"Ставка {format_stars(stake_stars)} ⭐","target":target,"starBalance":new_balance,"result":("Поздравляем! Предмет добавлен в инвентарь." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — игровые звёзды потеряны."))})
         if source not in UPGRADER_GIFTS or target not in UPGRADER_GIFTS:
             return web.json_response({"error":"Такого предмета нет в каталоге."}, status=400)
         if not upgrader_target_allowed(source, target):
