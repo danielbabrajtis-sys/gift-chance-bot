@@ -26,3 +26,13 @@
 .upgrade-panel .select-slot .item-card small{font-size:9px}
 .upgrade-panel .select-slot .item-card .qty{display:none}
 @media(max-width:620px){.upgrade-wheel-wrap{width:min(100%,285px);margin:18px auto 10px}.upgrade-panel{padding:14px}.upgrade-wheel-pointer{top:-16px;font-size:39px}}
+
+/* Single winning sector roulette: red = win, dark = loss */
+.upgrade-wheel{background:conic-gradient(from 0deg,#c52b46 0deg,#e34b60 72deg,#21151e 72deg,#38202b 360deg);position:relative;}
+.upgrade-wheel svg{position:absolute;inset:0;filter:drop-shadow(0 1px 2px #0009)}
+.upgrade-wheel-pointer{z-index:8;color:#f5c46e;font-size:45px;top:-21px}
+.upgrade-wheel-wrap{filter:drop-shadow(0 0 15px #8d1d35aa)}
+.upgrade-wheel-center{font:900 20px Oswald,Arial;fill:#f4d5c0;letter-spacing:2px}
+.wheel-legend{gap:24px}
+.legend-red{background:#e13b55;box-shadow:0 0 9px #e13b55}
+.legend-gold{background:#e8bc73}
