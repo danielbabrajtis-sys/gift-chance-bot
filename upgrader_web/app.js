@@ -1,1 +1,205 @@
-const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];let page="games",game="flight",balance=12480,stake=100,filter="Все",selected=null,done=new Set(),mult=2,auto=false;let gifts=[];let cases=[];let fallbackAsset="/upgrader/assets/sukuna-cat.png";let inv=[["finger",1],["seal",2]];const fmt=n=>n.toLocaleString("ru-RU");function assetImg(src,cls=""){return '<img class="'+cls+'" src="'+src+'" alt="" onerror="this.hidden=true">'}function cat(){return '<div class="game-art">'+assetImg("/upgrader/assets/sukuna-banner.png","game-banner")+assetImg("/upgrader/assets/sukuna-cat.png","game-cat")+'</div>'}function relic(id){let paths={finger:'<path d="M46 83V30Q46 18 57 18Q68 18 68 30V57V13Q68 2 79 2Q90 2 90 13V54V24Q90 13 101 13Q112 13 112 24V62V40Q112 29 123 29Q134 29 134 40V89Q134 126 90 143Q48 126 46 83Z"/>',domain:'<path d="M90 8L155 120H25Z"/><circle cx="90" cy="82" r="25" fill="#20172f" stroke="#ff9bd7" stroke-width="5"/>',seal:'<path d="M90 10L155 75L90 140L25 75Z"/><path d="M90 35V115M50 75H130" stroke="#fff" stroke-width="5"/>',blade:'<path d="M90 5L112 78L90 145L68 78Z"/><path d="M50 80H130" stroke="#fff" stroke-width="5"/>',shrine:'<path d="M25 55L90 8L155 55M35 58H145V132H35Z"/><path d="M20 70H160M55 75V128M125 75V128" stroke="#fff" stroke-width="5"/>',blood:'<path d="M90 5Q20 85 55 124Q90 158 125 124Q160 85 90 5Z"/>',eye:'<path d="M15 75Q90 0 165 75Q90 150 15 75Z"/><circle cx="90" cy="75" r="25" fill="#20172f" stroke="#fff" stroke-width="4"/>'};return '<svg viewBox="0 0 180 150"><defs><linearGradient id="relicg" x2="1" y2="1"><stop stop-color="#ff9bd7"/><stop offset=".5" stop-color="#a44acb"/><stop offset="1" stop-color="#5141a5"/></linearGradient></defs><circle cx="90" cy="75" r="65" fill="#9847bf" opacity=".13"/><g fill="url(#relicg)" stroke="#ffc3e9" stroke-width="3">'+(paths[id]||paths.domain)+'</g></svg>'}function gift(id){let g=gifts.find(x=>x.id===id);let src=g&&(g.localPath||g.tgGiftUrl)||fallbackAsset;return '<img class="gift-image" src="'+src+'" alt="" onerror="this.onerror=null;this.src=\''+fallbackAsset+'\';this.onerror=()=>this.hidden=true">'}function caseArt(id){return '<svg viewBox="0 0 260 140"><defs><linearGradient id="boxg" x2="1" y2="1"><stop stop-color="#9b55e6"/><stop offset=".6" stop-color="#cf3c9f"/><stop offset="1" stop-color="#382d7b"/></linearGradient></defs><path d="M35 88L68 35L130 12L192 35L225 88L190 122H70Z" fill="#251d45" stroke="#a957d5" stroke-width="2"/><path d="M68 35L130 12L192 35L130 52Z" fill="url(#boxg)"/><path d="M68 35V91L130 122V52ZM192 35V91L130 122V52Z" fill="#503075" stroke="#b65dc2" stroke-width="2"/><g transform="translate(77 8) scale(.65)">'+relic(id).replace(/<svg[^>]*>|<\/svg>/g,"")+'</g><path d="M130 5V132" stroke="#f75bb8" opacity=".5"/></svg>'}function notify(t){let x=document.createElement("div");x.className="toast";x.textContent=t;document.body.append(x);setTimeout(()=>x.remove(),2100)}function nav(p){page=p;render();$$(".tab").forEach(x=>x.classList.toggle("active",x.dataset.nav===p))}document.addEventListener("click",e=>{let n=e.target.closest("[data-nav]");if(n)nav(n.dataset.nav);let g=e.target.closest("[data-game]");if(g){game=g.dataset.game;render()}let f=e.target.closest("[data-filter]");if(f){filter=f.dataset.filter;render()}let a=e.target.closest("[data-action]");if(a)act(a.dataset.action,a.dataset.id);let m=e.target.closest("[data-mult]");if(m){mult=+m.dataset.mult;render()}let d=e.target.closest("[data-difficulty]");if(d){difficulty=d.dataset.difficulty;render()}let mode=e.target.closest("[data-mode]");if(mode){modeType=mode.dataset.mode;render()}});let modeType="gifts",difficulty="Слабый дух";$("#profileOpen").onclick=()=>nav("profile");$("#topupBtn").onclick=()=>modal("Пополнение","Платежи подключаются после утверждения интерфейса.");$("#balanceMenu").onclick=()=>modal("Баланс ★ "+fmt(balance),"Демонстрационный баланс.");function head(t,s){return '<div class="head"><div><h1>'+t+'</h1><small>'+s+'</small></div><span class="tag">SUKUNA UP</span></div>'}function render(){let v=$("#view");v.innerHTML=page==="games"?games():page==="cases"?casesPage():page==="tasks"?tasks():page==="bonuses"?bonuses():page==="profile"?profile():detail();bind();}function games(){return '<div class="switch">'+[['flight','ПОЛЁТ'],['crash','КРАШ'],['road','ДОРОГА'],['upgrade','АПГРЕЙД']].map(x=>'<button data-game="'+x[0]+'" class="'+(game===x[0]?'active':'')+'">'+x[1]+'</button>').join("")+'</div>'+(game==="flight"?'<section class="panel"><div class="panelhead">ПОЛЁТ / ПОСАДКА <span class="tag">LIVE · #2841</span></div><div class="scene">'+cat()+'</div><div class="foot"><div class="stats"><div class="stat"><small>ВАША СТАВКА</small><b>★ '+fmt(stake)+'</b></div><div class="stat"><small>МНОЖИТЕЛЬ</small><b>×1.00</b></div></div><div class="row"><input class="field" id="stake" type="number" value="'+stake+'"><button class="primary" data-action="activate">АКТИВИРОВАТЬ</button></div></div></section><div class="history"><span>×1.24</span><span class="hot">×3.82</span><span>×1.08</span><span>×2.41</span><span>×1.16</span></div>':game==="crash"?'<section class="panel"><div class="history"><span>×1.12</span><span class="hot">×2.48</span><span>×1.03</span><span>×8.21</span><span>×1.44</span></div><div class="scene">'+cat()+'<b style="position:absolute;top:10px;left:12px;font:700 30px Rajdhani;color:#ff7bc9">×1.00</b></div><div class="foot"><div class="stat"><small>СДЕЛАТЬ СТАВКУ НА СЛЕДУЮЩИЙ РАУНД</small><div class="row"><input class="field" id="stake" type="number" value="'+stake+'"><button class="primary" data-action="bet">ПОСТАВИТЬ</button></div></div></div><div class="panelhead">ИГРОКИ <span class="tag">128 УЧАСТНИКОВ</span></div><div class="players">'+["Kaito","Mika","Yuta","Ren","Akira"].map((n,i)=>'<div class="player"><span>0'+(i+1)+'</span><b>'+n+'</b><small>★ '+[250,500,120,900,340][i]+'</small><strong>×'+[1.42,2.1,1.08,3.8,1.65][i]+'</strong></div>').join("")+'</div></section>':game==="road"?'<section class="panel"><div class="panelhead">ДОРОГА ПРОКЛЯТИЙ <span class="tag">×1.00</span></div><div class="road"><div class="mode"><button data-mode="gifts" class="'+(modeType==="gifts"?"active":"")+'">Подарки TG</button><button data-mode="skins" class="'+(modeType==="skins"?"active":"")+'">Скины</button><button data-action="auto">'+(auto?"АВТО ВКЛ":"АВТО")+'</button></div><div class="difficulty">'+["Слабый дух","Полупроклятый","Особый класс","Сукуна"].map(x=>'<button data-difficulty="'+x+'" class="'+(difficulty===x?"active":"")+'">'+x+'</button>').join("")+'</div><div class="mascot">'+cat()+'</div><div class="roadgrid">'+[['×1.08','×1.22','×1.38'],['×1.55','×1.82','×2.10'],['×2.65','×3.40','×4.80']].map(col=>'<div>'+col.map(x=>'<button data-action="step" data-id="'+x+'">'+x+'</button>').join("")+'</div>').join("")+'</div><div class="row"><input class="field" id="stake" type="number" value="'+stake+'"><button class="primary" data-action="start">НАЧАТЬ</button></div></div></section>':'<section class="panel"><div class="live"><b>● LIVE</b><span>Den → Палец Короля</span><span>Mika → Осколок Домена</span></div><div class="foot"><div class="slots"><div class="slot"><small>ВАШ ПОДАРОК</small>'+gift("finger")+'<b>Палец Короля</b></div><div class="slot"><small>ХОЧУ ПОЛУЧИТЬ</small>'+gift("domain")+'<b>Осколок Домена</b></div></div><div class="ring"><div><b id="chance">43%</b><small>ШАНС УСПЕХА</small></div></div><div class="mults">'+[2,4,8].map(x=>'<button data-mult="'+x+'" style="'+(mult===x?'background:#7d3b9f':'')+'">×'+x+'</button>').join("")+'</div><div class="mode" style="justify-content:center;margin-top:9px"><button data-mode="gifts" class="'+(modeType==="gifts"?"active":"")+'">Подарки TG</button><button data-mode="skins" class="'+(modeType==="skins"?"active":"")+'">Скины</button></div><button class="primary" style="width:100%;margin-top:8px" data-action="upgrade">АПГРЕЙД</button></div></section>')};function caseDrops(c){return (c.drops||[]).slice(0,4).map(id=>{let g=gifts.find(x=>x.id===id);return '<span class="drop-thumb">'+gift(id)+'</span>'}).join("")}function casesPage(){let arr=cases.filter(x=>(filter==="Все"||x.category===filter));return head("КЕЙСЫ","ГРОБНИЦЫ С ПОДАРКАМИ")+'<input class="field" id="search" placeholder="Поиск кейса..."><div class="filters">'+["Все","Пальцы","Домен","На сдачу"].map(x=>'<button data-filter="'+x+'" class="'+(filter===x?"active":"")+'">'+x+'</button>').join("")+'</div><div class="casegrid">'+arr.map(x=>'<article class="case-card" data-action="case" data-id="'+x.id+'"><div class="caseart"><div class="case-collage">'+caseDrops(x)+'</div></div><h3>'+x.name+'</h3><div class="case-meta"><small>'+x.category+'</small><span class="price">★ '+fmt(x.price)+'</span></div></article>').join("")+'</div>'}function detail(){let x=selected||cases[0];return head(x.name,"СОДЕРЖИМОЕ ГРОБНИЦЫ")+'<section class="panel"><div class="scene"><div class="case-collage detail-collage">'+caseDrops(x)+'</div></div><div class="foot"><div class="giftitems">'+(x.drops||[]).map(id=>{let g=gifts.find(z=>z.id===id);return '<div class="giftitem">'+gift(id)+'<div><b>'+(g?.name||"Награда")+'</b><small>'+(g?.type==="stars"?"До ★ "+fmt(g.value):"★ "+fmt(g?.price||0))+'</small></div></div>'}).join("")+'</div><div class="row"><button class="secondary" data-action="back">НАЗАД</button><button class="primary" data-action="open">ОТКРЫТЬ · ★ '+fmt(x.price)+'</button></div></div></section>'}function tasks(){return head("ЗАДАНИЯ","КОНТРАКТЫ ПРОКЛЯТОГО ДОМЕНА")+'<div class="list">'+[['daily','Ежедневный вход','Посети арену','150'],['case','Разрушитель печатей','Открой гробницу','300'],['upgrade','Разрез реальности','Попробуй апгрейдер','250'],['friend','Найти сосуд','Пригласи друга','500']].map(x=>'<div class="info"><span class="iconbox">呪</span><div><b>'+x[1]+'</b><small>'+x[2]+' · ★ '+x[3]+'</small></div><button class="secondary" data-action="task" data-id="'+x[0]+'">'+(done.has(x[0])?"ГОТОВО":"ЗАБРАТЬ")+'</button></div>').join("")+'</div>'}function bonuses(){return head("БОНУСЫ","ДАРЫ КОРОЛЯ ПРОКЛЯТИЙ")+'<div class="list">'+[['%','ПЕЧАТЬ · ПРОМОКОД','Секретное слово и награда','promo'],['♧','СОСУДЫ · ДРУЗЬЯ','Приглашай друзей','friends'],['↺','ОТКАТ ПРОКЛЯТИЯ','Рейкбек за активность','rakeback'],['◉','ПОГЛОЩЕНИЕ','Кэшбек с осколков','cashback'],['✧','ЕЖЕНЕДЕЛЬНЫЙ РОЗЫГРЫШ','02д 14ч 38м','draw']].map(x=>'<div class="info"><span class="iconbox">'+x[0]+'</span><div><b>'+x[1]+'</b><small>'+x[2]+'</small></div><button class="secondary" data-action="'+x[3]+'">ОТКРЫТЬ</button></div>').join("")+'</div><div class="head"><h1>ИНВЕНТАРЬ</h1></div><div class="giftitems">'+inv.map(x=>'<div class="giftitem">'+relic(x[0])+'<div><b>'+gifts.find(g=>g.id===x[0]).name+'</b><small>★ '+fmt(gifts.find(g=>g.id===x[0]).price)+' · ×'+x[1]+'</small></div></div>').join("")+'</div><div class="head"><h1>СТАТИСТИКА</h1></div><div class="stats"><div class="stat"><small>ОБОРОТ</small><b>★84.2K</b></div><div class="stat"><small>ИГРЫ</small><b>128</b></div><div class="stat"><small>ПОБЕДЫ</small><b>62%</b></div></div>'}function profile(){return head("ПРОФИЛЬ","СОСУД СУКУНЫ")+'<div class="profile-banner">'+assetImg("/upgrader/assets/sukuna-banner.png","banner-asset")+assetImg("/upgrader/assets/sukuna-cat.png","profile-cat") +'</div><div class="info"><span class="iconbox">呪</span><div><b>Игрок домена</b><small>Ранг · Особый класс</small></div></div><div class="stats"><div class="stat"><small>БАЛАНС</small><b>★ '+fmt(balance)+'</b></div><div class="stat"><small>ЛУЧШИЙ РАЗРЕЗ</small><b>×18.4</b></div><div class="stat"><small>ИГРЫ</small><b>128</b></div></div><div class="info"><div><b>РАНГИ</b><small>Ученик → Проклятый → Особый класс → Сукуна</small></div></div><div class="head"><h1>ИНВЕНТАРЬ</h1></div>'+bonuses().split('<div class="head"><h1>ИНВЕНТАРЬ</h1></div>')[1]}function modal(h,p){$("#modalRoot").innerHTML='<div class="modalback" data-action="close"><div class="modal"><h2>'+h+'</h2><p>'+p+'</p><button class="primary" data-action="close">ЗАКРЫТЬ</button></div></div>'}function act(a,id){if(a==="case"){selected=cases.find(x=>x.id===id);page="detail";render()}else if(a==="back")nav("cases");else if(a==="open"){let x=selected;if(balance<x.price)return notify("Недостаточно ★");balance-=x.price;let g=x.drops?.[0];let found=inv.find(y=>y[0]===g);if(found)found[1]++;else inv.push([g,1]);$("#balance").textContent=fmt(balance);modal("ГРОБНИЦА ОТКРЫТА","Получен предмет: "+(gifts.find(y=>y.id===g)?.name||"Награда"))}else if(["activate","bet","start"].includes(a)){stake=Math.max(1,+$("#stake")?.value||100);notify("Действие показано в UI-прототипе")}else if(a==="step")notify("Выбран множитель "+id);else if(a==="auto"){auto=!auto;render()}else if(a==="upgrade")notify("Апгрейд — визуальный прототип");else if(a==="task"){done.add(id);render();notify("Задание отмечено в прототипе")}else if(a==="close")$("#modalRoot").innerHTML="";else modal("ДАРЫ","Этот раздел подготовлен визуально. Реальная логика подключается отдельно.")}function bind(){$("#search")?.addEventListener("input",e=>$$(".case-card").forEach(x=>x.style.display=x.textContent.toLowerCase().includes(e.target.value.toLowerCase())?"":"none"))}fetch("/upgrader/assets/gifts.json").then(r=>r.ok?r.json():null).then(cfg=>{if(cfg?.gifts?.length)gifts=cfg.gifts;if(cfg?.cases?.length)cases=cfg.cases;fallbackAsset=cfg?.fallback?.localPath||fallbackAsset;render()}).catch(()=>{});render();$("#balance").textContent=fmt(balance);
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+let page = "upgrade";
+let profileTab = "overview";
+let state = null;
+let selectedSource = "";
+let selectedTarget = "";
+let mode = "gift";
+let busy = false;
+
+const fmt = n => Number(n || 0).toLocaleString("ru-RU");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const gifts = () => state && Array.isArray(state.gifts) ? state.gifts : [];
+const inventory = () => state && Array.isArray(state.inventory) ? state.inventory : [];
+const giftByKey = key => gifts().find(g => g.key === key);
+const giftName = key => { const g = giftByKey(key); return g ? g.name : key; };
+const giftEmoji = key => { const g = giftByKey(key); return g ? g.emoji : "🎁"; };
+const giftValue = key => { const g = giftByKey(key); return g ? Number(g.value || 0) : 0; };
+const balance = () => Number(state && state.starBalance || 0);
+
+function toast(message) {
+  const node = document.createElement("div");
+  node.className = "toast";
+  node.textContent = message;
+  document.body.append(node);
+  setTimeout(() => node.remove(), 2600);
+}
+function apiHeaders() {
+  const initData = tg && tg.initData ? tg.initData : "";
+  return {"Content-Type":"application/json","X-Telegram-Init-Data":initData};
+}
+async function loadState() {
+  try {
+    const response = await fetch("/api/upgrader/state", {headers:apiHeaders(),cache:"no-store"});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Не удалось загрузить профиль.");
+    state = data;
+    if (!selectedSource || !inventory().some(x => x.key === selectedSource && x.quantity > 0)) {
+      selectedSource = inventory().length ? inventory()[0].key : "";
+    }
+    if (!selectedTarget || !giftByKey(selectedTarget)) {
+      selectedTarget = gifts().find(x => x.key !== selectedSource && Number(x.value) > giftValue(selectedSource))?.key || "";
+    }
+    render();
+  } catch (error) {
+    state = null;
+    render();
+    if (error.message) toast(error.message);
+  }
+}
+function nav(next) {
+  page = next;
+  render();
+  $$(".tab").forEach(button => button.classList.toggle("active", button.dataset.nav === next));
+}
+function head(title, subtitle) {
+  return '<div class="page-head"><div><h1>'+title+'</h1><p>'+subtitle+'</p></div><span class="online-dot">● ONLINE</span></div>';
+}
+function giftTile(gift, selected, action, owned) {
+  return '<button class="gift-tile '+(selected ? "selected" : "")+'" data-'+action+'="'+esc(gift.key)+'"><span class="gift-art">'+esc(gift.emoji || "🎁")+'</span><b>'+esc(gift.name)+'</b><small>★ '+fmt(gift.value)+'</small>'+(owned ? '<em>×'+fmt(owned)+'</em>' : '')+'</button>';
+}
+function chanceForSelection() {
+  if (!selectedTarget) return 0;
+  const targetValue = giftValue(selectedTarget);
+  const sourceValue = mode === "stars" ? Number($("#stakeStars")?.value || 0) : giftValue(selectedSource);
+  if (!sourceValue || targetValue <= sourceValue) return 0;
+  return Math.max(0.5, Math.min(95, 96 * sourceValue / targetValue));
+}
+function upgradePage() {
+  if (!state) return '<section class="empty-state"><div class="empty-icon">↗</div><h2>Открой приложение в Telegram</h2><p>Профиль, баланс и предметы загружаются через Telegram.</p></section>';
+  const owned = inventory();
+  const availableTargets = gifts().filter(g => Number(g.value) > (mode === "stars" ? Number($("#stakeStars")?.value || 0) : giftValue(selectedSource)));
+  const chance = chanceForSelection();
+  const source = mode === "gift" ? giftByKey(selectedSource) : null;
+  const target = giftByKey(selectedTarget);
+  return head("АПГРЕЙД","Обменивай подарки на более ценные") +
+    '<section class="upgrade-card">'+
+      '<div class="mode-switch"><button data-mode="gift" class="'+(mode === "gift" ? "active" : "")+'">Подарок</button><button data-mode="stars" class="'+(mode === "stars" ? "active" : "")+'">Звёзды</button></div>'+
+      '<div class="selection-row">'+
+        '<div class="selection-box"><small>'+(mode === "gift" ? "ТВОЙ ПОДАРОК" : "ТВОЯ СТАВКА")+'</small>'+
+          (mode === "gift" ? (source ? '<div class="selected-art">'+esc(source.emoji)+'</div><b>'+esc(source.name)+'</b><span>★ '+fmt(source.value)+'</span>' : '<div class="selected-art muted">＋</div><b>Нет подарков</b><span>Попробуй пополнить инвентарь</span>') :
+          '<div class="selected-art">★</div><input id="stakeStars" class="stake-input" type="number" min="1" max="1000000" placeholder="Сумма" value="100"><span>Баланс: ★ '+fmt(balance())+'</span>'+
+          '</div>'+
+        '<div class="swap-icon">↗</div>'+
+        '<div class="selection-box target-box"><small>ЖЕЛАЕМЫЙ ПОДАРОК</small>'+
+          (target ? '<div class="selected-art">'+esc(target.emoji)+'</div><b>'+esc(target.name)+'</b><span>★ '+fmt(target.value)+'</span>' : '<div class="selected-art muted">?</div><b>Выбери цель</b><span>Из списка ниже</span>')+
+        '</div>'+
+      '</div>'+
+      '<div class="chance-wrap"><div><small>ШАНС УСПЕХА</small><strong>'+chance.toFixed(2).replace(".",",")+'%</strong></div><div class="chance-track"><i style="width:'+chance+'%"></i></div></div>'+
+      '<button class="primary-button" data-action="upgrade" '+(busy || !selectedTarget || (mode === "gift" && !selectedSource) || chance <= 0 ? "disabled" : "")+'>'+(busy ? "КРУТИМ..." : "УЛУЧШИТЬ")+'</button>'+
+      '<p class="fineprint">Шанс рассчитывается сервером перед попыткой. Результат и списание предмета подтверждает сервер.</p>'+
+    '</section>'+
+    (mode === "gift" ? '<section class="picker-section"><div class="section-title"><h2>МОИ ПОДАРКИ</h2><span>'+owned.length+' предметов</span></div>'+(owned.length ? '<div class="gift-grid">'+owned.map(item => {const g = giftByKey(item.key) || {key:item.key,name:item.name,emoji:item.emoji,value:item.value}; return giftTile(g,item.key===selectedSource,"source",item.quantity);}).join("")+'</div>' : '<div class="inline-empty">Инвентарь пока пуст. Здесь появятся твои подарки.</div>')+'</section>' : '')+
+    '<section class="picker-section"><div class="section-title"><h2>ВЫБЕРИ ЦЕЛЬ</h2><span>'+gifts().length+' подарков</span></div><div class="gift-grid">'+gifts().filter(g => Number(g.value) > (mode === "stars" ? Number($("#stakeStars")?.value || 0) : giftValue(selectedSource))).map(g => giftTile(g,g.key===selectedTarget,"target",0)).join("")+'</div></section>';
+}
+function profilePage() {
+  if (!state) return '<section class="empty-state"><div class="empty-icon">◉</div><h2>Профиль недоступен</h2><p>Открой мини-приложение через Telegram, чтобы загрузить свои данные.</p></section>';
+  const stats = state.stats || {};
+  const history = Array.isArray(state.history) ? state.history : [];
+  const inv = inventory();
+  const wins = Number(stats.wins || 0);
+  const rounds = Number(stats.rounds || 0);
+  const winRate = rounds ? (wins / rounds * 100).toFixed(1).replace(".",",") : "0";
+  let body = "";
+  if (profileTab === "overview") {
+    body = '<div class="profile-stats"><div class="stat-card"><small>ВСЕГО ОБОРОТОВ</small><b>'+fmt(rounds)+'</b></div><div class="stat-card"><small>ПОБЕД</small><b>'+fmt(wins)+'</b></div><div class="stat-card"><small>ОБОРОТ</small><b>★ '+fmt(stats.turnover || 0)+'</b></div><div class="stat-card"><small>ВИНРЕЙТ</small><b>'+winRate+'%</b></div></div>'+
+      '<section class="profile-panel"><div class="section-title"><h2>ПОСЛЕДНИЕ ДЕЙСТВИЯ</h2><button class="text-button" data-profile-tab="history">Вся история →</button></div>'+historyList(history.slice(0,4))+'</section>'+
+      '<section class="profile-panel"><div class="section-title"><h2>ИНВЕНТАРЬ</h2><button class="text-button" data-profile-tab="inventory">Все предметы →</button></div>'+inventoryPreview(inv.slice(0,4))+'</section>';
+  } else if (profileTab === "history") {
+    body = '<section class="profile-panel"><div class="section-title"><h2>ИСТОРИЯ АПГРЕЙДОВ</h2><span>'+fmt(rounds)+' всего</span></div>'+historyList(history)+'</section>';
+  } else {
+    body = '<section class="profile-panel"><div class="section-title"><h2>МОЙ ИНВЕНТАРЬ</h2><span>'+inv.reduce((n,x)=>n+Number(x.quantity||0),0)+' шт.</span></div>'+inventoryPreview(inv)+'</section>'+
+      '<button class="secondary-button" data-action="claim" '+(inv.length ? "" : "disabled")+'>ЗАПРОСИТЬ ВЫВОД ПОДАРКОВ</button>';
+  }
+  return head("ПРОФИЛЬ","Твоя статистика и активность")+
+    '<section class="user-card"><div class="user-avatar">◉</div><div class="user-meta"><b>'+esc(state.user?.name || "Игрок")+'</b><small>ID '+esc(state.user?.id || "")+'</small></div><div class="user-balance"><small>БАЛАНС</small><b>★ '+fmt(balance())+'</b></div></section>'+
+    '<div class="profile-tabs"><button data-profile-tab="overview" class="'+(profileTab==="overview"?"active":"")+'">Обзор</button><button data-profile-tab="history" class="'+(profileTab==="history"?"active":"")+'">История</button><button data-profile-tab="inventory" class="'+(profileTab==="inventory"?"active":"")+'">Инвентарь</button></div>'+body;
+}
+function historyList(items) {
+  if (!items.length) return '<div class="inline-empty">Пока нет совершённых апгрейдов.</div>';
+  return '<div class="history-list">'+items.map(item => '<div class="history-row"><div class="history-icon '+(item.won?"win":"lose")+'">'+(item.won?"✓":"×")+'</div><div class="history-main"><b>'+esc(item.source)+' <span>→</span> '+esc(item.target)+'</b><small>'+esc(item.date || "Дата не указана")+' · '+(item.type==="stars"?"Ставка звёздами":"Подарок")+'</small></div><strong class="'+(item.won?"positive":"negative")+'">'+(item.won?"Успех":"Неудача")+'</strong></div>').join("")+'</div>';
+}
+function inventoryPreview(items) {
+  if (!items.length) return '<div class="inline-empty">Инвентарь пока пуст.</div>';
+  return '<div class="inventory-list">'+items.map(item => '<div class="inventory-row"><span class="inventory-emoji">'+esc(item.emoji || "🎁")+'</span><div><b>'+esc(item.name || giftName(item.key))+'</b><small>★ '+fmt(item.value || giftValue(item.key))+'</small></div><strong>×'+fmt(item.quantity)+'</strong></div>').join("")+'</div>';
+}
+function render() {
+  $("#view").innerHTML = page === "upgrade" ? upgradePage() : profilePage();
+  $$(".tab").forEach(button => button.classList.toggle("active", button.dataset.nav === page));
+}
+function modal(title, message) {
+  $("#modalRoot").innerHTML = '<div class="modal-backdrop" data-action="close"><div class="modal"><h2>'+esc(title)+'</h2><p>'+esc(message)+'</p><button class="primary-button" data-action="close">ПОНЯТНО</button></div></div>';
+}
+async function runUpgrade() {
+  if (busy) return;
+  const payload = mode === "stars" ? {source:"",target:selectedTarget,stakeStars:Number($("#stakeStars")?.value || 0)} : {source:selectedSource,target:selectedTarget,stakeStars:0};
+  if (!payload.target || (mode === "gift" && !payload.source)) return toast("Сначала выбери предметы.");
+  if (mode === "stars" && (!payload.stakeStars || payload.stakeStars < 1 || payload.stakeStars > 1000000)) return toast("Укажи ставку от 1 до 1 000 000 звёзд.");
+  busy = true;
+  render();
+  try {
+    const response = await fetch("/api/upgrader/upgrade",{method:"POST",headers:apiHeaders(),body:JSON.stringify(payload)});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Не удалось выполнить апгрейд.");
+    await loadState();
+    modal(result.won ? "АПГРЕЙД УДАЛСЯ!" : "НЕ ПОВЕЗЛО", result.result || (result.won ? "Подарок получен." : "Попробуй ещё раз."));
+  } catch(error) {
+    toast(error.message || "Ошибка апгрейда.");
+  } finally {
+    busy = false;
+    render();
+  }
+}
+async function claimInventory() {
+  try {
+    const response = await fetch("/api/upgrader/claim",{method:"POST",headers:apiHeaders(),body:"{}"});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Не удалось отправить заявку.");
+    await loadState();
+    modal("ЗАЯВКА ОТПРАВЛЕНА",result.message || "Заявка на вывод отправлена.");
+  } catch(error) { toast(error.message); }
+}
+
+document.addEventListener("click", event => {
+  const navButton = event.target.closest("[data-nav]");
+  if (navButton) { nav(navButton.dataset.nav); return; }
+  const profileButton = event.target.closest("[data-profile-tab]");
+  if (profileButton) { profileTab = profileButton.dataset.profileTab; render(); return; }
+  const modeButton = event.target.closest("[data-mode]");
+  if (modeButton) { mode = modeButton.dataset.mode; render(); return; }
+  const sourceButton = event.target.closest("[data-source]");
+  if (sourceButton) {
+    selectedSource = sourceButton.dataset.source;
+    if (giftValue(selectedTarget) <= giftValue(selectedSource)) selectedTarget = gifts().find(g => Number(g.value)>giftValue(selectedSource))?.key || "";
+    render(); return;
+  }
+  const targetButton = event.target.closest("[data-target]");
+  if (targetButton) { selectedTarget = targetButton.dataset.target; render(); return; }
+  const action = event.target.closest("[data-action]");
+  if (action) {
+    if (action.dataset.action === "upgrade") runUpgrade();
+    if (action.dataset.action === "claim") claimInventory();
+    if (action.dataset.action === "close") $("#modalRoot").innerHTML = "";
+  }
+});
+document.addEventListener("input", event => {
+  if (event.target.id === "stakeStars") {
+    const value = Number(event.target.value || 0);
+    const targetGrid = $("#view .picker-section:last-child .gift-grid");
+    if (targetGrid) targetGrid.innerHTML = gifts().filter(g => Number(g.value)>value).map(g => giftTile(g,g.key===selectedTarget,"target",0)).join("");
+    const chance = chanceForSelection();
+    const strong = $("#view .chance-wrap strong");
+    const bar = $("#view .chance-track i");
+    if (strong) strong.textContent = chance.toFixed(2).replace(".",",")+"%";
+    if (bar) bar.style.width = chance+"%";
+    const button = $("#view [data-action=upgrade]");
+    if (button) button.disabled = !selectedTarget || chance <= 0 || busy;
+  }
+});
+$("#profileButton").addEventListener("click", () => nav("profile"));
+$("#balanceButton").addEventListener("click", () => nav("profile"));
+if (tg) { tg.ready(); tg.expand(); }
+render();
+loadState();
