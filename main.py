@@ -18,6 +18,7 @@ from aiogram.types import Message, ChatMemberUpdated, FSInputFile, InlineKeyboar
 from aiogram.enums import ChatMemberStatus, ParseMode
 from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest
 from aiogram.types import WebAppInfo
+import aiohttp
 from aiohttp import web
 from ai_assistant import init_ii_abum_db, handle_ii_abum_message
 import hmac, hashlib, json, time, urllib.parse, re
@@ -5428,6 +5429,64 @@ def verify_webapp_init_data(init_data):
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return None
 
+_UPGRADER_MARKET_CACHE = {"at": 0, "data": None}
+
+async def upgrader_catalog_api(request):
+    """Read-only collectible gift catalogue and market floors; no prices are fabricated."""
+    now = time.time()
+    cached = _UPGRADER_MARKET_CACHE.get("data")
+    if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < 300:
+        return web.json_response(cached, headers={"Cache-Control": "public, max-age=60"})
+    url = "https://starprice.net/api/v1/gifts"
+    try:
+        timeout = aiohttp.ClientTimeout(total=12)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url, headers={"Accept": "application/json", "User-Agent": "SukunaUpgrader/1.0"}) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"Market provider returned HTTP {response.status}")
+                raw = await response.json(content_type=None)
+        rows = raw if isinstance(raw, list) else raw.get("gifts", raw.get("collections", []))
+        gifts = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            floor = row.get("floor")
+            if isinstance(floor, dict):
+                price = floor.get("price")
+                currency = floor.get("currency")
+                market = floor.get("market")
+                updated = floor.get("updated_at") or row.get("updated_at")
+            else:
+                price = currency = market = updated = None
+            models = []
+            for model in row.get("models", []) if isinstance(row.get("models"), list) else []:
+                if not isinstance(model, dict):
+                    continue
+                mf = model.get("floor") if isinstance(model.get("floor"), dict) else {}
+                models.append({
+                    "slug": model.get("slug"), "name": model.get("name"),
+                    "kind": model.get("kind"), "rarity": model.get("rarity_pct"),
+                    "image": model.get("image") or row.get("image"),
+                    "price": mf.get("price"), "currency": mf.get("currency"),
+                    "market": mf.get("market"), "updatedAt": mf.get("updated_at") or row.get("updated_at")
+                })
+            gifts.append({
+                "slug": row.get("slug"), "name": row.get("name"),
+                "image": row.get("image"), "modelsCount": row.get("models_count"),
+                "issued": row.get("issued"), "price": price, "currency": currency,
+                "market": market, "updatedAt": updated, "models": models,
+                "url": row.get("url")
+            })
+        data = {"gifts": gifts, "updatedAt": raw.get("updated_at") if isinstance(raw, dict) else None,
+                "source": "StarPrice", "sourceUrl": "https://starprice.net/gifts"}
+        _UPGRADER_MARKET_CACHE.update({"at": now, "data": data})
+        return web.json_response(data, headers={"Cache-Control": "public, max-age=60"})
+    except Exception as exc:
+        logger.warning("Не удалось обновить каталог Telegram NFT: %s", exc)
+        if cached:
+            return web.json_response({**cached, "stale": True}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"error": "Каталог рыночных NFT временно недоступен.", "gifts": []}, status=503)
+
 async def upgrader_index(request):
     return web.FileResponse(os.path.join(UPGRADER_WEB_DIR, "index.html"))
 
@@ -5951,6 +6010,7 @@ async def start_upgrader_web_server():
     # The roulette is now the primary Mini App at both the root URL and /roulette.
     app.router.add_get("/upgrader", upgrader_index)
     app.router.add_get("/api/upgrader/state", upgrader_api)
+    app.router.add_get("/api/upgrader/catalog", upgrader_catalog_api)
     app.router.add_post("/api/upgrader/upgrade", upgrader_api)
     app.router.add_static("/upgrader/assets/", UPGRADER_WEB_DIR, show_index=False)
     app.router.add_get("/", roulette_index)
