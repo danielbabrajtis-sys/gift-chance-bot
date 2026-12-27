@@ -2213,9 +2213,10 @@ async def start_command(message: Message):
 
     rows = []
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
-    roulette_url = (base_url + "/roulette-v9?build=20261224-2") if base_url.startswith("https://") else ""
+    is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
+    roulette_url = ((base_url + "/upgrader?build=sukuna-20261227") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if roulette_url.startswith("https://"):
-        rows.append([InlineKeyboardButton(text="🎡 Открыть рулетку", web_app=WebAppInfo(url=roulette_url))])
+        rows.append([InlineKeyboardButton(text=("👹 Открыть SUKUNA UPGRADER" if is_upgrader else "🎡 Открыть рулетку"), web_app=WebAppInfo(url=roulette_url))])
     rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
     keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML, disable_web_page_preview=True, reply_markup=keyboard)
@@ -2565,11 +2566,18 @@ async def gift_command(message: Message):
             url=roulette_url,
         )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[roulette_button]])
-    await message.answer(
-        f"🎟️ У тебя {get_ticket_count(user.id)} билетов. Одна прокрутка стоит 1 билет.\n"
-        "Шанс выигрыша — 20%.",
-        reply_markup=keyboard,
-    )
+    if is_upgrader:
+        await message.answer(
+            "👹 <b>SUKUNA UPGRADER</b>\n\nОткрывай проклятые кейсы, проходи Дорогу Сукуны, испытывай удачу в самолёте и ракете и улучшай коллекционные подарки.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=keyboard,
+        )
+    else:
+        await message.answer(
+            f"🎟️ У тебя {get_ticket_count(user.id)} билетов. Одна прокрутка стоит 1 билет.\n"
+            "Шанс выигрыша — 20%.",
+            reply_markup=keyboard,
+        )
 
 
 @router.message(Command("admin_roulette", "nft_roulette"))
@@ -5421,8 +5429,7 @@ def verify_webapp_init_data(init_data):
         return None
 
 async def upgrader_index(request):
-    # Legacy root entry point now opens the replacement roulette Mini App.
-    return await roulette_index(request)
+    return web.FileResponse(os.path.join(UPGRADER_WEB_DIR, "index.html"))
 
 async def upgrader_api(request):
     user = verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data", ""))
@@ -5438,7 +5445,7 @@ async def upgrader_api(request):
         history = [{"source":a,"target":b,"chance":c,"won":bool(w),"date":d} for a,b,c,w,d in attempts]
         claim_list = [{"id":i,"key":k,"quantity":q,"status":s,"date":d} for i,k,q,s,d in claims]
         gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
-        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1"})
+        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","tickets":get_ticket_count(uid)})
     if request.path.endswith("/upgrade"):
         if not gifts_enabled():
             return web.json_response({"error":"Выдача подарков временно отключена."}, status=403)
@@ -5942,6 +5949,10 @@ ROULETTE_WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rou
 async def start_upgrader_web_server():
     app = web.Application()
     # The roulette is now the primary Mini App at both the root URL and /roulette.
+    app.router.add_get("/upgrader", upgrader_index)
+    app.router.add_get("/api/upgrader/state", upgrader_api)
+    app.router.add_post("/api/upgrader/upgrade", upgrader_api)
+    app.router.add_static("/upgrader/assets/", UPGRADER_WEB_DIR, show_index=False)
     app.router.add_get("/", roulette_index)
     app.router.add_get("/index.html", roulette_index)
     app.router.add_get("/roulette", roulette_index)
