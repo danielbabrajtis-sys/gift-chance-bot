@@ -2544,9 +2544,9 @@ async def gift_command(message: Message):
     if await security_block_notice(message):
         return
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
-    # Always issue a versioned, never-before-used Mini App URL.
-    # Telegram Android may keep an old WebView alive even after asset cache headers change.
-    roulette_url = (base_url + "/roulette-v9?build=20261224-2") if base_url.startswith("https://") else ""
+    is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
+    # Separate versioned URL for the Sukuna Mini App; keep the classic roulette unchanged.
+    roulette_url = ((base_url + "/upgrader?build=sukuna-20261227-2") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if not roulette_url.startswith("https://"):
         await message.answer(
             "🎡 Рулетка пока не подключена. Попробуй немного позже.",
@@ -2557,12 +2557,12 @@ async def gift_command(message: Message):
     # В группах используем обычную URL-кнопку, чтобы не получать BUTTON_TYPE_INVALID.
     if message.chat.type == "private":
         roulette_button = InlineKeyboardButton(
-            text="🎡 Открыть рулетку",
+            text=("👹 Открыть SUKUNA UPGRADER" if is_upgrader else "🎡 Открыть рулетку"),
             web_app=WebAppInfo(url=roulette_url),
         )
     else:
         roulette_button = InlineKeyboardButton(
-            text="🎡 Открыть рулетку",
+            text=("👹 Открыть SUKUNA UPGRADER" if is_upgrader else "🎡 Открыть рулетку"),
             url=roulette_url,
         )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[roulette_button]])
