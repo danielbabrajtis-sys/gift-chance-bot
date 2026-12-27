@@ -1,1 +1,180 @@
-{"fallback":{"name":"Кот-Сукуна","localPath":"/upgrader/assets/sukuna-cat.svg"},"gifts":[{"id":"finger","name":"Палец Короля","price":950,"rarity":"Особый","tgGiftUrl":null,"localPath":null},{"id":"domain","name":"Осколок Домена","price":2200,"rarity":"Легендарный","tgGiftUrl":null,"localPath":null},{"id":"seal","name":"Печать Сукуны","price":650,"rarity":"Редкий","tgGiftUrl":null,"localPath":null},{"id":"blade","name":"Клык Разреза","price":1450,"rarity":"Эпический","tgGiftUrl":null,"localPath":null},{"id":"vessel","name":"Сосуд Проклятия","price":3200,"rarity":"Мифический","tgGiftUrl":null,"localPath":null},{"id":"eye","name":"Глаз Короля","price":780,"rarity":"Редкий","tgGiftUrl":null,"localPath":null},{"id":"shrine","name":"Миниатюра Храма","price":5100,"rarity":"Мифический","tgGiftUrl":null,"localPath":null},{"id":"blood","name":"Кровавый талисман","price":1250,"rarity":"Эпический","tgGiftUrl":null,"localPath":null}]}
+{
+  "fallback": {
+    "name": "Кот-Сукуна",
+    "localPath": "/upgrader/assets/sukuna-cat.png"
+  },
+  "gifts": [
+    {
+      "id": "finger",
+      "name": "Палец Короля",
+      "price": 950,
+      "rarity": "Особый",
+      "tgGiftUrl": null,
+      "localPath": "/upgrader/assets/gifts/finger.webp"
+    },
+    {
+      "id": "domain",
+      "name": "Осколок Домена",
+      "price": 2200,
+      "rarity": "Легендарный",
+      "tgGiftUrl": null,
+      "localPath": "/upgrader/assets/gifts/domain.webp"
+    },
+    {
+      "id": "seal",
+      "name": "Печать Сукуны",
+      "price": 650,
+      "rarity": "Редкий",
+      "tgGiftUrl": null,
+      "localPath": "/upgrader/assets/gifts/seal.webp"
+    },
+    {
+      "id": "blade",
+      "name": "Клык Разреза",
+      "price": 1000,
+      "rarity": "Эпический",
+      "tgGiftUrl": null,
+      "localPath": "/upgrader/assets/gifts/blade.webp"
+    },
+    {
+      "id": "vessel",
+      "name": "Сосуд Проклятия",
+      "price": 3200,
+      "rarity": "Мифический",
+      "tgGiftUrl": null,
+      "localPath": "/upgrader/assets/gifts/vessel.webp"
+    },
+    {
+      "id": "eye",
+      "name": "Глаз Короля",
+      "price": 780,
+      "rarity": "Редкий",
+      "tgGiftUrl": null,
+      "localPath": "/upgrader/assets/gifts/eye.webp"
+    },
+    {
+      "id": "shrine",
+      "name": "Миниатюра Храма",
+      "price": 5100,
+      "rarity": "Мифический",
+      "tgGiftUrl": null,
+      "localPath": "/upgrader/assets/gifts/shrine.webp"
+    },
+    {
+      "id": "blood",
+      "name": "Кровавый талисман",
+      "price": 1250,
+      "rarity": "Эпический",
+      "tgGiftUrl": null,
+      "localPath": "/upgrader/assets/gifts/blood.webp"
+    },
+    {
+      "id": "stars_1000",
+      "name": "1000 звёзд",
+      "price": 1000,
+      "rarity": "Особый",
+      "type": "stars",
+      "value": 1000,
+      "localPath": null,
+      "tgGiftUrl": null
+    }
+  ],
+  "cases": [
+    {
+      "id": "fingers",
+      "name": "Десять Пальцев",
+      "price": 450,
+      "category": "Пальцы",
+      "drops": [
+        "finger",
+        "seal",
+        "eye",
+        "blade"
+      ]
+    },
+    {
+      "id": "domain",
+      "name": "Гробница Домена",
+      "price": 1200,
+      "category": "Домен",
+      "drops": [
+        "domain",
+        "shrine",
+        "vessel",
+        "blood"
+      ]
+    },
+    {
+      "id": "ash",
+      "name": "Осколки Проклятия",
+      "price": 180,
+      "category": "На сдачу",
+      "drops": [
+        "seal",
+        "eye",
+        "finger",
+        "blade"
+      ]
+    },
+    {
+      "id": "king",
+      "name": "Трон Короля",
+      "price": 3600,
+      "category": "Домен",
+      "drops": [
+        "shrine",
+        "domain",
+        "vessel",
+        "blade"
+      ]
+    },
+    {
+      "id": "blood",
+      "name": "Кровь Сосуда",
+      "price": 760,
+      "category": "Пальцы",
+      "drops": [
+        "blood",
+        "finger",
+        "seal",
+        "eye"
+      ]
+    },
+    {
+      "id": "cut",
+      "name": "Разрез 90",
+      "price": 90,
+      "category": "На сдачу",
+      "drops": [
+        "seal",
+        "eye",
+        "finger",
+        "stars_1000"
+      ]
+    },
+    {
+      "id": "shrine",
+      "name": "Святилище Мясника",
+      "price": 2400,
+      "category": "Домен",
+      "drops": [
+        "shrine",
+        "domain",
+        "blood",
+        "vessel"
+      ]
+    },
+    {
+      "id": "seal",
+      "name": "Печать Двойника",
+      "price": 590,
+      "category": "Пальцы",
+      "drops": [
+        "eye",
+        "seal",
+        "finger",
+        "blade"
+      ]
+    }
+  ]
+}
