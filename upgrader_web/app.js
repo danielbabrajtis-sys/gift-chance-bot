@@ -70,29 +70,33 @@ function chanceForSelection() {
 function upgradePage() {
   if (!state) return '<section class="empty-state"><div class="empty-icon">↗</div><h2>Открой приложение в Telegram</h2><p>Профиль, баланс и предметы загружаются через Telegram.</p></section>';
   const owned = inventory();
-  const availableTargets = gifts().filter(g => Number(g.value) > (mode === "stars" ? Number($("#stakeStars")?.value || 0) : giftValue(selectedSource)));
   const chance = chanceForSelection();
   const source = mode === "gift" ? giftByKey(selectedSource) : null;
   const target = giftByKey(selectedTarget);
+  const sourceContent = mode === "gift"
+    ? (source
+      ? '<div class="selected-art">'+esc(source.emoji)+'</div><b>'+esc(source.name)+'</b><span>★ '+fmt(source.value)+'</span>'
+      : '<div class="selected-art muted">＋</div><b>Нет подарков</b><span>Попробуй пополнить инвентарь</span>')
+    : '<div class="selected-art">★</div><input id="stakeStars" class="stake-input" type="number" min="1" max="1000000" placeholder="Сумма" value="100"><span>Баланс: ★ '+fmt(balance())+'</span>';
+  const targetContent = target
+    ? '<div class="selected-art">'+esc(target.emoji)+'</div><b>'+esc(target.name)+'</b><span>★ '+fmt(target.value)+'</span>'
+    : '<div class="selected-art muted">?</div><b>Выбери цель</b><span>Из списка ниже</span>';
+  const targetValue = mode === "stars" ? Number($("#stakeStars")?.value || 100) : giftValue(selectedSource);
+  const targetGifts = gifts().filter(g => Number(g.value) > targetValue);
   return head("АПГРЕЙД","Обменивай подарки на более ценные") +
     '<section class="upgrade-card">'+
       '<div class="mode-switch"><button data-mode="gift" class="'+(mode === "gift" ? "active" : "")+'">Подарок</button><button data-mode="stars" class="'+(mode === "stars" ? "active" : "")+'">Звёзды</button></div>'+
       '<div class="selection-row">'+
-        '<div class="selection-box"><small>'+(mode === "gift" ? "ТВОЙ ПОДАРОК" : "ТВОЯ СТАВКА")+'</small>'+
-          (mode === "gift" ? (source ? '<div class="selected-art">'+esc(source.emoji)+'</div><b>'+esc(source.name)+'</b><span>★ '+fmt(source.value)+'</span>' : '<div class="selected-art muted">＋</div><b>Нет подарков</b><span>Попробуй пополнить инвентарь</span>') :
-          '<div class="selected-art">★</div><input id="stakeStars" class="stake-input" type="number" min="1" max="1000000" placeholder="Сумма" value="100"><span>Баланс: ★ '+fmt(balance())+'</span>'+
-          '</div>'+
+        '<div class="selection-box"><small>'+(mode === "gift" ? "ТВОЙ ПОДАРОК" : "ТВОЯ СТАВКА")+'</small>'+sourceContent+'</div>'+
         '<div class="swap-icon">↗</div>'+
-        '<div class="selection-box target-box"><small>ЖЕЛАЕМЫЙ ПОДАРОК</small>'+
-          (target ? '<div class="selected-art">'+esc(target.emoji)+'</div><b>'+esc(target.name)+'</b><span>★ '+fmt(target.value)+'</span>' : '<div class="selected-art muted">?</div><b>Выбери цель</b><span>Из списка ниже</span>')+
-        '</div>'+
+        '<div class="selection-box target-box"><small>ЖЕЛАЕМЫЙ ПОДАРОК</small>'+targetContent+'</div>'+
       '</div>'+
       '<div class="chance-wrap"><div><small>ШАНС УСПЕХА</small><strong>'+chance.toFixed(2).replace(".",",")+'%</strong></div><div class="chance-track"><i style="width:'+chance+'%"></i></div></div>'+
       '<button class="primary-button" data-action="upgrade" '+(busy || !selectedTarget || (mode === "gift" && !selectedSource) || chance <= 0 ? "disabled" : "")+'>'+(busy ? "КРУТИМ..." : "УЛУЧШИТЬ")+'</button>'+
       '<p class="fineprint">Шанс рассчитывается сервером перед попыткой. Результат и списание предмета подтверждает сервер.</p>'+
     '</section>'+
     (mode === "gift" ? '<section class="picker-section"><div class="section-title"><h2>МОИ ПОДАРКИ</h2><span>'+owned.length+' предметов</span></div>'+(owned.length ? '<div class="gift-grid">'+owned.map(item => {const g = giftByKey(item.key) || {key:item.key,name:item.name,emoji:item.emoji,value:item.value}; return giftTile(g,item.key===selectedSource,"source",item.quantity);}).join("")+'</div>' : '<div class="inline-empty">Инвентарь пока пуст. Здесь появятся твои подарки.</div>')+'</section>' : '')+
-    '<section class="picker-section"><div class="section-title"><h2>ВЫБЕРИ ЦЕЛЬ</h2><span>'+gifts().length+' подарков</span></div><div class="gift-grid">'+gifts().filter(g => Number(g.value) > (mode === "stars" ? Number($("#stakeStars")?.value || 0) : giftValue(selectedSource))).map(g => giftTile(g,g.key===selectedTarget,"target",0)).join("")+'</div></section>';
+    '<section class="picker-section"><div class="section-title"><h2>ВЫБЕРИ ЦЕЛЬ</h2><span>'+targetGifts.length+' подарков</span></div><div class="gift-grid">'+targetGifts.map(g => giftTile(g,g.key===selectedTarget,"target",0)).join("")+'</div></section>';
 }
 function profilePage() {
   if (!state) return '<section class="empty-state"><div class="empty-icon">◉</div><h2>Профиль недоступен</h2><p>Открой мини-приложение через Telegram, чтобы загрузить свои данные.</p></section>';
