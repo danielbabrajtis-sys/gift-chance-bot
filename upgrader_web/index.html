@@ -1,69 +1,13 @@
 <!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-  <meta name="theme-color" content="#090711">
-  <title>ABUM Roulette</title>
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <div class="app">
-    <header>
-      <div class="logo">ABUM<span>ROULETTE</span></div>
-      <div id="user" class="user">Загрузка…</div>
-    </header>
-    <section class="stats">
-      <div class="stat"><span>🎟️ БИЛЕТЫ</span><strong id="tickets">—</strong></div>
-      <div class="stat"><span>👥 ПРИГЛАШЕНО</span><strong id="referrals">—</strong></div>
-      <div class="stat"><span>🍀 ШАНС ПРИЗА</span><strong id="chance">25%</strong></div>
-    </section>
-    <nav class="tabs" aria-label="Игры">
-      <button class="tab active" data-tab="roulette">🎯 Рулетка</button>
-      <button class="tab" data-tab="mystery">🎁 Mystery Box</button>
-    </nav>
-    <main id="roulettePanel" class="panel">
-      <div class="hero">
-        <div class="eyebrow">ПОПРОБУЙ УГАДАТЬ</div>
-        <h1>Куда упадёт <span>стрелка?</span></h1>
-        <p>Передвинь зелёный указатель на сектор, где, по твоему мнению, остановится стрелка.</p>
-      </div>
-      <div class="wheel-wrap">
-        <div class="wheel-pointer">▼</div>
-        <div id="wheel" class="wheel" aria-label="Рулетка из десяти секторов"></div>
-        <div class="wheel-center">ABUM</div>
-      </div>
-      <div class="guess-block">
-        <div class="guess-label"><span>ТВОЯ СТАВКА</span><strong id="guessValue">СЕКТОР 1</strong></div>
-        <input id="guess" type="range" min="0" max="9" step="1" value="0" aria-label="Выбрать сектор">
-        <div class="range-labels"><span>01</span><span>05</span><span>10</span></div>
-      </div>
-      <button id="spin" class="primary">🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ</button>
-      <div id="result" class="result hidden" aria-live="polite"></div>
-      <p class="disclaimer">Одна попытка стоит один билет. Шанс получить подарок — 25%. Выбранный сектор влияет на направление угадывания, но не меняет вероятность выигрыша.</p>
-      <p id="disabledNotice" class="notice hidden">Выпадение подарков временно отключено администрацией.</p>
-    </main>
-    <main id="mysteryPanel" class="panel hidden">
-      <div class="hero">
-        <div class="eyebrow">ОТКРОЙ ТАЙНУЮ КОРОБКУ</div>
-        <h1>Mystery <span>Box</span></h1>
-        <p>Внутри может оказаться подарок… а может быть ничего. Всё решает удача.</p>
-      </div>
-      <div id="caseStage" class="case-stage">
-        <div id="caseBox" class="case-box"><div class="case-lock">✦</div><div class="case-lid"></div><div class="case-body">🎁</div><div class="case-glow"></div></div>
-        <div class="case-shadow"></div>
-      </div>
-      <div class="odds">
-        <div><strong>99,5%</strong><span>Пустой кейс</span></div>
-        <div><strong>0,5%</strong><span>Подарок</span></div>
-      </div>
-      <button id="openCase" class="primary case-button">🔓 ОТКРЫТЬ КЕЙС</button>
-      <div id="caseResult" class="result hidden" aria-live="polite"></div>
-      <p class="disclaimer">Одна бесплатная попытка в день. Дополнительные попытки можно получить за ежедневные задания в /quests.</p>
-    </main>
-    <footer>ABUM • PLAY SMART</footer>
-  </div>
-  <script src="app.js"></script>
-</body>
-</html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#10090e"><title>Sukuna Upgrader</title><script src="https://telegram.org/js/telegram-web-app.js"></script><link rel="stylesheet" href="style.css"></head>
+<body><div class="app">
+<header><div class="brand"><b>卍 SUKUNA</b><small>CURSED UPGRADER</small></div><div class="balance">✦ <strong id="tickets">—</strong></div></header>
+<section class="hero"><div class="eyebrow">領域展開 • MALEVOLENT SHRINE</div><h1>ПРОБУДИ ПРОКЛЯТУЮ СИЛУ</h1><p>Открывай кейсы, собирай подарки и испытывай удачу в проклятых испытаниях.</p><div class="stats"><span>🎁 Предметы <b id="count">0</b></span><span>⚔️ Апгрейды <b id="upgrades">0</b></span></div></section>
+<div class="feed" id="feed">🔥 Храм Сукуны ждёт первого испытания…</div>
+<nav class="tabs"><button class="active" data-page="home">Главная</button><button data-page="road">🐈‍⬛ Дорога</button><button data-page="games">Игры</button><button data-page="upgrade">Апгрейд</button><button data-page="inventory">Инвентарь</button></nav>
+<section id="home" class="page active"><div class="heading"><div><small>FREE DROP</small><h2>Ежедневный кейс</h2></div><b id="dailyTimer">Доступен сейчас</b></div><div class="case"><div class="caseEmoji">🩸🎁</div><h3>Проклятый сундук</h3><p>Одна бесплатная попытка каждые 24 часа</p><button id="dailyOpen">Открыть кейс</button><div id="dailyResult" class="result"></div></div><div class="heading"><div><small>COLLECTION</small><h2>Кейсы Сукуны</h2></div></div><div class="cards" id="cases"></div></section>
+<section id="road" class="page"><div class="heading"><div><small>CURSED PATH</small><h2>Дорога Сукуны</h2></div><b>🐈‍⬛ 3 дорожки</b></div><div class="road"><div class="roadTop"><b id="roadLevel">Уровень 0</b><b id="roadMult">x1.00</b></div><div class="cat" id="cat">🐈‍⬛</div><div class="lanes"><div><button class="hatch" data-lane="0">◉</button><label>x1.15</label></div><div><button class="hatch" data-lane="1">◉</button><label>x1.25</label></div><div><button class="hatch" data-lane="2">◉</button><label>x1.40</label></div></div><p id="roadStatus">Начни игру и выбери безопасный люк</p></div><div class="difficulty"><button class="selected" data-diff="easy">Лёгкая</button><button data-diff="medium">Средняя</button><button data-diff="hard">Тяжёлая</button><button data-diff="hardcore">Хардкор</button></div><div class="actions"><button id="roadStart">Начать · 25 ✦</button><button id="roadCash" class="gold" disabled>Забрать выигрыш</button></div><p class="hint">Угадал люк — множитель растёт. Ошибся — ставка теряется. Можно забрать награду после первого шага.</p></section>
+<section id="games" class="page"><div class="heading"><div><small>CURSED ARCADE</small><h2>Мини-игры</h2></div></div><div class="game"><h3>✈️ Самолёт</h3><div class="gameIcon" id="planeIcon">✈️</div><strong class="mult" id="planeMult">1.00x</strong><p id="planeStatus">Ставка 25 ✦ · забери до падения</p><button id="planeStart">Запустить</button><button id="planeCash" class="gold" disabled>Забрать</button></div><div class="game"><h3>🚀 Ракета</h3><div class="gameIcon" id="rocketIcon">🚀</div><strong class="mult" id="rocketMult">1.00x</strong><p id="rocketStatus">Останови ракету вовремя</p><button id="rocketStart">Запустить</button><button id="rocketCash" class="gold" disabled>Остановить</button></div><div class="game"><h3>⚔️ Битва кейсов</h3><p>Ты против проклятого соперника. Чья добыча дороже?</p><select id="battleRounds"><option value="1">1 раунд</option><option value="3" selected>3 раунда</option><option value="5">5 раундов</option></select><button id="battleStart">Начать битву</button><div id="battleResult" class="result"></div></div><p class="hint">Аркадные игры пока работают в демонстрационном режиме и не списывают реальные билеты бота.</p></section>
+<section id="upgrade" class="page"><div class="heading"><div><small>CURSED TECHNIQUE</small><h2>Апгрейдер</h2></div></div><div class="slots"><div id="sourceSlot">Выбери предмет</div><div id="targetSlot">Выбери цель</div></div><div class="wheel"><span id="chance">—%</span></div><button id="doUpgrade" disabled>⚔️ Апгрейд</button><h3>Мои предметы</h3><div class="cards" id="upgradeInventory"></div><h3>Цели</h3><div class="cards" id="targets"></div><div id="upgradeResult" class="result"></div></section>
+<section id="inventory" class="page"><div class="heading"><div><small>YOUR COLLECTION</small><h2>Инвентарь</h2></div></div><div class="cards" id="inventoryList"></div></section>
+</div><script src="app.js"></script></body></html>
