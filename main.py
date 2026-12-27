@@ -5515,7 +5515,16 @@ async def upgrader_api(request):
             claims = db.execute("SELECT id,gift_key,quantity,status,created_at FROM upgrader_claims WHERE user_id=? ORDER BY id DESC LIMIT 10", (uid,)).fetchall()
             wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
             star_attempts = db.execute("SELECT stake,target_key,chance,won,created_at FROM upgrader_star_attempts WHERE user_id=? ORDER BY id DESC LIMIT 20", (uid,)).fetchall()
+            gift_totals = db.execute("SELECT source_key,COUNT(*) AS rounds,SUM(won) AS wins FROM upgrader_attempts WHERE user_id=? GROUP BY source_key", (uid,)).fetchall()
+            gift_rounds = db.execute("SELECT COUNT(*),COALESCE(SUM(won),0) FROM upgrader_attempts WHERE user_id=?", (uid,)).fetchone()
+            star_totals = db.execute("SELECT COUNT(*),COALESCE(SUM(won),0),COALESCE(SUM(stake),0) FROM upgrader_star_attempts WHERE user_id=?", (uid,)).fetchone()
         balance = int(wallet[0]) if wallet else 0
+        gift_turnover = sum(int(row["rounds"]) * int(UPGRADER_GIFTS.get(row["source_key"], ("🎁", "", 0, 0))[2]) for row in gift_totals)
+        stats = {
+            "rounds": int(gift_rounds[0] or 0) + int(star_totals[0] or 0),
+            "wins": int(gift_rounds[1] or 0) + int(star_totals[1] or 0),
+            "turnover": gift_turnover + int(star_totals[2] or 0),
+        }
         inventory = [{"key":k,"quantity":q,"emoji":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[0],"name":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[1],"value":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[2]} for k,q in inv]
         history = [{"source":a,"target":b,"chance":c,"won":bool(w),"date":d,"type":"gift"} for a,b,c,w,d in attempts]
         history.extend([{"source":f"Ставка {format_stars(stake)} ⭐","target":UPGRADER_GIFTS.get(key,("🎁",key,0,0))[1],"chance":chance,"won":bool(won),"date":created,"type":"stars"} for stake,key,chance,won,created in star_attempts])
@@ -5523,7 +5532,7 @@ async def upgrader_api(request):
         history = history[:20]
         claim_list = [{"id":i,"key":k,"quantity":q,"status":s,"date":d} for i,k,q,s,d in claims]
         gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
-        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance})
+        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance})
     if request.path.endswith("/upgrade"):
         if not gifts_enabled():
             return web.json_response({"error":"Выдача подарков временно отключена."}, status=403)
