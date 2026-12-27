@@ -91,7 +91,7 @@ function upgradePage() {
         '<div class="swap-icon">↗</div>'+
         '<div class="selection-box target-box"><small>ЖЕЛАЕМЫЙ ПОДАРОК</small>'+targetContent+'</div>'+
       '</div>'+
-      '<div class="chance-wrap"><div><small>ШАНС УСПЕХА</small><strong>'+chance.toFixed(2).replace(".",",")+'%</strong></div><div class="chance-track"><i style="width:'+chance+'%"></i></div></div>'+
+      (busy ? '<div class="spin-stage"><div class="spin-pointer">▼</div><div class="spin-track"><div class="spin-strip">🎁　✨　🎀　💎　🎁　🌟　🎁　✨　🎀　💎</div></div><small>ОПРЕДЕЛЯЕМ РЕЗУЛЬТАТ...</small></div>' : '')+      '<div class="chance-wrap"><div><small>ШАНС УСПЕХА</small><strong>'+chance.toFixed(2).replace(".",",")+'%</strong></div><div class="chance-track"><i style="width:'+chance+'%"></i></div></div>'+
       '<button class="primary-button" data-action="upgrade" '+(busy || !selectedTarget || (mode === "gift" && !selectedSource) || chance <= 0 ? "disabled" : "")+'>'+(busy ? "КРУТИМ..." : "УЛУЧШИТЬ")+'</button>'+
       '<p class="fineprint">Шанс рассчитывается сервером перед попыткой. Результат и списание предмета подтверждает сервер.</p>'+
     '</section>'+
@@ -147,6 +147,7 @@ async function runUpgrade() {
     const response = await fetch("/api/upgrader/upgrade",{method:"POST",headers:apiHeaders(),body:JSON.stringify(payload)});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Не удалось выполнить апгрейд.");
+    await new Promise(resolve => setTimeout(resolve, 1100));
     await loadState();
     modal(result.won ? "АПГРЕЙД УДАЛСЯ!" : "НЕ ПОВЕЗЛО", result.result || (result.won ? "Подарок получен." : "Попробуй ещё раз."));
   } catch(error) {
