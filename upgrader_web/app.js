@@ -63,7 +63,7 @@ function giftTile(gift, selected, action, owned) {
 function chanceForSelection() {
   if (!selectedTarget) return 0;
   const targetValue = giftValue(selectedTarget);
-  const sourceValue = mode === "stars" ? Number($("#stakeStars")?.value || 0) : giftValue(selectedSource);
+  const sourceValue = mode === "stars" ? Number($("#stakeStars")?.value || 100) : giftValue(selectedSource);
   if (!sourceValue || targetValue <= sourceValue) return 0;
   return Math.max(0.5, Math.min(95, 96 * sourceValue / targetValue));
 }
@@ -173,7 +173,12 @@ document.addEventListener("click", event => {
   const profileButton = event.target.closest("[data-profile-tab]");
   if (profileButton) { profileTab = profileButton.dataset.profileTab; render(); return; }
   const modeButton = event.target.closest("[data-mode]");
-  if (modeButton) { mode = modeButton.dataset.mode; render(); return; }
+  if (modeButton) {
+    mode = modeButton.dataset.mode;
+    const minValue = mode === "stars" ? 100 : giftValue(selectedSource);
+    if (giftValue(selectedTarget) <= minValue) selectedTarget = gifts().find(g => Number(g.value) > minValue)?.key || "";
+    render(); return;
+  }
   const sourceButton = event.target.closest("[data-source]");
   if (sourceButton) {
     selectedSource = sourceButton.dataset.source;
