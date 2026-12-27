@@ -112,7 +112,7 @@ function profilePage() {
       '<section class="profile-panel"><div class="section-title"><h2>ПОСЛЕДНИЕ ДЕЙСТВИЯ</h2><button class="text-button" data-profile-tab="history">Вся история →</button></div>'+historyList(history.slice(0,4))+'</section>'+
       '<section class="profile-panel"><div class="section-title"><h2>ИНВЕНТАРЬ</h2><button class="text-button" data-profile-tab="inventory">Все предметы →</button></div>'+inventoryPreview(inv.slice(0,4))+'</section>';
   } else if (profileTab === "history") {
-    body = '<section class="profile-panel"><div class="section-title"><h2>ИСТОРИЯ АПГРЕЙДОВ</h2><span>'+fmt(rounds)+' всего</span></div>'+historyList(history)+'</section>';
+    body = '<section class="profile-panel"><div class="section-title"><h2>ИСТОРИЯ АПГРЕЙДОВ</h2><span>Последние операции · '+fmt(rounds)+' всего</span></div>'+historyList(history)+'</section>';
   } else {
     body = '<section class="profile-panel"><div class="section-title"><h2>МОЙ ИНВЕНТАРЬ</h2><span>'+inv.reduce((n,x)=>n+Number(x.quantity||0),0)+' шт.</span></div>'+inventoryPreview(inv)+'</section>'+
       '<button class="secondary-button" data-action="claim" '+(inv.length ? "" : "disabled")+'>ЗАПРОСИТЬ ВЫВОД ПОДАРКОВ</button>';
@@ -123,7 +123,7 @@ function profilePage() {
 }
 function historyList(items) {
   if (!items.length) return '<div class="inline-empty">Пока нет совершённых апгрейдов.</div>';
-  return '<div class="history-list">'+items.map(item => '<div class="history-row"><div class="history-icon '+(item.won?"win":"lose")+'">'+(item.won?"✓":"×")+'</div><div class="history-main"><b>'+esc(item.source)+' <span>→</span> '+esc(item.target)+'</b><small>'+esc(item.date || "Дата не указана")+' · '+(item.type==="stars"?"Ставка звёздами":"Подарок")+'</small></div><strong class="'+(item.won?"positive":"negative")+'">'+(item.won?"Успех":"Неудача")+'</strong></div>').join("")+'</div>';
+  return '<div class="history-list">'+items.map(item => { const from = item.type === "stars" ? item.source : giftName(item.source); const to = giftName(item.target); return '<div class="history-row"><div class="history-icon '+(item.won?"win":"lose")+'">'+(item.won?"✓":"×")+'</div><div class="history-main"><b>'+esc(from)+' <span>→</span> '+esc(to)+'</b><small>'+esc(item.date || "Дата не указана")+' · '+(item.type==="stars"?"Ставка звёздами":"Подарок")+'</small></div><strong class="'+(item.won?"positive":"negative")+'">'+(item.won?"Успех":"Неудача")+'</strong></div>'; }).join("")+'</div>';
 }
 function inventoryPreview(items) {
   if (!items.length) return '<div class="inline-empty">Инвентарь пока пуст.</div>';
