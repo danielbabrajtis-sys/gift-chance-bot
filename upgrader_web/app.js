@@ -25,4 +25,4 @@ async function openCollection(row){marketSelected=row.slug;$("marketTitle").text
 $("starStake").addEventListener("input",e=>{stakeStars=Math.max(0,Math.floor(Number(e.target.value)||0));if(stakeStars>0)source=null;target=null;renderItems();renderSelection()});
 $("marketSearch").addEventListener("input",renderMarket);
 document.querySelectorAll("[data-mult]").forEach(btn=>btn.addEventListener("click",()=>{const stake=stakeStars>0?stakeStars:Number(source?.value||0);if(!stake){$("upgradeResult").textContent="Сначала выбери ставку.";return}const mult=Number(btn.dataset.mult),choices=(state?.gifts||[]).filter(g=>g.value>=stake*mult).sort((x,y)=>x.value-y.value);if(!choices.length){$("upgradeResult").textContent="Нет подарка с таким множителем. Попробуй ×2.";return}target=choices[0];document.querySelectorAll("[data-mult]").forEach(x=>x.classList.toggle("active",x===btn));renderItems();renderSelection()}));
-renderUpgradeWheel();page("home");load();loadMarket();
+renderUpgradeWheel();page("upgrade");load();loadMarket();
