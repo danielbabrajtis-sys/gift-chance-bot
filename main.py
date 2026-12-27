@@ -3111,6 +3111,10 @@ async def upgrader_api(request):
             "activeReferrals": get_active_referral_count(uid),
             "winChance": GIFT_PROBABILITY if gifts_enabled() else 0,
             "enabled": gifts_enabled(),
+            "inventory": inventory,
+            "history": history,
+            "claims": claim_list,
+            "gifts": gifts,
         })
     if request.path.endswith("/spin"):
         try:
@@ -3319,6 +3323,7 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/spin", upgrader_api)
     app.router.add_post("/api/mystery", upgrader_api)
     app.router.add_post("/api/announce", upgrader_api)
+    app.router.add_post("/api/upgrade", upgrader_api)
     app.router.add_static("/", UPGRADER_WEB_DIR, show_index=False)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -3335,8 +3340,8 @@ async def upgrader_command(message: Message):
     if not url.startswith("https://"):
         await message.answer("⚠️ Mini App ещё не подключён: укажи публичный HTTPS-адрес Mini App в переменной WEBAPP_URL.")
         return
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🎰 Открыть ABUM Рулетку", web_app=WebAppInfo(url=url))]])
-    await message.answer("🎰 <b>ABUM РУЛЕТКА</b>\n\nТрать билеты, выбирай две зелёные клетки и испытывай удачу. Подарки и шансы остались прежними.", parse_mode=ParseMode.HTML, reply_markup=keyboard)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="👹 Открыть SUKUNA UPGRADER", web_app=WebAppInfo(url=url))]])
+    await message.answer("👹 <b>SUKUNA UPGRADER</b>\n\nОткрывай проклятые кейсы, проходи Дорогу Сукуны и улучшай коллекционные подарки.", parse_mode=ParseMode.HTML, reply_markup=keyboard)
 
 @router.message(Command("upgrader_give"))
 async def upgrader_give_command(message: Message):
@@ -3492,7 +3497,7 @@ async def main():
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="roulette", description="Открыть ABUM Рулетку"),
             BotCommand(command="nftroulette", description="Рулетка с шансом на NFT"),
-            BotCommand(command="upgrader", description="ABUM Рулетка"),
+            BotCommand(command="upgrader", description="Sukuna Upgrader"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
             BotCommand(command="top_day", description="Топ приглашений за день"),
