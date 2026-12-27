@@ -1,75 +1,13 @@
-<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta name="theme-color" content="#09080b"><title>SUKUNA — Cursed Realm</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800;900&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/upgrader/assets/style.css?v=sukuna-rebuild-01">
-</head>
-<body>
-<div class="app-shell">
-<aside class="sidebar">
- <div class="brand"><div class="brand-mark">卍</div><div><b>SUKUNA</b><small>CURSED REALM</small></div></div>
- <div class="side-label">ПРОКЛЯТЫЙ ХРАМ</div>
- <button class="nav-item active" data-page="home"><span>⌂</span> Главная</button>
- <button class="nav-item" data-page="upgrade"><span>◉</span> Апгрейд</button>
- <button class="nav-item" data-page="cases"><span>▣</span> Коллекции</button>
- <button class="nav-item" data-page="games"><span>♜</span> Игры <i>SOON</i></button>
- <button class="nav-item" data-page="inventory"><span>◇</span> Инвентарь</button>
- <button class="nav-item" data-page="profile"><span>◈</span> Профиль</button>
- <div class="sidebar-bottom"><div class="seal">領域展開</div><small>MALEVOLENT SHRINE</small><span>THE KING OF CURSES</span></div>
-</aside>
-<main class="main">
- <header class="topbar"><div class="mobile-brand"><span>卍</span><b>SUKUNA</b></div><div class="top-status"><i></i> ПРОКЛЯТАЯ ЗОНА <b>АКТИВНА</b></div><div class="balance"><span>✦</span><div><strong id="tickets">—</strong><small>ИГРОВЫЕ ЗВЁЗДЫ</small></div><button data-page="profile" aria-label="Профиль">＋</button></div></header>
- <section class="page active" id="home">
-  <div class="home-hero">
-   <div class="hero-noise"></div><div class="hero-copy"><div class="eyebrow"><span></span> DOMAIN EXPANSION / 領域展開</div><h1>WELCOME TO<br><em>THE SHRINE.</em></h1><p>Испытай удачу в проклятом храме. Улучшай подарки, собирай коллекцию и поднимайся по своей легенде.</p><div class="hero-actions"><button class="primary" data-page="upgrade">ОТКРЫТЬ АПГРЕЙД <b>↗</b></button><span>01 — CURSED REALM</span></div></div>
-   <div class="hero-art"><div class="art-ring ring-a"></div><div class="art-ring ring-b"></div><div class="art-kanji">呪</div><div class="art-seal">卍</div><div class="art-caption">RYOMEN<br>SUKUNA</div></div><div class="hero-edge">KING OF CURSES</div>
-  </div>
-  <div class="welcome-row"><div><div class="eyebrow">YOUR STATUS</div><h2>ТВОЯ ПРОКЛЯТАЯ ЭНЕРГИЯ</h2></div><span class="online-chip"><i></i> ХРАМ ОТКРЫТ</span></div>
-  <div class="dashboard-stats"><article class="dash-stat"><span class="stat-icon">✦</span><small>БАЛАНС</small><b id="homeBalance">—</b><em>Игровые звёзды</em></article><article class="dash-stat"><span class="stat-icon">◇</span><small>КОЛЛЕКЦИЯ</small><b id="homeItems">0</b><em>Предметов в инвентаре</em></article><article class="dash-stat"><span class="stat-icon">◉</span><small>АПГРЕЙДЫ</small><b id="homeAttempts">0</b><em>Всего попыток</em></article></div>
-  <div class="section-title"><div><div class="eyebrow">CHOOSE YOUR DESTINY</div><h2>ИССЛЕДУЙ ХРАМ</h2></div><span>02 / 05</span></div>
-  <div class="feature-grid">
-   <button class="feature-card feature-upgrade" data-page="upgrade"><div class="feature-symbol">◉</div><div class="feature-label">01 / MAIN MODE</div><h3>АПГРЕЙД</h3><p>Поставь подарок или звёзды и испытай шанс получить предмет дороже.</p><b>ИГРАТЬ <span>↗</span></b><div class="feature-watermark">呪</div></button>
-   <button class="feature-card feature-collection" data-page="cases"><div class="feature-symbol">▧</div><div class="feature-label">02 / MARKET</div><h3>КОЛЛЕКЦИИ</h3><p>Изучай каталог Telegram Gifts и доступные модели.</p><b>ОТКРЫТЬ <span>↗</span></b><div class="feature-watermark">花</div></button>
-   <button class="feature-card feature-inventory" data-page="inventory"><div class="feature-symbol">◇</div><div class="feature-label">03 / YOUR ITEMS</div><h3>ИНВЕНТАРЬ</h3><p>Все полученные предметы собраны в одном месте.</p><b>МОИ ПРЕДМЕТЫ <span>↗</span></b><div class="feature-watermark">宝</div></button>
-   <button class="feature-card feature-games" data-page="games"><div class="feature-symbol">♜</div><div class="feature-label">04 / ARCADE</div><h3>ИГРОВОЙ ЗАЛ</h3><p>Новые испытания и режимы появятся в храме.</p><b>ПОСМОТРЕТЬ <span>↗</span></b><div class="feature-watermark">戦</div></button>
-  </div>
-  <div class="section-title"><div><div class="eyebrow">YOUR JOURNEY</div><h2>ПОСЛЕДНИЕ СОБЫТИЯ</h2></div><button class="text-link" data-page="profile">ВСЯ ИСТОРИЯ ↗</button></div>
-  <div class="home-history" id="homeHistory"><div class="empty">Твои результаты появятся здесь после первых апгрейдов.</div></div>
-  <div class="bottom-info"><span>✦</span><div><b>О ХРАМЕ</b><small>Баланс внутри приложения — игровая валюта. Пополнение за реальные Telegram Stars пока не подключено. Все результаты апгрейда рассчитываются сервером.</small></div></div>
- </section>
- <section class="page" id="upgrade">
-  <div class="page-heading"><div class="eyebrow">DOMAIN EXPANSION / 01</div><h1>АПГРЕЙД <em>ПОДАРКОВ</em></h1><p>Выбери ставку, найди желаемую награду и проверь шанс до запуска рулетки.</p></div>
-  <div class="upgrade-intro"><span>⚔</span><div><b>КАК ЭТО РАБОТАЕТ</b><small>Выбери предмет из инвентаря или укажи игровые звёзды. Затем выбери цель. Чем выше стоимость цели, тем ниже шанс успеха.</small></div></div>
-  <div class="upgrade-layout">
-   <div class="upgrade-panel">
-    <div class="panel-heading"><div><span>ШАГ 01</span><b>ТВОЯ СТАВКА</b></div><i>卍</i></div>
-    <div class="select-slot" id="sourceSlot"><div class="slot-icon">＋</div><div><b>Выбери предмет</b><small>Из твоего инвентаря</small></div></div>
-    <div class="or-line"><span>ИЛИ ИГРОВЫЕ ЗВЁЗДЫ</span></div>
-    <div class="star-stake-box"><label for="starStake">РАЗМЕР СТАВКИ ✦</label><input id="starStake" type="number" min="1" step="1" inputmode="numeric" placeholder="Например: 100"><small>Это внутренняя игровая валюта, не Telegram Stars.</small></div>
-    <div class="panel-heading target-heading"><div><span>ШАГ 02</span><b>ЖЕЛАЕМАЯ НАГРАДА</b></div><i>✦</i></div>
-    <div class="select-slot target-slot" id="targetSlot"><div class="slot-icon">?</div><div><b>Выбери цель</b><small>Предмет большей ценности</small></div></div>
-    <div class="chance-area"><div><small>ШАНС УСПЕХА</small><b id="chance">—</b></div><div class="chance-track"><span id="chanceBar"></span></div></div>
-    <button id="doUpgrade" class="primary full" disabled>⚔ ЗАПУСТИТЬ РУЛЕТКУ</button><div id="upgradeResult" class="result" aria-live="polite"></div>
-   </div>
-   <div class="picker-column">
-    <div class="picker-card"><div class="picker-head"><div><span>ШАГ 01 / STAKE</span><b>ВЫБЕРИ ПРЕДМЕТ ДЛЯ СТАВКИ</b><small>Нажми на карточку, чтобы выбрать</small></div><strong id="inventoryCount">0</strong></div><div class="item-grid" id="upgradeInventory"></div></div>
-    <div class="wheel-card"><div class="wheel-heading"><div><span>THE CURSED SPIN</span><b>РУЛЕТКА СУКУНЫ</b></div><small>ТВОЙ ШАНС — ТВОЯ СУДЬБА</small></div><div class="upgrade-wheel-wrap"><div class="upgrade-wheel-pointer">▼</div><div id="upgradeWheel" class="upgrade-wheel"></div></div><div class="wheel-legend"><span><i class="legend-red"></i> УСПЕХ</span><span><i class="legend-gold"></i> НЕУДАЧА</span></div></div>
-    <div class="picker-card"><div class="picker-head target-head"><div><span>ШАГ 02 / TARGET</span><b>ВОЗМОЖНЫЕ НАГРАДЫ</b><small>Выбери подарок, который хочешь получить</small></div></div><div class="multiplier-row"><span>БЫСТРЫЙ ВЫБОР</span><button type="button" data-mult="2">×2</button><button type="button" data-mult="4">×4</button><button type="button" data-mult="8">×8</button><button type="button" data-mult="10">×10</button></div><div class="item-grid targets-grid" id="targets"></div></div>
-   </div>
-  </div>
-  <div class="bottom-info"><span>!</span><div><b>ПЕРЕД ИГРОЙ</b><small>При проигрыше ставка списывается. При победе награда появится в инвентаре. Результат выбирает сервер, а вращение лишь показывает исход.</small></div></div>
- </section>
- <section class="page" id="cases"><div class="page-heading"><div class="eyebrow">COLLECTION / 02</div><h1>МИР <em>ПОДАРКОВ</em></h1><p>Каталог коллекций Telegram Gifts. Изучай модели и рыночную информацию.</p></div><div class="catalog-tools"><input id="marketSearch" placeholder="Поиск коллекции..." autocomplete="off"><div id="marketMeta">Загружаем каталог…</div></div><div class="item-grid market-grid" id="marketCatalog"></div><div class="section-head compact"><div><div class="eyebrow">COLLECTION DETAILS</div><h2 id="marketTitle">Выбери коллекцию</h2></div></div><div class="item-grid market-grid" id="marketModels"></div><div class="bottom-info"><span>i</span><div><b>РЫНОЧНЫЙ КАТАЛОГ</b><small>Этот раздел показывает справочную информацию. Покупка, открытие кейсов и вывод предметов из каталога пока не подключены.</small></div></div></section>
- <section class="page" id="games"><div class="page-heading"><div class="eyebrow">CURSED ARCADE / 03</div><h1>ИГРОВОЙ <em>ЗАЛ</em></h1><p>Скоро здесь появятся новые испытания проклятого храма.</p></div><div class="feature-game"><div class="game-art">呪</div><div><div class="eyebrow">COMING SOON</div><h3>ДОРОГА СУКУНЫ</h3><p>Выбирай безопасный путь. Каждый шаг увеличивает множитель, но риск растёт.</p><span class="game-tag">ROGUELIKE</span></div></div><div class="game-grid"><article class="game-tile"><div>↗</div><small>01 / ARCADE</small><h3>РАКЕТА</h3><p>Забери награду до того, как ракета исчезнет.</p><b>СКОРО</b></article><article class="game-tile"><div>✈</div><small>02 / ARCADE</small><h3>ПОЛЁТ</h3><p>Преодолей зоны опасности и увеличь выигрыш.</p><b>СКОРО</b></article><article class="game-tile"><div>⚔</div><small>03 / BATTLE</small><h3>БИТВА ПОДАРКОВ</h3><p>Сразись с другими игроками за коллекцию.</p><b>СКОРО</b></article></div></section>
- <section class="page" id="inventory"><div class="page-heading"><div class="eyebrow">YOUR COLLECTION / 04</div><h1>МОЙ <em>ИНВЕНТАРЬ</em></h1><p>Все предметы, которые ты получил в проклятом храме.</p></div><div class="inventory-summary"><div><span>◇</span><small>ПРЕДМЕТОВ В КОЛЛЕКЦИИ</small><b id="inventoryCountBig">0 ITEMS</b></div><button class="secondary" data-page="upgrade">УЛУЧШИТЬ ПРЕДМЕТ ↗</button></div><div class="item-grid inventory-grid" id="inventoryList"></div><div class="bottom-info"><span>◇</span><div><b>ПОЛУЧЕНИЕ ПРЕДМЕТОВ</b><small>Заявка на выдачу отправляется администрации для проверки. Предметы не отправляются автоматически.</small></div></div><button id="claimItems" class="secondary full">ЗАПРОСИТЬ ВЫДАЧУ ПРЕДМЕТОВ</button><div id="claimResult" class="result"></div></section>
- <section class="page" id="profile"><div class="page-heading"><div class="eyebrow">SORCERER PROFILE / 05</div><h1>ПРОФИЛЬ <em>ИГРОКА</em></h1><p>Твой путь, баланс и результаты в проклятом храме.</p></div><div class="profile-card"><div class="profile-avatar">卍</div><div class="profile-identity"><small>УЧАСТНИК ХРАМА</small><h3 id="profileName">Игрок</h3><span id="profileId">ID: —</span></div><div class="profile-rank"><span>RANK</span><b>CURSE<br>USER</b></div></div><div class="dashboard-stats profile-stats"><article class="dash-stat"><small>ИГРОВЫЕ ЗВЁЗДЫ</small><b id="profileTickets">—</b></article><article class="dash-stat"><small>ПРЕДМЕТЫ</small><b id="profileItems">0</b></article><article class="dash-stat"><small>ПОПЫТКИ</small><b id="profileAttempts">0</b></article></div><div class="section-title"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>ИСТОРИЯ АПГРЕЙДОВ</h2></div></div><div id="historyList" class="home-history"></div></section>
- <footer>卍 SUKUNA CURSED REALM <span>НЕОФИЦИАЛЬНЫЙ ФАН-ПРОЕКТ</span></footer>
-</main>
-<nav class="mobile-nav"><button class="active" data-page="home"><span>⌂</span>Главная</button><button data-page="upgrade"><span>◉</span>Апгрейд</button><button data-page="cases"><span>▣</span>Коллекции</button><button data-page="inventory"><span>◇</span>Инвентарь</button><button data-page="profile"><span>◈</span>Профиль</button></nav>
-</div>
-<script src="/upgrader/assets/app.js?v=sukuna-rebuild-01"></script>
-</body></html>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#09090d"><title>SUKUNA GIFTS</title><script src="https://telegram.org/js/telegram-web-app.js"></script><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800;900&display=swap" rel="stylesheet"><link rel="stylesheet" href="/upgrader/assets/style.css?v=sukuna-cases-02"></head><body>
+<header><div class="brand"><b>卍 SUKUNA <em>GIFTS</em></b><small>CURSED COLLECTION</small></div><nav><button data-page="cases">Кейсы</button><button class="active" data-page="upgrade">Апгрейд</button><button data-page="inventory">Инвентарь</button><button data-page="profile">Профиль</button></nav><div class="wallet">✦ <b id="tickets">—</b><small>БАЛАНС</small></div></header>
+<main class="wrap">
+<section id="upgrade" class="page active"><div class="heading"><div><small>領域展開 / DOMAIN EXPANSION</small><h1>АПГРЕЙД <em>ПОДАРКОВ</em></h1><p>Выбери ставку, найди желаемую награду и проверь шанс.</p></div><b>呪</b></div>
+<div class="upg-grid">
+<div class="panel"><div class="panel-head"><i>01</i><div><b>ТВОЯ СТАВКА</b><small>Выбери предмет или звёзды</small></div></div><div class="slot" id="sourceSlot">＋　Подарок не выбран</div><div class="or">ИЛИ ИГРОВЫЕ ЗВЁЗДЫ</div><label for="starStake">РАЗМЕР СТАВКИ ✦</label><input id="starStake" type="number" min="1" placeholder="Например: 100"><small class="hint">Внутренняя игровая валюта, не Telegram Stars.</small><div class="panel-head sub"><i>02</i><div><b>ТВОЙ ИНВЕНТАРЬ</b><small>Предметы для ставки</small></div><strong id="inventoryCount">0</strong></div><div class="items" id="upgradeInventory"></div></div>
+<div class="panel wheel-panel"><div class="wheel-title"><small>THE CURSED SPIN</small><b>РУЛЕТКА СУКУНЫ</b><span>ТВОЙ ШАНС — ТВОЯ СУДЬБА</span></div><div class="wheel-wrap"><span>▼</span><div id="upgradeWheel"></div></div><div class="legend">🔴 УСПЕХ　　⚫ НЕУДАЧА</div><div class="chance"><div><small>ШАНС УСПЕХА</small><b id="chance">—</b></div><div class="bar"><i id="chanceBar"></i></div></div><button id="doUpgrade" disabled>⚔ ЗАПУСТИТЬ РУЛЕТКУ</button><div id="upgradeResult" class="result"></div><small class="hint center">Результат определяет сервер. Анимация лишь показывает исход.</small></div>
+<div class="panel"><div class="panel-head"><i>03</i><div><b>ЖЕЛАЕМАЯ НАГРАДА</b><small>Выбери цель апгрейда</small></div></div><div class="slot" id="targetSlot">?　Цель не выбрана</div><div class="multipliers"><small>БЫСТРЫЙ ВЫБОР</small><button data-mult="2">×2</button><button data-mult="4">×4</button><button data-mult="8">×8</button><button data-mult="10">×10</button></div><div class="panel-head sub"><div><b>ДОСТУПНЫЕ ПОДАРКИ</b><small>Выбери, что хочешь получить</small></div></div><div class="items" id="targets"></div></div></div>
+<div class="notice">!　<b>ПОМНИ</b>　<small>При проигрыше ставка списывается. При победе награда появится в инвентаре.</small></div></section>
+<section id="cases" class="page"><div class="heading"><div><small>COLLECTION / 02</small><h1>КАТАЛОГ <em>ПОДАРКОВ</em></h1><p>Рыночная информация о коллекциях Telegram Gifts.</p></div></div><div class="catalog-tools"><input id="marketSearch" placeholder="Поиск коллекции..."><span id="marketMeta">Загружаем каталог…</span></div><div class="items market" id="marketCatalog"></div><h2 id="marketTitle">Выбери коллекцию</h2><div class="items market" id="marketModels"></div></section>
+<section id="inventory" class="page"><div class="heading"><div><small>YOUR COLLECTION / 03</small><h1>МОЙ <em>ИНВЕНТАРЬ</em></h1><p>Все полученные предметы в одном месте.</p></div></div><h3 id="inventoryCountBig">0 ITEMS</h3><div class="items inventory-items" id="inventoryList"></div><button id="claimItems">ЗАПРОСИТЬ ВЫДАЧУ ПРЕДМЕТОВ</button><div id="claimResult" class="result"></div></section>
+<section id="profile" class="page"><div class="heading"><div><small>SORCERER PROFILE / 04</small><h1>ПРОФИЛЬ <em>ИГРОКА</em></h1></div></div><div class="profile"><b>卍</b><div><small>УЧАСТНИК ХРАМА</small><h2 id="profileName">Игрок</h2><span id="profileId">ID: —</span></div></div><div class="stats"><div>БАЛАНС<b id="profileTickets">—</b></div><div>ПРЕДМЕТЫ<b id="profileItems">0</b></div><div>АПГРЕЙДЫ<b id="profileAttempts">0</b></div></div><h2>ИСТОРИЯ АПГРЕЙДОВ</h2><div id="historyList" class="history"></div></section>
+<footer>SUKUNA GIFTS <span>НЕОФИЦИАЛЬНЫЙ ФАН-ПРОЕКТ</span></footer></main><nav class="mobile-nav"><button data-page="cases">▣<small>Кейсы</small></button><button class="active" data-page="upgrade">◉<small>Апгрейд</small></button><button data-page="inventory">◇<small>Инвентарь</small></button><button data-page="profile">◈<small>Профиль</small></button></nav><script src="/upgrader/assets/app.js?v=sukuna-cases-02"></script></body></html>
