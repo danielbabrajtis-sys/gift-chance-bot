@@ -5519,7 +5519,7 @@ async def upgrader_api(request):
             gift_rounds = db.execute("SELECT COUNT(*),COALESCE(SUM(won),0) FROM upgrader_attempts WHERE user_id=?", (uid,)).fetchone()
             star_totals = db.execute("SELECT COUNT(*),COALESCE(SUM(won),0),COALESCE(SUM(stake),0) FROM upgrader_star_attempts WHERE user_id=?", (uid,)).fetchone()
         balance = int(wallet[0]) if wallet else 0
-        gift_turnover = sum(int(row["rounds"]) * int(UPGRADER_GIFTS.get(row["source_key"], ("🎁", "", 0, 0))[2]) for row in gift_totals)
+        gift_turnover = sum(int(row[1]) * int(UPGRADER_GIFTS.get(row[0], ("🎁", "", 0, 0))[2]) for row in gift_totals)
         stats = {
             "rounds": int(gift_rounds[0] or 0) + int(star_totals[0] or 0),
             "wins": int(gift_rounds[1] or 0) + int(star_totals[1] or 0),
