@@ -1,88 +1,24 @@
-const tg = window.Telegram?.WebApp;
-tg?.ready(); tg?.expand();
-const $ = id => document.getElementById(id);
-const initData = tg?.initData || "";
-let state = null, busy = false, lastResult = null;
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function api(path, method="GET", body=null) {
-  const response = await fetch(path,{method,headers:{"X-Telegram-Init-Data":initData,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
-  const data = await response.json();
-  if(!response.ok) throw new Error(data.error || "Ошибка запроса");
-  return data;
-}
-function drawWheel(active=-1, guessed=Number($("guess").value), finalClass="") {
-  $("wheel").innerHTML = Array.from({length:10},(_,i)=>`<div class="sector ${i===guessed?"guessed":""} ${i===active?"active":""} ${i===active?finalClass:""}"><small>${String(i+1).padStart(2,"0")}</small><b>${i===guessed?"✓":"◆"}</b></div>`).join("");
-}
-function updateState() {
-  $("tickets").textContent=state?state.tickets:"—";
-  $("referrals").textContent=state?state.referrals:"—";
-  $("chance").textContent=state?Math.round(state.winChance*100)+"%":"25%";
-  $("disabledNotice").classList.toggle("hidden",!state||state.enabled);
-  $("spin").disabled=busy||!state||state.tickets<1||!state.enabled;
-}
-function setTab(tab) {
-  $("roulettePanel").classList.toggle("hidden",tab!=="roulette");
-  $("mysteryPanel").classList.toggle("hidden",tab!=="mystery");
-  document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
-}
-document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>setTab(b.dataset.tab)));
-$("guess").addEventListener("input",()=>{
-  $("guessValue").textContent="СЕКТОР "+(Number($("guess").value)+1);
-  drawWheel();
-});
-async function load() {
-  try {
-    state=await api("/api/state");
-    $("user").textContent=state.user?.name||"Игрок";
-    updateState();
-    drawWheel();
-  } catch(e) {
-    $("user").textContent="Открой через Telegram";
-    $("result").className="result failure"; $("result").textContent=e.message; $("result").classList.remove("hidden");
-    $("spin").disabled=true; $("openCase").disabled=true;
-  }
-}
-async function animateWheel(target,won) {
-  const guessed=Number($("guess").value), total=24+target;
-  for(let n=0;n<=total;n++) {
-    drawWheel(n%10,guessed);
-    await sleep(n<total-7?65:100+(n-(total-7))*55);
-  }
-  drawWheel(target,guessed,won?"won":"lost");
-}
-$("spin").addEventListener("click",async()=>{
-  if(busy||!state||state.tickets<1||!state.enabled)return;
-  busy=true; updateState(); $("spin").textContent="РУЛЕТКА КРУТИТСЯ…"; $("result").classList.add("hidden");
-  const guess=Number($("guess").value);
-  try {
-    const result=await api("/api/spin","POST",{green_cells:[guess]});
-    await animateWheel(result.cell,result.won);
-    try{await api("/api/announce","POST",{});}catch(e){console.warn("Не удалось опубликовать результат",e);}
-    state.tickets=result.tickets; updateState();
-    $("result").className="result "+(result.won?"success":"failure");
-    $("result").textContent=result.won?"🎉 ПОБЕДА! "+result.gift:"😿 Стрелка остановилась на другом секторе. В этот раз без подарка!";
-    $("result").classList.remove("hidden");
-  } catch(e) {
-    $("result").className="result failure"; $("result").textContent=e.message; $("result").classList.remove("hidden");
-  } finally {busy=false; $("spin").textContent="🎰 КРУТИТЬ РУЛЕТКУ · 1 БИЛЕТ"; updateState();}
-});
-$("openCase").addEventListener("click",async()=>{
-  if(busy)return;
-  busy=true; $("openCase").disabled=true; $("openCase").textContent="ОТКРЫВАЕМ…"; $("caseResult").classList.add("hidden");
-  $("caseStage").classList.remove("opened"); $("caseStage").classList.add("opening");
-  try {
-    await sleep(1150);
-    const result=await api("/api/mystery","POST",{});
-    $("caseStage").classList.remove("opening"); $("caseStage").classList.add("opened");
-    await sleep(500);
-    $("caseResult").className="result "+(result.won?"success":"failure");
-    $("caseResult").textContent=result.won?"✨ НЕВЕРОЯТНО! "+result.gift+" выпал из кейса!":"😿 Кейс пустой. Попробуй завтра или выполни задания в /quests.";
-    $("caseResult").classList.remove("hidden");
-  } catch(e) {
-    $("caseStage").classList.remove("opening");
-    $("caseResult").className="result failure"; $("caseResult").textContent=e.message; $("caseResult").classList.remove("hidden");
-  } finally {
-    busy=false; $("openCase").disabled=false; $("openCase").textContent="🔓 ОТКРЫТЬ КЕЙС";
-  }
-});
-drawWheel(); load();
+const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();const $=id=>document.getElementById(id);const initData=tg?.initData||"";let state=null,busy=false,source=null,target=null;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function api(path,method="GET",body){const r=await fetch(path,{method,headers:{"X-Telegram-Init-Data":initData,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||"Ошибка");return d}
+function page(p){document.querySelectorAll(".page").forEach(x=>x.classList.toggle("active",x.id===p));document.querySelectorAll("[data-page]").forEach(x=>x.classList.toggle("active",x.dataset.page===p))}
+document.querySelectorAll("[data-page]").forEach(b=>b.onclick=()=>page(b.dataset.page));
+const caseDefs=[["Палец Сукуны","🩸",60],["Проклятая энергия","🔮",120],["Храм Зла","⛩️",250],["Король проклятий","👹",500]];
+const gifts=[["teddy","Мишка","🧸",15],["heart","Сердце","❤️",15],["rose","Роза","🌹",25],["cake","Торт","🎂",50],["diamond","Алмаз","💎",100],["nft","NFT","✨",520]];
+function itemCard(g,action,label){let d=document.createElement("div");d.className="gift";d.innerHTML='<div class="emoji">'+g.emoji+'</div><b>'+g.name+'</b><small>✦ '+g.value+'</small>';if(action){let b=document.createElement("button");b.textContent=label;b.onclick=action;d.append(b)}return d}
+async function load(){try{state=await api("/api/state");$("tickets").textContent=state.tickets;$("count").textContent=(state.inventory||[]).reduce((a,x)=>a+x.quantity,0);$("upgrades").textContent=(state.history||[]).length;$("feed").textContent="🔥 "+(state.user?.name||"Игрок")+" вошёл в Храм Сукуны";renderInv()}catch(e){$("tickets").textContent="—";$("dailyResult").textContent=e.message;$("dailyOpen").disabled=true}}
+function renderInv(){let inv=state?.inventory||[];$("inventoryList").innerHTML="";$("upgradeInventory").innerHTML="";if(!inv.length){$("inventoryList").innerHTML='<div class="empty">Инвентарь пока пуст</div>';$("upgradeInventory").innerHTML='<div class="empty">Нет предметов для ставки</div>'}inv.forEach(g=>{let card=itemCard(g,()=>{source=g;$("sourceSlot").textContent=g.emoji+" "+g.name+" · "+g.value+" ✦";calcChance()},"Выбрать");$("inventoryList").append(card);$("upgradeInventory").append(itemCard(g,()=>{source=g;$("sourceSlot").textContent=g.emoji+" "+g.name+" · "+g.value+" ✦";calcChance()},"Ставка"))});$("targets").innerHTML="";(state.gifts||[]).forEach(g=>$("targets").append(itemCard(g,()=>{target=g;$("targetSlot").textContent=g.emoji+" "+g.name+" · "+g.value+" ✦";calcChance()},"Цель")))}
+function calcChance(){let ok=source&&target&&target.value>source.value;$("chance").textContent=ok?"?%":"—%";$("doUpgrade").disabled=!ok}
+$("dailyOpen").onclick=async()=>{if(busy)return;busy=true;$("dailyOpen").disabled=true;$("dailyResult").textContent="Сундук открывается…";try{let r=await api("/api/mystery","POST",{});$("dailyResult").textContent=r.won?"✨ Выпало: "+r.gift:"Пусто. Следующая попытка по правилам бота."; }catch(e){$("dailyResult").textContent=e.message}finally{busy=false;$("dailyOpen").disabled=false;load()}};
+caseDefs.forEach(([n,e,c])=>{let d=document.createElement("div");d.className="gift";d.innerHTML='<div class="emoji">'+e+'</div><b>'+n+'</b><small>Цена '+c+' ✦</small><button>Открыть кейс</button>';d.querySelector("button").onclick=()=>alert("Покупные кейсы подключим отдельным серверным балансом. Сейчас доступен ежедневный кейс.");$("cases").append(d)});
+$("doUpgrade").onclick=async()=>{if(!source||!target||busy)return;busy=true;$("doUpgrade").disabled=true;$("upgradeResult").textContent="Проклятая техника активирована…";$("doUpgrade").parentElement?.classList.add("spinning");document.querySelector(".wheel").style.transform="rotate(1440deg)";try{await sleep(2500);let r=await api("/api/upgrade","POST",{source:source.key,target:target.key});$("upgradeResult").textContent=r.result+" Шанс: "+(r.chance*100).toFixed(1)+"%";}catch(e){$("upgradeResult").textContent=e.message}finally{document.querySelector(".wheel").style.transform="rotate(0deg)";source=target=null;$("sourceSlot").textContent="Выбери предмет";$("targetSlot").textContent="Выбери цель";busy=false;load()}};
+let road={active:false,level:0,mult:1,diff:"easy",safe:0,bet:25};const cfg={easy:.22,medium:.34,hard:.48,hardcore:.62},step={easy:1.15,medium:1.28,hard:1.48,hardcore:1.8};
+function roadPaint(reveal=-1){$("roadLevel").textContent="Уровень "+road.level;$("roadMult").textContent="x"+road.mult.toFixed(2);document.querySelectorAll(".hatch").forEach((b,i)=>{b.disabled=!road.active;b.className="hatch";b.textContent="◉";if(reveal>=0&&i===road.safe){b.classList.add("safe");b.textContent="✓"}if(reveal>=0&&i===reveal&&i!==road.safe){b.classList.add("bad");b.textContent="✕"}});$("roadStart").disabled=road.active;$("roadCash").disabled=!road.active||road.level<1}
+document.querySelectorAll("[data-diff]").forEach(b=>b.onclick=()=>{if(road.active)return;road.diff=b.dataset.diff;document.querySelectorAll("[data-diff]").forEach(x=>x.classList.toggle("selected",x===b))});
+$("roadStart").onclick=()=>{if(!state||state.tickets<1){$("roadStatus").textContent="Недостаточно билетов для демонстрационной ставки.";return}road.active=true;road.level=0;road.mult=1;road.safe=Math.floor(Math.random()*3);$("roadStatus").textContent="Раунд запущен. Выбери люк!";roadPaint()};
+document.querySelectorAll(".hatch").forEach(b=>b.onclick=()=>{if(!road.active)return;let pick=+b.dataset.lane;if(pick===road.safe){road.level++;road.mult*=step[road.diff];road.safe=Math.floor(Math.random()*3);$("cat").textContent="🐈‍⬛";$("roadStatus").textContent="Безопасно! Продолжай или забери награду.";roadPaint()}else{road.active=false;roadPaint(pick);$("roadStatus").textContent="Опасный люк! Демо-раунд проигран."}});
+$("roadCash").onclick=()=>{road.active=false;$("roadStatus").textContent="Ты забрал виртуальный выигрыш x"+road.mult.toFixed(2);roadPaint()};
+function crash(prefix){let active=false,timer=null,start=0,m=1,crashAt=2+Math.random()*3;const startBtn=$(prefix+"Start"),cash=$(prefix+"Cash");startBtn.onclick=()=>{if(active)return;active=true;m=1;crashAt=1.3+Math.random()*4;start=Date.now();startBtn.disabled=true;cash.disabled=false;timer=setInterval(()=>{m=1+((Date.now()-start)/1000)**1.25*.35;$(prefix+"Mult").textContent=m.toFixed(2)+"x";$(prefix+"Icon").style.transform="translateY(-"+Math.min(40,m*5)+"px)";if(m>=crashAt){clearInterval(timer);active=false;startBtn.disabled=false;cash.disabled=true;$(prefix+"Status").textContent="Крушение!";}},100)};cash.onclick=()=>{if(!active)return;clearInterval(timer);active=false;startBtn.disabled=false;cash.disabled=true;$(prefix+"Status").textContent="Забрал x"+m.toFixed(2)+" (демо)";$(prefix+"Icon").style.transform="none"}}
+crash("plane");crash("rocket");
+$("battleStart").onclick=()=>{let n=+$("battleRounds").value,a=0,b=0;for(let i=0;i<n;i++){a+=gifts[Math.floor(Math.random()*gifts.length)][3];b+=gifts[Math.floor(Math.random()*gifts.length)][3]}$("battleResult").textContent="Твоя добыча: "+a+" ✦ · Соперник: "+b+" ✦ · "+(a>b?"Победа!":a<b?"Соперник победил":"Ничья")+" (демо)"};
+load();
