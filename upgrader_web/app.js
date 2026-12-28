@@ -26,8 +26,13 @@ async function loadCatalog(){
 }
 async function loadState(){
  try{
-  const r=await fetch("/api/upgrader/state",{headers:apiHeaders(),cache:"no-store"}),d=await r.json();
+  const r=await fetch("/api/upgrader/state",{headers:apiHeaders(),cache:"no-store"});let d=await r.json();
   if(!r.ok)throw new Error(d.error||"Не удалось загрузить профиль.");
+  const ownedSlugs=[...new Set((d.inventory||[]).map(x=>{const hit=marketCatalog.filter(g=>String(x.key).startsWith("market_"+g.slug+"_")).sort((a,b)=>b.slug.length-a.slug.length)[0];return hit?hit.slug:null}).filter(Boolean))];
+  for(const slug of ownedSlugs){
+   try{const mr=await fetch("/api/upgrader/catalog/"+encodeURIComponent(slug),{cache:"no-store"});if(mr.ok){const md=await mr.json();marketModels=marketModels.filter(m=>!String(m.key).startsWith("market_"+slug+"_")).concat((md.models||[]).filter(m=>m.key&&m.valueStars).map(m=>({key:m.key,name:(md.gift?.name||slug)+" · "+m.name,image:m.image,valueStars:m.valueStars,market:m.floor?.market,slug:m.slug})))}}catch(_){}
+  }
+  if(ownedSlugs.length){const rr=await fetch("/api/upgrader/state",{headers:apiHeaders(),cache:"no-store"});if(rr.ok)d=await rr.json()}
   state=d;
   if(!selectedSource||!inventory().some(x=>x.key===selectedSource&&x.quantity>0))selectedSource=inventory().length?inventory()[0].key:"";
   if(!selectedTarget||!giftByKey(selectedTarget))selectedTarget="";
