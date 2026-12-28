@@ -1,7 +1,7 @@
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-let page="upgrade", profileTab="overview", state=null, marketCatalog=[], marketModels=[], selectedSource="", selectedTarget="", mode="gift", busy=false, picker=null, pickerQuery="", marketDetail=null, detailLoading=false, spinResult=null;
+let page="upgrade", profileTab="overview", state=null, marketCatalog=[], marketModels=[], marketDetails={}, marketDetailPromises={}, selectedSource="", selectedTarget="", mode="gift", busy=false, picker=null, pickerQuery="", marketDetail=null, detailLoading=false, spinResult=null;
 const fmt=n=>Number(n||0).toLocaleString("ru-RU");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const safeUrl=s=>{try{const u=new URL(String(s||""),location.href);return ["https:","http:"].includes(u.protocol)?u.href:""}catch(_){return ""}};
@@ -24,14 +24,44 @@ async function loadCatalog(){
   return true;
  }catch(e){toast(e.message||"Не удалось загрузить рыночный каталог.");return false}
 }
+async function fetchMarketDetail(slug){
+ if(marketDetails[slug])return marketDetails[slug];
+ if(marketDetailPromises[slug])return marketDetailPromises[slug];
+ marketDetailPromises[slug]=(async()=>{
+  const r=await fetch("/api/upgrader/catalog/"+encodeURIComponent(slug),{cache:"no-store"}),d=await r.json();
+  if(!r.ok)throw new Error(d.error||"Не удалось загрузить коллекцию.");
+  marketDetails[slug]=d;
+  const models=(d.models||[]).filter(m=>m.key&&Number(m.valueStars)>0).map(m=>({key:m.key,name:(d.gift?.name||d.name||slug)+" · "+m.name,image:m.image,valueStars:m.valueStars,market:m.floor?.market,slug:m.slug}));
+  marketModels=marketModels.filter(m=>!String(m.key).startsWith("market_"+slug+"_")).concat(models);
+  return d;
+ })();
+ try{return await marketDetailPromises[slug]}finally{delete marketDetailPromises[slug]}
+}
+function hydrateCollectionCovers(){
+ const root=$(".picker-sheet .sheet-scroll");
+ if(!root||!("IntersectionObserver" in window))return;
+ const observer=new IntersectionObserver(entries=>{
+  entries.forEach(entry=>{
+   if(!entry.isIntersecting)return;
+   const card=entry.target,slug=card.dataset.collection;
+   observer.unobserve(card);
+   fetchMarketDetail(slug).then(d=>{
+    const url=safeUrl(d.image||(d.models||[]).find(m=>m.image)?.image);
+    if(!url)return;
+    const fallback=card.querySelector(".art-fallback");
+    const img=document.createElement("img");img.className="gift-art-img";img.alt="";img.loading="lazy";img.src=url;
+    if(fallback){card.insertBefore(img,fallback);fallback.style.display="none"}else card.prepend(img);
+   }).catch(()=>{});
+  });
+ },{root,rootMargin:"180px"});
+ root.querySelectorAll(".catalog-item[data-collection]").forEach(card=>observer.observe(card));
+}
 async function loadState(){
  try{
   const r=await fetch("/api/upgrader/state",{headers:apiHeaders(),cache:"no-store"});let d=await r.json();
   if(!r.ok)throw new Error(d.error||"Не удалось загрузить профиль.");
   const ownedSlugs=[...new Set((d.inventory||[]).map(x=>{const hit=marketCatalog.filter(g=>String(x.key).startsWith("market_"+g.slug+"_")).sort((a,b)=>b.slug.length-a.slug.length)[0];return hit?hit.slug:null}).filter(Boolean))];
-  for(const slug of ownedSlugs){
-   try{const mr=await fetch("/api/upgrader/catalog/"+encodeURIComponent(slug),{cache:"no-store"});if(mr.ok){const md=await mr.json();marketModels=marketModels.filter(m=>!String(m.key).startsWith("market_"+slug+"_")).concat((md.models||[]).filter(m=>m.key&&m.valueStars).map(m=>({key:m.key,name:(md.gift?.name||slug)+" · "+m.name,image:m.image,valueStars:m.valueStars,market:m.floor?.market,slug:m.slug})))}}catch(_){}
-  }
+  for(const slug of ownedSlugs){try{await fetchMarketDetail(slug)}catch(_){}}
   if(ownedSlugs.length){const rr=await fetch("/api/upgrader/state",{headers:apiHeaders(),cache:"no-store"});if(rr.ok)d=await rr.json()}
   state=d;
   if(!selectedSource||!inventory().some(x=>x.key===selectedSource&&x.quantity>0))selectedSource=inventory().length?inventory()[0].key:"";
@@ -102,10 +132,11 @@ function renderPicker(){
  const title=marketDetail?(marketDetail.gift?.name||"Коллекция"):"NFT-подарки Telegram";
  const subtitle=marketDetail?"Выбери модель по рыночной цене":"Цены и коллекции из маркет-каталога";
  root.innerHTML='<div class="sheet-backdrop" data-action="close-picker"><section class="picker-sheet"><div class="sheet-handle"></div><div class="sheet-head"><div><h2>'+esc(title)+'</h2><p>'+esc(subtitle)+'</p></div><button data-action="close-picker">✕</button></div>'+(marketDetail?'<button class="back-catalog" data-action="catalog-back">← Все коллекции</button>':'<input class="catalog-search" id="catalogSearch" placeholder="Поиск подарка или коллекции…" value="'+esc(pickerQuery)+'">')+'<div class="sheet-scroll">'+(detailLoading?'<div class="inline-empty">Загружаем модели и цены…</div>':list.length?'<div class="catalog-grid">'+list.map(g=>'<button class="catalog-item" '+(marketDetail?'data-pick-target="'+esc(g.key)+'"':'data-collection="'+esc(g.slug)+'"')+'>'+art(g)+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.valueStars)+' '+(marketDetail?"":"· "+fmt(g.modelsCount||0)+" моделей")+'</small><em>'+esc(g.market||"MARKET")+'</em></button>').join("")+'</div>':'<div class="inline-empty">Пока нет подарков с подтверждённой рыночной ценой.</div>')+'</div><div class="market-source-note">Цены: минимальное доступное предложение, пересчитанное в игровые ⭐. Источник StarPrice.</div></section></div>';
+ hydrateCollectionCovers();
 }
 async function openCollection(slug){
  detailLoading=true;renderPicker();
- try{const r=await fetch("/api/upgrader/catalog/"+encodeURIComponent(slug),{cache:"no-store"}),d=await r.json();if(!r.ok)throw new Error(d.error||"Не удалось загрузить коллекцию.");marketDetail=d;marketModels=(d.models||[]).map(m=>({key:m.key,name:(d.gift?.name||slug)+" · "+m.name,image:m.image,valueStars:m.valueStars,market:m.floor?.market,slug:m.slug})).filter(m=>m.key);renderPicker()}
+ try{marketDetail=await fetchMarketDetail(slug);renderPicker()}
  catch(e){detailLoading=false;toast(e.message);renderPicker()}
 }
 function showModal(title,message){$("#modalRoot").innerHTML='<div class="sheet-backdrop"><section class="result-sheet"><div class="result-symbol">✦</div><h2>'+esc(title)+'</h2><p>'+esc(message)+'</p><button class="upgrade-button" data-action="close-picker">ПОНЯТНО</button></section></div>'}
