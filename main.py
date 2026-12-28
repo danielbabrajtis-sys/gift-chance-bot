@@ -2561,12 +2561,12 @@ async def gift_command(message: Message):
     # В группах используем обычную URL-кнопку, чтобы не получать BUTTON_TYPE_INVALID.
     if message.chat.type == "private":
         roulette_button = InlineKeyboardButton(
-            text=("👹 Открыть SUKUNA UPGRADER" if is_upgrader else "🎡 Открыть рулетку"),
+            text=("🎁 Открыть апгрейдер" if is_upgrader else "🎡 Открыть рулетку"),
             web_app=WebAppInfo(url=roulette_url),
         )
     else:
         roulette_button = InlineKeyboardButton(
-            text=("👹 Открыть SUKUNA UPGRADER" if is_upgrader else "🎡 Открыть рулетку"),
+            text=("🎁 Открыть апгрейдер" if is_upgrader else "🎡 Открыть рулетку"),
             url=roulette_url,
         )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[roulette_button]])
