@@ -5558,7 +5558,13 @@ async def upgrader_catalog_detail_api(request):
             if not isinstance(model, dict):
                 continue
             model_floor = model.get("floor") if isinstance(model.get("floor"), dict) else {}
-            model_value = to_market_stars(model.get("offers"), model_floor)
+            model_offers = model.get("offers") if isinstance(model.get("offers"), list) else []
+            model_value = to_market_stars(model_offers, model_floor)
+            priced_offers = [offer for offer in model_offers if isinstance(offer, dict) and isinstance(offer.get("rub"), (int, float)) and offer.get("rub") > 0]
+            best_offer = min(priced_offers, key=lambda offer: float(offer.get("rub"))) if priced_offers else None
+            if best_offer:
+                model["market"] = best_offer.get("market")
+                model["marketUpdatedAt"] = best_offer.get("updated_at")
             model_slug = str(model.get("slug") or "")
             if model_slug and model_value > 0:
                 model_key = collection_key + "_" + model_slug
