@@ -1207,79 +1207,23 @@ async def gift_command(message: Message):
 
 @router.message(Command("nft50"))
 async def nft50_command(message: Message):
-    """Admin-only 50/50 NFT-or-nothing roulette for a known bot participant."""
     if not message.from_user or not is_admin(message.from_user.id):
         await message.answer("⛔ Команда доступна только администраторам.")
         return
-
-    parts = (message.text or "").split(maxsplit=1)
-    if len(parts) < 2:
-        await message.answer(
-            "Формат: <code>/nft50 @username</code> или <code>/nft50 Telegram_ID</code>\n"
-            "Игрок должен быть зарегистрирован в боте.",
-            parse_mode=ParseMode.HTML,
-        )
+    url = os.getenv("WEBAPP_URL", "").strip()
+    if not url.startswith("https://"):
+        await message.answer("⚠️ Mini App не подключён: проверь HTTPS-адрес WEBAPP_URL.")
         return
-
-    target_id, target_username = resolve_case_target(parts[1])
-    if not target_id:
-        await message.answer(
-            "❌ Игрок не найден в базе бота. Пусть сначала запустит бота через /start, "
-            "затем повтори команду.",
-            parse_mode=ParseMode.HTML,
-        )
-        return
-
-    with connect_db() as db:
-        row = db.execute("SELECT username FROM users WHERE user_id=?", (target_id,)).fetchone()
-    if row and row[0]:
-        target_username = row[0]
-    target_label = (
-        f"@{escape(target_username)}" if target_username
-        else f"ID <code>{target_id}</code>"
-    )
-
-    # Результат фиксируется до анимации: визуальные кадры не меняют исход.
-    won = random.random() < 0.5
-    animation = [
-        "🎰  NFT ROULETTE  ·  🔴 НИЧЕГО  ·  🟢 NFT",
-        "🎰  КРУТИМ...  ·  🟢 NFT  ·  🔴 НИЧЕГО",
-        "🎰  NFT  ·  🔴 НИЧЕГО  ·  🟢 NFT",
-        "🎰  КРУТИМ...  ·  🔴 НИЧЕГО  ·  🟢 NFT",
-        "🎰  🟢 NFT  ·  🔴 НИЧЕГО  ·  🎰",
-    ]
-    sent = await message.answer(
+    app_url = url.rstrip("/") + "/nft50"
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🎰 Открыть NFT 50/50", web_app=WebAppInfo(url=app_url))
+    ]])
+    await message.answer(
         "🎰 <b>NFT ROULETTE 50/50</b>\n\n"
-        f"👤 Игрок: {target_label}\n"
-        "🟢 NFT — 50%\n🔴 Ничего — 50%\n\n"
-        + animation[0],
+        "Введи @username или Telegram ID игрока и запусти рулетку.\n"
+        "🟢 50% — NFT\n🔴 50% — ничего",
         parse_mode=ParseMode.HTML,
-    )
-    for frame in animation[1:]:
-        await asyncio.sleep(0.55)
-        try:
-            await sent.edit_text(
-                "🎰 <b>NFT ROULETTE 50/50</b>\n\n"
-                f"👤 Игрок: {target_label}\n"
-                "🟢 NFT — 50%\n🔴 Ничего — 50%\n\n"
-                + frame,
-                parse_mode=ParseMode.HTML,
-            )
-        except Exception:
-            pass
-
-    outcome = "🎉 <b>ВЫПАЛ NFT!</b>" if won else "😔 <b>NFT НЕ ВЫПАЛА</b>"
-    await sent.edit_text(
-        "🎰 <b>NFT ROULETTE 50/50</b>\n\n"
-        f"👤 Игрок: {target_label}\n\n"
-        f"{outcome}\n\n"
-        "🟢 Шанс NFT: 50%\n🔴 Шанс ничего: 50%",
-        parse_mode=ParseMode.HTML,
-    )
-    log_action(
-        f"Админская NFT-рулетка 50/50: {'NFT' if won else 'ничего'}",
-        actor_id=message.from_user.id,
-        target_id=target_id,
+        reply_markup=keyboard,
     )
 
 
@@ -3194,6 +3138,37 @@ async def upgrader_api(request):
             "claims": claim_list,
             "gifts": gifts,
         })
+    if request.path.endswith("/nft50/spin"):
+        if not is_admin(uid):
+            return web.json_response({"error": "Доступ только для администратора."}, status=403)
+        try:
+            body = await request.json()
+            raw_target = str(body.get("target", "")).strip()
+        except Exception:
+            return web.json_response({"error": "Некорректный запрос."}, status=400)
+        if not raw_target or len(raw_target) > 64:
+            return web.json_response({"error": "Введи @username или Telegram ID игрока."}, status=400)
+        target_id, target_username = resolve_case_target(raw_target)
+        if not target_id:
+            return web.json_response({
+                "error": "Игрок не найден. Он должен хотя бы раз запустить бота через /start."
+            }, status=404)
+        with connect_db() as db:
+            row = db.execute("SELECT username FROM users WHERE user_id=?", (target_id,)).fetchone()
+        if row and row[0]:
+            target_username = row[0]
+        won = random.SystemRandom().random() < 0.5
+        log_action(
+            f"Админская NFT-рулетка 50/50: {'NFT' if won else 'ничего'}",
+            actor_id=uid,
+            target_id=target_id,
+        )
+        return web.json_response({
+            "won": won,
+            "targetId": target_id,
+            "target": ("@" + target_username) if target_username else str(target_id),
+            "message": "NFT выпала!" if won else "NFT не выпала."
+        })
     if request.path.endswith("/spin"):
         try:
             body = await request.json()
@@ -3399,6 +3374,7 @@ async def start_upgrader_web_server():
     app.router.add_get("/", upgrader_index)
     app.router.add_get("/api/state", upgrader_api)
     app.router.add_post("/api/spin", upgrader_api)
+    app.router.add_post("/api/nft50/spin", upgrader_api)
     app.router.add_post("/api/mystery", upgrader_api)
     app.router.add_post("/api/announce", upgrader_api)
     app.router.add_post("/api/upgrade", upgrader_api)
