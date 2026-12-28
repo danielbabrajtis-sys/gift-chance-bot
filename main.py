@@ -5452,24 +5452,58 @@ async def upgrader_catalog_api(request):
                 updated = floor.get("updated_at") or row.get("updated_at")
             else:
                 price = currency = market = updated = None
+            rates = row.get("rates") if isinstance(row.get("rates"), dict) else {}
+            offers = row.get("offers") if isinstance(row.get("offers"), list) else []
+            def market_star_value(offer_rows, fallback_floor):
+                candidates = []
+                for offer in offer_rows:
+                    if not isinstance(offer, dict):
+                        continue
+                    rub = offer.get("rub")
+                    star_rub = rates.get("star_rub")
+                    if isinstance(rub, (int, float)) and rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
+                        candidates.append(float(rub) / float(star_rub))
+                    elif str(offer.get("currency", "")).upper() == "STARS" and isinstance(offer.get("price"), (int, float)) and offer.get("price") > 0:
+                        candidates.append(float(offer["price"]))
+                if candidates:
+                    return max(1, int(round(min(candidates))))
+                if isinstance(fallback_floor, dict):
+                    rub = fallback_floor.get("rub")
+                    star_rub = rates.get("star_rub")
+                    if isinstance(rub, (int, float)) and rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
+                        return max(1, int(round(float(rub) / float(star_rub))))
+                    if str(fallback_floor.get("currency", "")).upper() == "STARS" and isinstance(fallback_floor.get("price"), (int, float)):
+                        return max(1, int(round(fallback_floor["price"])))
+                return 0
+            value_stars = market_star_value(offers, floor)
             models = []
             for model in row.get("models", []) if isinstance(row.get("models"), list) else []:
                 if not isinstance(model, dict):
                     continue
                 mf = model.get("floor") if isinstance(model.get("floor"), dict) else {}
+                model_value = market_star_value(model.get("offers", []) if isinstance(model.get("offers"), list) else [], mf)
+                model_slug = str(model.get("slug") or "")
+                model_key = "market_" + str(row.get("slug") or "") + "_" + model_slug
+                if model_slug and model_value > 0:
+                    UPGRADER_GIFTS[model_key] = ("✨", str(row.get("name") or "Telegram Gift") + " · " + str(model.get("name") or model_slug), model_value, 0.0)
                 models.append({
-                    "slug": model.get("slug"), "name": model.get("name"),
-                    "kind": model.get("kind"), "rarity": model.get("rarity_pct"),
+                    "slug": model.get("slug"), "key": model_key if model_value > 0 else None,
+                    "name": model.get("name"), "kind": model.get("kind"), "rarity": model.get("rarity_pct"),
                     "image": model.get("image") or row.get("image"),
                     "price": mf.get("price"), "currency": mf.get("currency"),
-                    "market": mf.get("market"), "updatedAt": mf.get("updated_at") or row.get("updated_at")
+                    "market": mf.get("market"), "valueStars": model_value,
+                    "updatedAt": mf.get("updated_at") or row.get("updated_at")
                 })
+            gift_slug = str(row.get("slug") or "")
+            gift_key = "market_" + gift_slug
+            if gift_slug and value_stars > 0:
+                UPGRADER_GIFTS[gift_key] = ("✨", str(row.get("name") or gift_slug), value_stars, 0.0)
             gifts.append({
-                "slug": row.get("slug"), "name": row.get("name"),
-                "image": row.get("image"), "modelsCount": row.get("models_count"),
+                "slug": gift_slug, "key": gift_key if value_stars > 0 else None,
+                "name": row.get("name"), "image": row.get("image"), "modelsCount": row.get("models_count"),
                 "issued": row.get("issued"), "price": price, "currency": currency,
-                "market": market, "updatedAt": updated, "models": models,
-                "url": row.get("url")
+                "market": market, "valueStars": value_stars, "offers": offers,
+                "updatedAt": updated, "models": models, "url": row.get("url")
             })
         data = {"gifts": gifts, "updatedAt": raw.get("updated_at") if isinstance(raw, dict) else None,
                 "source": "StarPrice", "sourceUrl": "https://starprice.net/gifts"}
