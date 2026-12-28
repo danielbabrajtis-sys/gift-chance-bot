@@ -2550,7 +2550,7 @@ async def gift_command(message: Message):
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
     # Separate versioned URL for the gift upgrader; keep the classic roulette unchanged.
-    roulette_url = ((base_url + "/upgrader?build=market-4") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
+    roulette_url = ((base_url + "/upgrader?build=market-5") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if not roulette_url.startswith("https://"):
         await message.answer(
             "🎡 Рулетка пока не подключена. Попробуй немного позже.",
