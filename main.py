@@ -2220,7 +2220,7 @@ async def start_command(message: Message):
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
     roulette_url = ((base_url + "/upgrader?build=sukuna-20261227") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if roulette_url.startswith("https://"):
-        rows.append([InlineKeyboardButton(text=("👹 Открыть SUKUNA UPGRADER" if is_upgrader else "🎡 Открыть рулетку"), web_app=WebAppInfo(url=roulette_url))])
+        rows.append([InlineKeyboardButton(text=("🎁 Открыть апгрейдер" if is_upgrader else "🎡 Открыть рулетку"), web_app=WebAppInfo(url=roulette_url))])
     rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
     keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
     await message.answer(START_TEXT, parse_mode=ParseMode.HTML, disable_web_page_preview=True, reply_markup=keyboard)
@@ -2549,8 +2549,8 @@ async def gift_command(message: Message):
         return
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
-    # Separate versioned URL for the Sukuna Mini App; keep the classic roulette unchanged.
-    roulette_url = ((base_url + "/upgrader?build=sukuna-20261227-2") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
+    # Separate versioned URL for the gift upgrader; keep the classic roulette unchanged.
+    roulette_url = ((base_url + "/upgrader?build=market-3") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if not roulette_url.startswith("https://"):
         await message.answer(
             "🎡 Рулетка пока не подключена. Попробуй немного позже.",
@@ -2572,7 +2572,7 @@ async def gift_command(message: Message):
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[roulette_button]])
     if is_upgrader:
         await message.answer(
-            "👹 <b>SUKUNA UPGRADER</b>\n\nОткрывай проклятые кейсы, проходи Дорогу Сукуны, испытывай удачу в самолёте и ракете и улучшай коллекционные подарки.",
+            "🎁 <b>АПГРЕЙДЕР ПОДАРКОВ</b>\n\nВыбирай подарок из своего инвентаря или ставку звёздами, затем подбирай NFT-цель по актуальной рыночной цене.",
             parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
