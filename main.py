@@ -6323,6 +6323,25 @@ async def main():
     global GAME_CHAT_ID
     migrate_database_to_persistent_storage()
     init_db()
+    # Разовое продление активного еженедельного рейтинга до 29.12.2026 15:00 по Вильнюсу.
+    # Не сбрасывает участников и не сокращает срок, если он уже установлен позже.
+    target_weekly_end = datetime(2026, 12, 29, 15, 0, tzinfo=VILNIUS_TZ).astimezone(timezone.utc)
+    with connect_db() as db:
+        weekly_settings = dict(db.execute(
+            "SELECT key,value FROM settings WHERE key IN "
+            "('weekly_invites_status','weekly_invites_end')"
+        ).fetchall())
+        current_weekly_end = parse_referral_timestamp(weekly_settings.get("weekly_invites_end", ""))
+        if (
+            weekly_settings.get("weekly_invites_status") == "active"
+            and current_weekly_end
+            and current_weekly_end < target_weekly_end
+        ):
+            db.execute(
+                "UPDATE settings SET value=? WHERE key='weekly_invites_end'",
+                (target_weekly_end.isoformat(),),
+            )
+            logger.info("Еженедельный рейтинг приглашений продлён до %s (Вильнюс)", target_weekly_end)
     init_ii_abum_db(connect_db)
     GAME_CHAT_ID = await resolve_discussion_group_chat_id()
     if GAME_CHAT_ID is not None:
