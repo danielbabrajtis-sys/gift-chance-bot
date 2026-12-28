@@ -6405,6 +6405,19 @@ async def main():
                 await bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=manager_id))
             except Exception:
                 logger.exception("Не удалось установить меню администратора для %s", manager_id)
+        if GAME_CHAT_ID is not None:
+            from aiogram.types import BotCommandScopeChatMember
+            for manager_id in {ADMIN_ID, OWNER_ID}:
+                try:
+                    await bot.set_my_commands(
+                        public_commands + [
+                            BotCommand(command="nft50", description="Админская NFT-рулетка 50/50"),
+                            BotCommand(command="admin_roulette", description="Админская рулетка 70/20/10"),
+                        ],
+                        scope=BotCommandScopeChatMember(chat_id=GAME_CHAT_ID, user_id=manager_id),
+                    )
+                except Exception:
+                    logger.exception("Не удалось установить меню NFT-рулетки в группе для %s", manager_id)
         moderator_commands = public_commands + [
             BotCommand(command="admin", description="Панель модератора"),
             BotCommand(command="cases", description="Список жалоб на участников"),
