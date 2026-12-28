@@ -3556,7 +3556,7 @@ async def main():
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="roulette", description="Открыть ABUM Рулетку"),
             BotCommand(command="nftroulette", description="Рулетка с шансом на NFT"),
-            BotCommand(command="nft50", description="Админская NFT-рулетка 50/50"),
+
             BotCommand(command="upgrader", description="Sukuna Upgrader"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
@@ -3571,6 +3571,7 @@ async def main():
         ]
         await bot.set_my_commands(public_commands)
         admin_commands = public_commands + [
+            BotCommand(command="nft50", description="NFT-рулетка 50/50"),
             BotCommand(command="invite_on", description="Включить приглашения"),
             BotCommand(command="invite_off", description="Отключить приглашения и отозвать ссылки"),
             BotCommand(command="admin", description="Панель управления"),
