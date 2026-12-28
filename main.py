@@ -3605,7 +3605,8 @@ async def main():
             for manager_id in {ADMIN_ID, OWNER_ID}:
                 try:
                     await bot.set_my_commands(
-                        [BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐")],
+                        [BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
+                        BotCommand(command="nft50", description="NFT-рулетка 50/50")],
                         scope=BotCommandScopeChatMember(chat_id=GAME_CHAT_ID, user_id=manager_id),
                     )
                 except Exception:
