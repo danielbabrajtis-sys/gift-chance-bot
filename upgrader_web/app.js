@@ -197,7 +197,7 @@ document.addEventListener("click",async e=>{
 });
 function navTo(n){nav(n)}
 document.addEventListener("input",e=>{
- if(e.target.id==="catalogSearch"){pickerQuery=e.target.value;const q=pickerQuery.toLowerCase();const filtered=marketCatalog.filter(g=>String(g.name||"").toLowerCase().includes(q));const grid=$(".picker-sheet .catalog-grid");if(grid)grid.innerHTML=filtered.map(g=>'<button class="catalog-item" data-collection="'+esc(g.slug)+'">'+art(g)+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.valueStars)+' · '+fmt(g.modelsCount||0)+' моделей</small><em>'+esc(g.market||"MARKET")+'</em></button>').join("");}
+ if(e.target.id==="catalogSearch"){pickerQuery=e.target.value;const q=pickerQuery.toLowerCase();const filtered=marketCatalog.filter(g=>String(g.name||"").toLowerCase().includes(q));const grid=$(".picker-sheet .catalog-grid");if(grid){grid.innerHTML=filtered.map(g=>'<button class="catalog-item" data-collection="'+esc(g.slug)+'">'+art(g)+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.valueStars)+' · '+fmt(g.modelsCount||0)+' моделей</small><em>'+esc(g.market||"MARKET")+'</em></button>').join("");hydrateCollectionCovers();}}
  if(e.target.id==="stakeStars"){const ch=chanceForSelection(),strong=$(".chance-top b"),bar=$(".chance-track i");if(strong)strong.textContent=pct(ch)+"%";if(bar)bar.style.width=ch+"%";}
 });
 $("#view").addEventListener("click",e=>{const collection=e.target.closest("[data-collection]");if(collection)openCollection(collection.dataset.collection)});
