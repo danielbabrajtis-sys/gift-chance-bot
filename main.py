@@ -256,6 +256,13 @@ def init_db():
             db.execute("ALTER TABLE roulette_attempts ADD COLUMN first_name TEXT NOT NULL DEFAULT 'Игрок'")
         if "announced" not in roulette_columns:
             db.execute("ALTER TABLE roulette_attempts ADD COLUMN announced INTEGER NOT NULL DEFAULT 0")
+        db.execute("""CREATE TABLE IF NOT EXISTS admin_roulette_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            admin_id INTEGER NOT NULL,
+            target_label TEXT NOT NULL,
+            result_key TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )""")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('enabled','1')")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('losses_only','0')")
 
@@ -3316,9 +3323,56 @@ async def upgrader_api(request):
         return web.json_response({"ok":True,"message":"Заявка отправлена владельцу на ручную проверку."})
     return web.json_response({"error":"Неизвестный запрос."},status=404)
 
+async def admin_roulette_index(request):
+    return web.FileResponse(os.path.join(UPGRADER_WEB_DIR, "admin_roulette.html"))
+
+
+async def admin_roulette_api(request):
+    user = verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data", ""))
+    if not user:
+        return web.json_response({"error": "Открой рулетку через Telegram-бота."}, status=401)
+    admin_id = int(user["id"])
+    if not is_admin(admin_id):
+        return web.json_response({"error": "Доступ только для администратора."}, status=403)
+    try:
+        body = await request.json()
+        target_label = str(body.get("target", "")).strip()
+    except Exception:
+        return web.json_response({"error": "Некорректный запрос."}, status=400)
+    if not target_label or len(target_label) > 64:
+        return web.json_response({"error": "Укажи имя или @username (до 64 символов)."}, status=400)
+
+    # Честный серверный розыгрыш: 70% пусто, 20% мишка, 10% NFT.
+    result_key = random.SystemRandom().choices(
+        ["nothing", "teddy", "nft"], weights=[70, 20, 10], k=1
+    )[0]
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO admin_roulette_attempts(admin_id,target_label,result_key,created_at) VALUES(?,?,?,?)",
+            (admin_id, target_label, result_key, utc_timestamp_string()),
+        )
+    log_action(f"Админская рулетка: {target_label} — {result_key}", actor_id=admin_id)
+    labels = {
+        "nothing": {"name": "Ничего", "emoji": "😿", "center": 126},
+        "teddy": {"name": "Мишка", "emoji": "🧸", "center": 288},
+        "nft": {"name": "NFT", "emoji": "💎", "center": 342},
+    }
+    result = labels[result_key]
+    return web.json_response({
+        "target": target_label,
+        "key": result_key,
+        "name": result["name"],
+        "emoji": result["emoji"],
+        "center": result["center"],
+        "percentages": {"nothing": 70, "teddy": 20, "nft": 10},
+    })
+
+
 async def start_upgrader_web_server():
     app = web.Application()
     app.router.add_get("/", upgrader_index)
+    app.router.add_get("/admin-roulette", admin_roulette_index)
+    app.router.add_post("/api/admin-roulette/spin", admin_roulette_api)
     app.router.add_get("/api/state", upgrader_api)
     app.router.add_post("/api/spin", upgrader_api)
     app.router.add_post("/api/mystery", upgrader_api)
@@ -3332,6 +3386,32 @@ async def start_upgrader_web_server():
     await site.start()
     logger.info("ABUM Upgrader Mini App web server started on port %s", port)
     return runner
+
+@router.message(Command("adminroulette"))
+async def admin_roulette_command(message: Message):
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Эта рулетка доступна только администраторам.")
+        return
+    base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    if not base_url.startswith("https://"):
+        await message.answer("⚠️ Не настроен HTTPS-адрес WEBAPP_URL.")
+        return
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(
+            text="🎰 Открыть админскую рулетку",
+            web_app=WebAppInfo(url=base_url + "/admin-roulette"),
+        )
+    ]])
+    await message.answer(
+        "🎰 <b>АДМИНСКАЯ РУЛЕТКА</b>\n\n"
+        "🔴 70% — ничего\n"
+        "🧸 20% — Мишка\n"
+        "💎 10% — NFT\n\n"
+        "Впиши имя или @username участника и запусти прокрутку.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=keyboard,
+    )
+
 
 @router.message(Command("upgrader"))
 async def upgrader_command(message: Message):
@@ -3514,6 +3594,7 @@ async def main():
             BotCommand(command="invite_on", description="Включить приглашения"),
             BotCommand(command="invite_off", description="Отключить приглашения и отозвать ссылки"),
             BotCommand(command="admin", description="Панель управления"),
+            BotCommand(command="adminroulette", description="Админская рулетка 70/20/10"),
             BotCommand(command="admins", description="Команды управления, топы и события"),
             BotCommand(command="cases", description="Список обращений"),
             BotCommand(command="case_view", description="Открыть обращение по ID"),
