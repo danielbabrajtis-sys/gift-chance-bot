@@ -2601,10 +2601,11 @@ async def admin_roulette_command(message: Message):
         )
     ]])
     await message.answer(
-        "🎰 <b>Администраторская NFT-рулетка</b>\n"
+        "🎰 <b>Администраторская рулетка</b>\n"
         "Введи username игрока и запусти прокрутку.\n"
-        "✨ NFT — 50%\n"
-        "❌ Без NFT — 50%\n\n"
+        "😿 Ничего — 70%\n"
+        "🧸 Мишка — 20%\n"
+        "💎 NFT — 10%\n\n"
         "Результат только визуальный: призы, билеты и баланс не затрагиваются.",
         reply_markup=keyboard,
         parse_mode=ParseMode.HTML,
@@ -5703,20 +5704,28 @@ async def admin_roulette_spin(request):
     if not username or len(username) > 64 or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", username):
         return web.json_response({"error": "Введи корректный username игрока."}, status=400)
 
-    # Результат выбирается на сервере: ровно 50% на NFT и 50% на отсутствие выигрыша.
-    won = random.SystemRandom().random() < 0.5
-    outcome = "NFT" if won else "NO_NFT"
+    # Серверный случайный результат: 70% ничего, 20% мишка, 10% NFT.
+    outcome = random.SystemRandom().choices(
+        ["NOTHING", "TEDDY", "NFT"], weights=[70, 20, 10], k=1
+    )[0]
+    prizes = {
+        "NOTHING": {"name": "Ничего", "emoji": "😿"},
+        "TEDDY": {"name": "Мишка", "emoji": "🧸"},
+        "NFT": {"name": "NFT", "emoji": "💎"},
+    }
+    prize = prizes[outcome]
     log_action(
-        "Админская NFT-рулетка 50/50: @" + username + " — " + outcome,
+        "Админская рулетка 70/20/10: @" + username + " — " + outcome,
         actor_id=admin_id,
     )
     return web.json_response({
         "ok": True,
         "username": "@" + username,
-        "won": won,
+        "won": outcome != "NOTHING",
         "result": outcome,
-        "prize": "NFT" if won else None,
-        "chance": 50,
+        "prize": prize["name"],
+        "emoji": prize["emoji"],
+        "chances": {"NOTHING": 70, "TEDDY": 20, "NFT": 10},
     })
 
 
