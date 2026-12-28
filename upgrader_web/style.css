@@ -225,3 +225,17 @@ body{background:#080b10;color:var(--text);font-family:Inter,Arial,sans-serif}
 .tab.active{background:#294768;color:#cde5ff}
 .toast{background:#1c2938;border-color:#43566d}
 @media(min-width:480px){.catalog-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+
+/* Pointer roulette: green winning sector below, grey losing sector above */
+.roulette-stage{position:relative;margin:18px 0 15px;padding:15px 10px 13px;border:1px solid #304259;border-radius:16px;background:radial-gradient(ellipse at 50% 40%,#1d2c3c,#101720 72%);display:flex;flex-direction:column;align-items:center;overflow:hidden}
+.roulette-labels{width:100%;display:flex;justify-content:space-between;padding:0 7px 10px;font-size:8px;font-weight:900;letter-spacing:1px}
+.lose-label{color:#aab3c0}.win-label{color:#50dda8}
+.roulette-disc{--green-start:90deg;--green-end:270deg;position:relative;width:min(74vw,260px);height:min(74vw,260px);border-radius:50%;background:conic-gradient(#758191 0deg var(--green-start),#35d49a var(--green-start) var(--green-end),#758191 var(--green-end) 360deg);border:7px solid #29384a;box-shadow:0 0 0 4px #0b1119,0 12px 25px #0008,inset 0 0 0 2px #ffffff20}
+.roulette-disc:before{content:"";position:absolute;inset:10px;border:1px dashed #ffffff55;border-radius:50%;pointer-events:none}
+.roulette-needle{position:absolute;z-index:3;left:50%;top:50%;width:4px;height:44%;border-radius:5px;background:linear-gradient(to top,#fff,#eaf4ff);transform:translate(-50%,-50%) rotate(0deg);transform-origin:50% 50%;filter:drop-shadow(0 2px 5px #000b)}
+.roulette-needle:before{content:"";position:absolute;left:50%;top:-10px;transform:translateX(-50%);width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:15px solid #fff}
+.roulette-needle i{position:absolute;left:50%;top:0;width:8px;height:8px;border-radius:50%;background:#fff;transform:translate(-25%,-25%)}
+.roulette-hub{position:absolute;z-index:4;left:50%;top:50%;width:43px;height:43px;display:grid;place-items:center;transform:translate(-50%,-50%);border-radius:50%;border:3px solid #dce8f5;background:radial-gradient(circle,#304a63,#111923);color:#ffd36d;font-size:19px;box-shadow:0 3px 12px #0009}
+.roulette-caption{margin-top:13px;font-size:8px;font-weight:900;letter-spacing:1px;color:#a9c9e8;text-align:center}
+@media(min-width:480px){.roulette-disc{width:260px;height:260px}}
