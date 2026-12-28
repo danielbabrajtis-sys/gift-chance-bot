@@ -1,215 +1,172 @@
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-let page = "upgrade";
-let profileTab = "overview";
-let state = null;
-let selectedSource = "";
-let selectedTarget = "";
-let mode = "gift";
-let busy = false;
-
-const fmt = n => Number(n || 0).toLocaleString("ru-RU");
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const gifts = () => state && Array.isArray(state.gifts) ? state.gifts : [];
-const inventory = () => state && Array.isArray(state.inventory) ? state.inventory : [];
-const giftByKey = key => gifts().find(g => g.key === key);
-const giftName = key => { const g = giftByKey(key); return g ? g.name : key; };
-const giftEmoji = key => { const g = giftByKey(key); return g ? g.emoji : "🎁"; };
-const giftValue = key => { const g = giftByKey(key); return g ? Number(g.value || 0) : 0; };
-const balance = () => Number(state && state.starBalance || 0);
-
-function toast(message) {
-  const node = document.createElement("div");
-  node.className = "toast";
-  node.textContent = message;
-  document.body.append(node);
-  setTimeout(() => node.remove(), 2600);
+let page="upgrade", profileTab="overview", state=null, marketCatalog=[], marketModels=[], selectedSource="", selectedTarget="", mode="gift", busy=false, picker=null, pickerQuery="", marketDetail=null, detailLoading=false, spinResult=null;
+const fmt=n=>Number(n||0).toLocaleString("ru-RU");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl=s=>{try{const u=new URL(String(s||""),location.href);return ["https:","http:"].includes(u.protocol)?u.href:""}catch(_){return ""}};
+const gifts=()=>state&&Array.isArray(state.gifts)?state.gifts:[];
+const inventory=()=>state&&Array.isArray(state.inventory)?state.inventory:[];
+const balance=()=>Number(state&&state.starBalance||0);
+const allMarketItems=()=>marketCatalog.concat(marketModels);
+const giftByKey=key=>gifts().find(g=>g.key===key)||allMarketItems().find(g=>g.key===key);
+const giftName=key=>{const g=giftByKey(key);return g?g.name:key};
+const giftValue=key=>{const g=giftByKey(key);return Number(g?(g.valueStars||g.value||0):0)};
+const giftImage=key=>{const g=giftByKey(key);return safeUrl(g&&(g.image||g.imageUrl))};
+const pct=(n)=>Number(n||0).toFixed(2).replace(".",",");
+function toast(message){const n=document.createElement("div");n.className="toast";n.textContent=message;document.body.append(n);setTimeout(()=>n.remove(),2800)}
+function apiHeaders(){return {"Content-Type":"application/json","X-Telegram-Init-Data":tg&&tg.initData?tg.initData:""}}
+async function loadCatalog(){
+ try{
+  const r=await fetch("/api/upgrader/catalog",{cache:"no-store"});
+  const d=await r.json();if(!r.ok)throw new Error(d.error||"Каталог временно недоступен.");
+  marketCatalog=(d.gifts||[]).filter(g=>g.key&&Number(g.valueStars)>0).sort((a,b)=>Number(a.valueStars)-Number(b.valueStars));
+  return true;
+ }catch(e){toast(e.message||"Не удалось загрузить рыночный каталог.");return false}
 }
-function apiHeaders() {
-  const initData = tg && tg.initData ? tg.initData : "";
-  return {"Content-Type":"application/json","X-Telegram-Init-Data":initData};
-}
-async function loadState() {
-  try {
-    const response = await fetch("/api/upgrader/state", {headers:apiHeaders(),cache:"no-store"});
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Не удалось загрузить профиль.");
-    state = data;
-    if (!selectedSource || !inventory().some(x => x.key === selectedSource && x.quantity > 0)) {
-      selectedSource = inventory().length ? inventory()[0].key : "";
-    }
-    if (!selectedTarget || !giftByKey(selectedTarget)) {
-      selectedTarget = gifts().find(x => x.key !== selectedSource && Number(x.value) > giftValue(selectedSource))?.key || "";
-    }
-    render();
-  } catch (error) {
-    state = null;
-    render();
-    if (error.message) toast(error.message);
-  }
-}
-function nav(next) {
-  page = next;
+async function loadState(){
+ try{
+  const r=await fetch("/api/upgrader/state",{headers:apiHeaders(),cache:"no-store"}),d=await r.json();
+  if(!r.ok)throw new Error(d.error||"Не удалось загрузить профиль.");
+  state=d;
+  if(!selectedSource||!inventory().some(x=>x.key===selectedSource&&x.quantity>0))selectedSource=inventory().length?inventory()[0].key:"";
+  if(!selectedTarget||!giftByKey(selectedTarget))selectedTarget="";
   render();
-  $$(".tab").forEach(button => button.classList.toggle("active", button.dataset.nav === next));
+ }catch(e){state=null;render();if(e.message)toast(e.message)}
 }
-function head(title, subtitle) {
-  return '<div class="page-head"><div><h1>'+title+'</h1><p>'+subtitle+'</p></div><span class="online-dot">● ONLINE</span></div>';
+function nav(next){page=next;render();$$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.nav===next))}
+function head(title,subtitle){return '<div class="page-head"><div><h1>'+title+'</h1><p>'+subtitle+'</p></div><span class="market-live"><i></i> MARKET LIVE</span></div>'}
+function art(item,cls){const url=safeUrl(item&&(item.image||item.imageUrl));return url?'<img class="'+(cls||"gift-art-img")+'" src="'+esc(url)+'" alt="" loading="lazy" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'"><span class="art-fallback" style="display:none">🎁</span>':'<span class="art-fallback">🎁</span>'}
+function selectedCard(label,item,empty,action){
+ return '<button class="pick-card '+(item?"has-item":"")+'" data-open-picker="'+action+'"><small>'+label+'</small><div class="pick-card-art">'+(item?art(item):'<span class="plus">＋</span>')+'</div><b>'+(item?esc(item.name):empty)+'</b><span>'+(item?'★ '+fmt(item.valueStars||item.value):'Нажми, чтобы выбрать')+'</span><i class="pick-edit">＋</i></button>'
 }
-function giftTile(gift, selected, action, owned) {
-  return '<button class="gift-tile '+(selected ? "selected" : "")+'" data-'+action+'="'+esc(gift.key)+'"><span class="gift-art">'+esc(gift.emoji || "🎁")+'</span><b>'+esc(gift.name)+'</b><small>★ '+fmt(gift.value)+'</small>'+(owned ? '<em>×'+fmt(owned)+'</em>' : '')+'</button>';
+function chanceForSelection(){
+ if(!selectedTarget)return 0;
+ const source=mode==="stars"?Number($("#stakeStars")?.value||0):giftValue(selectedSource);
+ const target=giftValue(selectedTarget);
+ if(!source||target<=source)return 0;
+ return Math.max(.5,Math.min(95,96*source/target));
 }
-function chanceForSelection() {
-  if (!selectedTarget) return 0;
-  const targetValue = giftValue(selectedTarget);
-  const sourceValue = mode === "stars" ? Number($("#stakeStars")?.value || 100) : giftValue(selectedSource);
-  if (!sourceValue || targetValue <= sourceValue) return 0;
-  return Math.max(0.5, Math.min(95, 96 * sourceValue / targetValue));
+function multiplierButtons(){
+ const source=mode==="stars"?Number($("#stakeStars")?.value||0):giftValue(selectedSource);
+ return '<div class="multiplier-row">'+[1.5,2,4,8].map(x=>'<button data-multiplier="'+x+'" '+(!source?'disabled':'')+'>×'+x+'</button>').join("")+'</div>';
 }
-function upgradePage() {
-  if (!state) return '<section class="empty-state"><div class="empty-icon">↗</div><h2>Открой приложение в Telegram</h2><p>Профиль, баланс и предметы загружаются через Telegram.</p></section>';
-  const owned = inventory();
-  const chance = chanceForSelection();
-  const source = mode === "gift" ? giftByKey(selectedSource) : null;
-  const target = giftByKey(selectedTarget);
-  const sourceContent = mode === "gift"
-    ? (source
-      ? '<div class="selected-art">'+esc(source.emoji)+'</div><b>'+esc(source.name)+'</b><span>★ '+fmt(source.value)+'</span>'
-      : '<div class="selected-art muted">＋</div><b>Нет подарков</b><span>Попробуй пополнить инвентарь</span>')
-    : '<div class="selected-art">★</div><input id="stakeStars" class="stake-input" type="number" min="1" max="1000000" placeholder="Сумма" value="100"><span>Баланс: ★ '+fmt(balance())+'</span>';
-  const targetContent = target
-    ? '<div class="selected-art">'+esc(target.emoji)+'</div><b>'+esc(target.name)+'</b><span>★ '+fmt(target.value)+'</span>'
-    : '<div class="selected-art muted">?</div><b>Выбери цель</b><span>Из списка ниже</span>';
-  const targetValue = mode === "stars" ? Number($("#stakeStars")?.value || 100) : giftValue(selectedSource);
-  const targetGifts = gifts().filter(g => Number(g.value) > targetValue);
-  return head("АПГРЕЙД","Обменивай подарки на более ценные") +
-    '<section class="upgrade-card">'+
-      '<div class="mode-switch"><button data-mode="gift" class="'+(mode === "gift" ? "active" : "")+'">Подарок</button><button data-mode="stars" class="'+(mode === "stars" ? "active" : "")+'">Звёзды</button></div>'+
-      '<div class="selection-row">'+
-        '<div class="selection-box"><small>'+(mode === "gift" ? "ТВОЙ ПОДАРОК" : "ТВОЯ СТАВКА")+'</small>'+sourceContent+'</div>'+
-        '<div class="swap-icon">↗</div>'+
-        '<div class="selection-box target-box"><small>ЖЕЛАЕМЫЙ ПОДАРОК</small>'+targetContent+'</div>'+
-      '</div>'+
-      (busy ? '<div class="spin-stage"><div class="spin-pointer">▼</div><div class="spin-track"><div class="spin-strip">🎁　✨　🎀　💎　🎁　🌟　🎁　✨　🎀　💎</div></div><small>ОПРЕДЕЛЯЕМ РЕЗУЛЬТАТ...</small></div>' : '')+      '<div class="chance-wrap"><div><small>ШАНС УСПЕХА</small><strong>'+chance.toFixed(2).replace(".",",")+'%</strong></div><div class="chance-track"><i style="width:'+chance+'%"></i></div></div>'+
-      '<button class="primary-button" data-action="upgrade" '+(busy || !selectedTarget || (mode === "gift" && !selectedSource) || chance <= 0 ? "disabled" : "")+'>'+(busy ? "КРУТИМ..." : "УЛУЧШИТЬ")+'</button>'+
-      '<p class="fineprint">Шанс рассчитывается сервером перед попыткой. Результат и списание предмета подтверждает сервер.</p>'+
-    '</section>'+
-    (mode === "gift" ? '<section class="picker-section"><div class="section-title"><h2>МОИ ПОДАРКИ</h2><span>'+owned.length+' предметов</span></div>'+(owned.length ? '<div class="gift-grid">'+owned.map(item => {const g = giftByKey(item.key) || {key:item.key,name:item.name,emoji:item.emoji,value:item.value}; return giftTile(g,item.key===selectedSource,"source",item.quantity);}).join("")+'</div>' : '<div class="inline-empty">Инвентарь пока пуст. Здесь появятся твои подарки.</div>')+'</section>' : '')+
-    '<section class="picker-section"><div class="section-title"><h2>ВЫБЕРИ ЦЕЛЬ</h2><span>'+targetGifts.length+' подарков</span></div><div class="gift-grid">'+targetGifts.map(g => giftTile(g,g.key===selectedTarget,"target",0)).join("")+'</div></section>';
+function upgradePage(){
+ if(!state)return '<section class="empty-state"><div class="empty-icon">✦</div><h2>Открой приложение в Telegram</h2><p>Профиль, баланс и предметы доступны после запуска мини-приложения через бота.</p></section>';
+ const source=mode==="gift"?inventory().find(x=>x.key===selectedSource):null;
+ const target=giftByKey(selectedTarget);
+ const chance=chanceForSelection();
+ return head("АПГРЕЙД","Улучши подарок и попробуй получить более редкий")+
+ '<section class="upgrade-shell">'+
+  '<div class="mode-switch"><button data-mode="gift" class="'+(mode==="gift"?"active":"")+'">🎁 Подарок</button><button data-mode="stars" class="'+(mode==="stars"?"active":"")+'">★ Звёзды</button></div>'+
+  '<div class="pick-grid">'+
+   (mode==="gift"?selectedCard("ТВОЯ СТАВКА",source?Object.assign({},source,{value:source.value||giftValue(source.key),image:giftImage(source.key)}):null,"Выбрать подарок","source"):
+    '<div class="pick-card stars-card"><small>ТВОЯ СТАВКА</small><div class="stars-input-wrap"><span>★</span><input id="stakeStars" type="number" min="1" max="1000000" value="100" inputmode="numeric"></div><b>Игровые звёзды</b><span>Баланс: ★ '+fmt(balance())+'</span></div>')+
+   '<div class="pick-arrow"><span>➜</span></div>'+
+   selectedCard("ЖЕЛАЕМЫЙ ПОДАРОК",target?Object.assign({},target,{value:target.valueStars||target.value}):null,"Выбрать цель","target")+
+  '</div>'+
+  '<div class="multiplier-heading"><span>БЫСТРЫЙ ВЫБОР ЦЕЛИ</span><small>от цены ставки</small></div>'+multiplierButtons()+
+  (busy?'<div class="roulette-stage" id="rouletteStage"><div class="roulette-pointer"></div><div class="roulette-wheel" id="rouletteWheel" style="--chance:'+Number(spinResult&&spinResult.chance||chance)+'"><div class="wheel-center"><b>★</b><small>'+pct(spinResult&&spinResult.chance||chance)+'%</small></div></div><div class="roulette-caption">ПРОВЕРЯЕМ РЕЗУЛЬТАТ</div></div>':
+  '<div class="chance-panel"><div class="chance-top"><span>ШАНС УСПЕХА</span><b>'+pct(chance)+'%</b></div><div class="chance-track"><i style="width:'+chance+'%"></i></div><div class="chance-foot"><span>● Выигрыш</span><span>● Проигрыш</span></div></div>')+
+  '<button class="upgrade-button" data-action="upgrade" '+(busy||!selectedTarget||(mode==="gift"&&!selectedSource)||chance<=0?"disabled":"")+'>'+(busy?"РУЛЕТКА ВРАЩАЕТСЯ…":"УЛУЧШИТЬ  ↗")+'</button>'+
+  '<p class="fair-note">Шанс и результат рассчитываются сервером. Рыночные цены обновляются из каталога NFT.</p>'+
+ '</section>'+
+ '<section class="below-market"><div class="below-title"><b>РЫНОЧНЫЕ ПОДАРКИ</b><button data-open-picker="target">Весь каталог →</button></div><div class="market-shortcuts">'+marketCatalog.slice(0,6).map(g=>'<button data-market-target="'+esc(g.key)+'">'+art(g,"shortcut-img")+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.valueStars)+'</small></button>').join("")+'</div></section>';
 }
-function profilePage() {
-  if (!state) return '<section class="empty-state"><div class="empty-icon">◉</div><h2>Профиль недоступен</h2><p>Открой мини-приложение через Telegram, чтобы загрузить свои данные.</p></section>';
-  const stats = state.stats || {};
-  const history = Array.isArray(state.history) ? state.history : [];
-  const inv = inventory();
-  const wins = Number(stats.wins || 0);
-  const rounds = Number(stats.rounds || 0);
-  const winRate = rounds ? (wins / rounds * 100).toFixed(1).replace(".",",") : "0";
-  let body = "";
-  if (profileTab === "overview") {
-    body = '<div class="profile-stats"><div class="stat-card"><small>ВСЕГО ОБОРОТОВ</small><b>'+fmt(rounds)+'</b></div><div class="stat-card"><small>ПОБЕД</small><b>'+fmt(wins)+'</b></div><div class="stat-card"><small>ОБОРОТ</small><b>★ '+fmt(stats.turnover || 0)+'</b></div><div class="stat-card"><small>ВИНРЕЙТ</small><b>'+winRate+'%</b></div></div>'+
-      '<section class="profile-panel"><div class="section-title"><h2>ПОСЛЕДНИЕ ДЕЙСТВИЯ</h2><button class="text-button" data-profile-tab="history">Вся история →</button></div>'+historyList(history.slice(0,4))+'</section>'+
-      '<section class="profile-panel"><div class="section-title"><h2>ИНВЕНТАРЬ</h2><button class="text-button" data-profile-tab="inventory">Все предметы →</button></div>'+inventoryPreview(inv.slice(0,4))+'</section>';
-  } else if (profileTab === "history") {
-    body = '<section class="profile-panel"><div class="section-title"><h2>ИСТОРИЯ АПГРЕЙДОВ</h2><span>Последние операции · '+fmt(rounds)+' всего</span></div>'+historyList(history)+'</section>';
-  } else {
-    body = '<section class="profile-panel"><div class="section-title"><h2>МОЙ ИНВЕНТАРЬ</h2><span>'+inv.reduce((n,x)=>n+Number(x.quantity||0),0)+' шт.</span></div>'+inventoryPreview(inv)+'</section>'+
-      '<button class="secondary-button" data-action="claim" '+(inv.length ? "" : "disabled")+'>ЗАПРОСИТЬ ВЫВОД ПОДАРКОВ</button>';
-  }
-  return head("ПРОФИЛЬ","Твоя статистика и активность")+
-    '<section class="user-card"><div class="user-avatar">◉</div><div class="user-meta"><b>'+esc(state.user?.name || "Игрок")+'</b><small>ID '+esc(state.user?.id || "")+'</small></div><div class="user-balance"><small>БАЛАНС</small><b>★ '+fmt(balance())+'</b></div></section>'+
-    '<div class="profile-tabs"><button data-profile-tab="overview" class="'+(profileTab==="overview"?"active":"")+'">Обзор</button><button data-profile-tab="history" class="'+(profileTab==="history"?"active":"")+'">История</button><button data-profile-tab="inventory" class="'+(profileTab==="inventory"?"active":"")+'">Инвентарь</button></div>'+body;
+function profilePage(){
+ if(!state)return '<section class="empty-state"><h2>Профиль недоступен</h2><p>Открой мини-приложение через Telegram.</p></section>';
+ const st=state.stats||{},hist=state.history||[],inv=inventory(),wins=Number(st.wins||0),rounds=Number(st.rounds||0);
+ let body="";
+ if(profileTab==="overview")body='<div class="profile-stats"><div><small>ОБОРОТЫ</small><b>'+fmt(rounds)+'</b></div><div><small>ПОБЕДЫ</small><b>'+fmt(wins)+'</b></div><div><small>ОБОРОТ</small><b>★ '+fmt(st.turnover)+'</b></div><div><small>ВИНРЕЙТ</small><b>'+(rounds?(wins/rounds*100).toFixed(1):"0")+'%</b></div></div><section class="profile-panel"><div class="section-title"><b>ПОСЛЕДНИЕ АПГРЕЙДЫ</b><button data-profile-tab="history">Вся история →</button></div>'+historyList(hist.slice(0,5))+'</section><section class="profile-panel"><div class="section-title"><b>ИНВЕНТАРЬ</b><button data-profile-tab="inventory">Все предметы →</button></div>'+inventoryList(inv.slice(0,5))+'</section>';
+ else if(profileTab==="history")body='<section class="profile-panel"><div class="section-title"><b>ИСТОРИЯ</b><span>Последние операции</span></div>'+historyList(hist)+'</section>';
+ else body='<section class="profile-panel"><div class="section-title"><b>МОИ ПОДАРКИ</b><span>'+inv.reduce((n,x)=>n+Number(x.quantity||0),0)+' шт.</span></div>'+inventoryList(inv)+'</section><button class="secondary-button" data-action="claim" '+(inv.length?"":"disabled")+'>ЗАПРОСИТЬ ВЫВОД</button>';
+ return head("ПРОФИЛЬ","Статистика и предметы")+'<section class="user-card"><div class="user-avatar">◉</div><div><b>'+esc(state.user?.name||"Игрок")+'</b><small>ID '+esc(state.user?.id||"")+'</small></div><strong>★ '+fmt(balance())+'</strong></section><div class="profile-tabs"><button data-profile-tab="overview" class="'+(profileTab==="overview"?"active":"")+'">Обзор</button><button data-profile-tab="history" class="'+(profileTab==="history"?"active":"")+'">История</button><button data-profile-tab="inventory" class="'+(profileTab==="inventory"?"active":"")+'">Инвентарь</button></div>'+body;
 }
-function historyList(items) {
-  if (!items.length) return '<div class="inline-empty">Пока нет совершённых апгрейдов.</div>';
-  return '<div class="history-list">'+items.map(item => { const from = item.type === "stars" ? item.source : giftName(item.source); const to = giftName(item.target); return '<div class="history-row"><div class="history-icon '+(item.won?"win":"lose")+'">'+(item.won?"✓":"×")+'</div><div class="history-main"><b>'+esc(from)+' <span>→</span> '+esc(to)+'</b><small>'+esc(item.date || "Дата не указана")+' · '+(item.type==="stars"?"Ставка звёздами":"Подарок")+'</small></div><strong class="'+(item.won?"positive":"negative")+'">'+(item.won?"Успех":"Неудача")+'</strong></div>'; }).join("")+'</div>';
+function historyList(items){if(!items.length)return '<div class="inline-empty">История пока пуста.</div>';return '<div class="history-list">'+items.map(x=>'<div class="history-row"><span class="history-status '+(x.won?"win":"lose")+'">'+(x.won?"✓":"×")+'</span><div><b>'+esc(x.type==="stars"?x.source:giftName(x.source))+' → '+esc(giftName(x.target))+'</b><small>'+esc(x.date||"")+' · '+pct(Number(x.chance||0)*100)+'%</small></div><strong class="'+(x.won?"positive":"negative")+'">'+(x.won?"Успех":"Мимо")+'</strong></div>').join("")+'</div>'}
+function inventoryList(items){if(!items.length)return '<div class="inline-empty">Пока нет подарков.</div>';return '<div class="inventory-list">'+items.map(x=>{const g=giftByKey(x.key)||x;return '<div class="inventory-row">'+art(g,"inventory-img")+'<div><b>'+esc(x.name||g.name||x.key)+'</b><small>★ '+fmt(x.value||giftValue(x.key))+'</small></div><strong>×'+fmt(x.quantity)+'</strong></div>'}).join("")+'</div>'}
+function render(){ $("#view").innerHTML=page==="upgrade"?upgradePage():profilePage();$$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.nav===page));}
+function openPicker(which){picker=which;pickerQuery="";marketDetail=null;detailLoading=false;renderPicker()}
+function renderPicker(){
+ const root=$("#modalRoot");if(!picker){root.innerHTML="";return}
+ if(picker==="source"){
+  const items=inventory();
+  root.innerHTML='<div class="sheet-backdrop" data-action="close-picker"><section class="picker-sheet"><div class="sheet-handle"></div><div class="sheet-head"><div><h2>Выбрать ставку</h2><p>Твои подарки из инвентаря</p></div><button data-action="close-picker">✕</button></div><div class="sheet-scroll">'+(items.length?'<div class="catalog-grid">'+items.map(x=>{const g=giftByKey(x.key)||x;return '<button class="catalog-item" data-pick-source="'+esc(x.key)+'">'+art(g)+'<b>'+esc(x.name||g.name||x.key)+'</b><small>★ '+fmt(x.value||giftValue(x.key))+' · ×'+fmt(x.quantity)+'</small></button>'}).join("")+'</div>':'<div class="inline-empty">В инвентаре пока нет предметов. Можно поставить звёзды.</div>')+'</div><button class="sheet-secondary" data-mode="stars">Поставить звёзды вместо подарка</button></section></div>';
+  return;
+ }
+ const list=marketDetail?((marketDetail.models||[]).filter(x=>x.key&&Number(x.valueStars)>0)):marketCatalog;
+ const title=marketDetail?(marketDetail.gift?.name||"Коллекция"):"NFT-подарки Telegram";
+ const subtitle=marketDetail?"Выбери модель по рыночной цене":"Цены и коллекции из маркет-каталога";
+ root.innerHTML='<div class="sheet-backdrop" data-action="close-picker"><section class="picker-sheet"><div class="sheet-handle"></div><div class="sheet-head"><div><h2>'+esc(title)+'</h2><p>'+esc(subtitle)+'</p></div><button data-action="close-picker">✕</button></div>'+(marketDetail?'<button class="back-catalog" data-action="catalog-back">← Все коллекции</button>':'<input class="catalog-search" id="catalogSearch" placeholder="Поиск подарка или коллекции…" value="'+esc(pickerQuery)+'">')+'<div class="sheet-scroll">'+(detailLoading?'<div class="inline-empty">Загружаем модели и цены…</div>':list.length?'<div class="catalog-grid">'+list.map(g=>'<button class="catalog-item" data-pick-target="'+esc(g.key)+'">'+art(g)+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.valueStars)+' '+(marketDetail?"":"· "+fmt(g.modelsCount||0)+" моделей")+'</small><em>'+esc(g.market||"MARKET")+'</em></button>').join("")+'</div>':'<div class="inline-empty">Пока нет подарков с подтверждённой рыночной ценой.</div>')+'</div><div class="market-source-note">Цены: минимальное доступное предложение, пересчитанное в игровые ⭐. Источник StarPrice.</div></section></div>';
 }
-function inventoryPreview(items) {
-  if (!items.length) return '<div class="inline-empty">Инвентарь пока пуст.</div>';
-  return '<div class="inventory-list">'+items.map(item => '<div class="inventory-row"><span class="inventory-emoji">'+esc(item.emoji || "🎁")+'</span><div><b>'+esc(item.name || giftName(item.key))+'</b><small>★ '+fmt(item.value || giftValue(item.key))+'</small></div><strong>×'+fmt(item.quantity)+'</strong></div>').join("")+'</div>';
+async function openCollection(slug){
+ detailLoading=true;renderPicker();
+ try{const r=await fetch("/api/upgrader/catalog/"+encodeURIComponent(slug),{cache:"no-store"}),d=await r.json();if(!r.ok)throw new Error(d.error||"Не удалось загрузить коллекцию.");marketDetail=d;marketModels=(d.models||[]).map(m=>({key:m.key,name:(d.gift?.name||slug)+" · "+m.name,image:m.image,valueStars:m.valueStars,market:m.floor?.market,slug:m.slug})).filter(m=>m.key);renderPicker()}
+ catch(e){detailLoading=false;toast(e.message);renderPicker()}
 }
-function render() {
-  $("#view").innerHTML = page === "upgrade" ? upgradePage() : profilePage();
-  $$(".tab").forEach(button => button.classList.toggle("active", button.dataset.nav === page));
+function showModal(title,message){$("#modalRoot").innerHTML='<div class="sheet-backdrop"><section class="result-sheet"><div class="result-symbol">✦</div><h2>'+esc(title)+'</h2><p>'+esc(message)+'</p><button class="upgrade-button" data-action="close-picker">ПОНЯТНО</button></section></div>'}
+function animateWheel(chance,won){
+ const wheel=$("#rouletteWheel");if(!wheel)return Promise.resolve();
+ const c=Math.max(.005,Math.min(.95,Number(chance||0)/100));
+ const center=won?c*180: c*360+(360-c*360)/2;
+ const stop=(360-center+360)%360;
+ wheel.style.setProperty("--chance",String(c*100));
+ wheel.style.transition="none";wheel.style.transform="rotate(0deg)";
+ void wheel.offsetWidth;
+ wheel.style.transition="transform 5.2s cubic-bezier(.08,.72,.08,1)";
+ wheel.style.transform="rotate("+(360*9+stop)+"deg)";
+ return new Promise(resolve=>setTimeout(resolve,5350));
 }
-function modal(title, message) {
-  $("#modalRoot").innerHTML = '<div class="modal-backdrop" data-action="close"><div class="modal"><h2>'+esc(title)+'</h2><p>'+esc(message)+'</p><button class="primary-button" data-action="close">ПОНЯТНО</button></div></div>';
+async function runUpgrade(){
+ if(busy)return;
+ const stake=Number($("#stakeStars")?.value||0);
+ const payload=mode==="stars"?{source:"",target:selectedTarget,stakeStars:stake}:{source:selectedSource,target:selectedTarget,stakeStars:0};
+ if(!payload.target||(mode==="gift"&&!payload.source))return toast("Сначала выбери ставку и цель.");
+ if(mode==="stars"&&(!stake||stake<1||stake>1000000))return toast("Укажи ставку от 1 до 1 000 000 ⭐.");
+ busy=true;spinResult={chance:chanceForSelection()};render();
+ try{
+  const r=await fetch("/api/upgrader/upgrade",{method:"POST",headers:apiHeaders(),body:JSON.stringify(payload)}),d=await r.json();
+  if(!r.ok)throw new Error(d.error||"Не удалось выполнить апгрейд.");
+  spinResult=d;render();await animateWheel(Number(d.chance||0)*100,!!d.won);
+  await loadState();
+  showModal(d.won?"АПГРЕЙД УДАЛСЯ":"НЕ ПОВЕЗЛО",d.result||(d.won?"Подарок добавлен в инвентарь.":"Ставка не сыграла."));
+ }catch(e){toast(e.message||"Ошибка апгрейда.")}
+ finally{busy=false;spinResult=null;render()}
 }
-async function runUpgrade() {
-  if (busy) return;
-  const payload = mode === "stars" ? {source:"",target:selectedTarget,stakeStars:Number($("#stakeStars")?.value || 0)} : {source:selectedSource,target:selectedTarget,stakeStars:0};
-  if (!payload.target || (mode === "gift" && !payload.source)) return toast("Сначала выбери предметы.");
-  if (mode === "stars" && (!payload.stakeStars || payload.stakeStars < 1 || payload.stakeStars > 1000000)) return toast("Укажи ставку от 1 до 1 000 000 звёзд.");
-  busy = true;
-  render();
-  try {
-    const response = await fetch("/api/upgrader/upgrade",{method:"POST",headers:apiHeaders(),body:JSON.stringify(payload)});
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Не удалось выполнить апгрейд.");
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    await loadState();
-    modal(result.won ? "АПГРЕЙД УДАЛСЯ!" : "НЕ ПОВЕЗЛО", result.result || (result.won ? "Подарок получен." : "Попробуй ещё раз."));
-  } catch(error) {
-    toast(error.message || "Ошибка апгрейда.");
-  } finally {
-    busy = false;
-    render();
-  }
+async function claimInventory(){try{const r=await fetch("/api/upgrader/claim",{method:"POST",headers:apiHeaders(),body:"{}"}),d=await r.json();if(!r.ok)throw new Error(d.error||"Не удалось отправить заявку.");await loadState();showModal("ЗАЯВКА ОТПРАВЛЕНА",d.message||"Заявка отправлена владельцу.")}catch(e){toast(e.message)}}
+function chooseMultiplier(mult){
+ const source=mode==="stars"?Number($("#stakeStars")?.value||0):giftValue(selectedSource);
+ if(!source)return toast("Сначала выбери ставку.");
+ const choices=marketCatalog.concat(gifts().filter(g=>!String(g.key).startsWith("market_")).map(g=>({key:g.key,name:g.name,valueStars:g.value}))).filter(g=>Number(g.valueStars||g.value)>source);
+ if(!choices.length)return toast("Нет доступных целей дороже ставки.");
+ const desired=source*Number(mult);
+ choices.sort((a,b)=>Math.abs(Number(a.valueStars||a.value)-desired)-Math.abs(Number(b.valueStars||b.value)-desired));
+ selectedTarget=choices[0].key;render();
 }
-async function claimInventory() {
-  try {
-    const response = await fetch("/api/upgrader/claim",{method:"POST",headers:apiHeaders(),body:"{}"});
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Не удалось отправить заявку.");
-    await loadState();
-    modal("ЗАЯВКА ОТПРАВЛЕНА",result.message || "Заявка на вывод отправлена.");
-  } catch(error) { toast(error.message); }
-}
-
-document.addEventListener("click", event => {
-  const navButton = event.target.closest("[data-nav]");
-  if (navButton) { nav(navButton.dataset.nav); return; }
-  const profileButton = event.target.closest("[data-profile-tab]");
-  if (profileButton) { profileTab = profileButton.dataset.profileTab; render(); return; }
-  const modeButton = event.target.closest("[data-mode]");
-  if (modeButton) {
-    mode = modeButton.dataset.mode;
-    const minValue = mode === "stars" ? 100 : giftValue(selectedSource);
-    if (giftValue(selectedTarget) <= minValue) selectedTarget = gifts().find(g => Number(g.value) > minValue)?.key || "";
-    render(); return;
-  }
-  const sourceButton = event.target.closest("[data-source]");
-  if (sourceButton) {
-    selectedSource = sourceButton.dataset.source;
-    if (giftValue(selectedTarget) <= giftValue(selectedSource)) selectedTarget = gifts().find(g => Number(g.value)>giftValue(selectedSource))?.key || "";
-    render(); return;
-  }
-  const targetButton = event.target.closest("[data-target]");
-  if (targetButton) { selectedTarget = targetButton.dataset.target; render(); return; }
-  const action = event.target.closest("[data-action]");
-  if (action) {
-    if (action.dataset.action === "upgrade") runUpgrade();
-    if (action.dataset.action === "claim") claimInventory();
-    if (action.dataset.action === "close") $("#modalRoot").innerHTML = "";
-  }
+document.addEventListener("click",async e=>{
+ const nav=e.target.closest("[data-nav]");if(nav){navTo(nav.dataset.nav);return}
+ const tab=e.target.closest("[data-profile-tab]");if(tab){profileTab=tab.dataset.profileTab;render();return}
+ const modeBtn=e.target.closest("[data-mode]");if(modeBtn){mode=modeBtn.dataset.mode;render();return}
+ const open=e.target.closest("[data-open-picker]");if(open){openPicker(open.dataset.openPicker);return}
+ const src=e.target.closest("[data-pick-source]");if(src){selectedSource=src.dataset.pickSource;mode="gift";if(giftValue(selectedTarget)<=giftValue(selectedSource))selectedTarget="";picker=null;render();return}
+ const tgt=e.target.closest("[data-pick-target]");if(tgt){selectedTarget=tgt.dataset.pickTarget;picker=null;marketDetail=null;render();return}
+ const coll=e.target.closest("[data-market-target]");if(coll){selectedTarget=coll.dataset.marketTarget;render();return}
+ const mul=e.target.closest("[data-multiplier]");if(mul){chooseMultiplier(mul.dataset.multiplier);return}
+ const act=e.target.closest("[data-action]");if(act){
+  if(act.dataset.action==="upgrade")runUpgrade();
+  if(act.dataset.action==="claim")claimInventory();
+  if(act.dataset.action==="close-picker"){picker=null;marketDetail=null;$("#modalRoot").innerHTML="";return}
+  if(act.dataset.action==="catalog-back"){marketDetail=null;renderPicker();return}
+ }
+ const item=e.target.closest(".catalog-item[data-collection]");if(item)openCollection(item.dataset.collection);
 });
-document.addEventListener("input", event => {
-  if (event.target.id === "stakeStars") {
-    const value = Number(event.target.value || 0);
-    const targetGrid = $("#view .picker-section:last-child .gift-grid");
-    if (targetGrid) targetGrid.innerHTML = gifts().filter(g => Number(g.value)>value).map(g => giftTile(g,g.key===selectedTarget,"target",0)).join("");
-    const chance = chanceForSelection();
-    const strong = $("#view .chance-wrap strong");
-    const bar = $("#view .chance-track i");
-    if (strong) strong.textContent = chance.toFixed(2).replace(".",",")+"%";
-    if (bar) bar.style.width = chance+"%";
-    const button = $("#view [data-action=upgrade]");
-    if (button) button.disabled = !selectedTarget || chance <= 0 || busy;
-  }
+function navTo(n){nav(n)}
+document.addEventListener("input",e=>{
+ if(e.target.id==="catalogSearch"){pickerQuery=e.target.value;const q=pickerQuery.toLowerCase();const filtered=marketCatalog.filter(g=>String(g.name||"").toLowerCase().includes(q));const grid=$(".picker-sheet .catalog-grid");if(grid)grid.innerHTML=filtered.map(g=>'<button class="catalog-item" data-collection="'+esc(g.slug)+'">'+art(g)+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.valueStars)+' · '+fmt(g.modelsCount||0)+' моделей</small><em>'+esc(g.market||"MARKET")+'</em></button>').join("");}
+ if(e.target.id==="stakeStars"){const ch=chanceForSelection(),strong=$(".chance-top b"),bar=$(".chance-track i");if(strong)strong.textContent=pct(ch)+"%";if(bar)bar.style.width=ch+"%";}
 });
-$("#profileButton").addEventListener("click", () => nav("profile"));
-$("#balanceButton").addEventListener("click", () => nav("profile"));
-if (tg) { tg.ready(); tg.expand(); }
+$("#view").addEventListener("click",e=>{const collection=e.target.closest("[data-collection]");if(collection)openCollection(collection.dataset.collection)});
+$("#profileButton").addEventListener("click",()=>nav("profile"));
+$("#balanceButton").addEventListener("click",()=>nav("profile"));
+if(tg){tg.ready();tg.expand();if(tg.setHeaderColor)tg.setHeaderColor("#11131a");if(tg.setBackgroundColor)tg.setBackgroundColor("#0c0f15")}
 render();
-loadState();
+(async()=>{await loadCatalog();await loadState()})();
