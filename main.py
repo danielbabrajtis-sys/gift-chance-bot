@@ -3112,6 +3112,10 @@ def verify_webapp_init_data(init_data):
 async def upgrader_index(request):
     return web.FileResponse(os.path.join(UPGRADER_WEB_DIR, "index.html"))
 
+
+async def nft50_index(request):
+    return web.FileResponse(os.path.join(UPGRADER_WEB_DIR, "nft50.html"))
+
 async def upgrader_api(request):
     user = verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data", ""))
     if not user:
@@ -3372,6 +3376,7 @@ async def upgrader_api(request):
 async def start_upgrader_web_server():
     app = web.Application()
     app.router.add_get("/", upgrader_index)
+    app.router.add_get("/nft50", nft50_index)
     app.router.add_get("/api/state", upgrader_api)
     app.router.add_post("/api/spin", upgrader_api)
     app.router.add_post("/api/nft50/spin", upgrader_api)
