@@ -60,7 +60,8 @@ async function loadState(){
  try{
   const r=await fetch("/api/upgrader/state",{headers:apiHeaders(),cache:"no-store"});let d=await r.json();
   if(!r.ok)throw new Error(d.error||"Не удалось загрузить профиль.");
-  const ownedSlugs=[...new Set((d.inventory||[]).map(x=>{const hit=marketCatalog.filter(g=>String(x.key).startsWith("market_"+g.slug+"_")).sort((a,b)=>b.slug.length-a.slug.length)[0];return hit?hit.slug:null}).filter(Boolean))];
+  const relevantKeys=(d.inventory||[]).map(x=>x.key).concat((d.history||[]).flatMap(x=>[x.source,x.target]).filter(x=>typeof x==="string"&&x.startsWith("market_")));
+  const ownedSlugs=[...new Set(relevantKeys.map(key=>{const hit=marketCatalog.filter(g=>String(key).startsWith("market_"+g.slug+"_")).sort((a,b)=>b.slug.length-a.slug.length)[0];return hit?hit.slug:null}).filter(Boolean))];
   for(const slug of ownedSlugs){try{await fetchMarketDetail(slug)}catch(_){}}
   if(ownedSlugs.length){const rr=await fetch("/api/upgrader/state",{headers:apiHeaders(),cache:"no-store"});if(rr.ok)d=await rr.json()}
   state=d;
