@@ -1205,6 +1205,84 @@ async def gift_command(message: Message):
     )
 
 
+@router.message(Command("nft50"))
+async def nft50_command(message: Message):
+    """Admin-only 50/50 NFT-or-nothing roulette for a known bot participant."""
+    if not message.from_user or not is_admin(message.from_user.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer(
+            "Формат: <code>/nft50 @username</code> или <code>/nft50 Telegram_ID</code>\n"
+            "Игрок должен быть зарегистрирован в боте.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    target_id, target_username = resolve_case_target(parts[1])
+    if not target_id:
+        await message.answer(
+            "❌ Игрок не найден в базе бота. Пусть сначала запустит бота через /start, "
+            "затем повтори команду.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    with connect_db() as db:
+        row = db.execute("SELECT username FROM users WHERE user_id=?", (target_id,)).fetchone()
+    if row and row[0]:
+        target_username = row[0]
+    target_label = (
+        f"@{escape(target_username)}" if target_username
+        else f"ID <code>{target_id}</code>"
+    )
+
+    # Результат фиксируется до анимации: визуальные кадры не меняют исход.
+    won = random.random() < 0.5
+    animation = [
+        "🎰  NFT ROULETTE  ·  🔴 НИЧЕГО  ·  🟢 NFT",
+        "🎰  КРУТИМ...  ·  🟢 NFT  ·  🔴 НИЧЕГО",
+        "🎰  NFT  ·  🔴 НИЧЕГО  ·  🟢 NFT",
+        "🎰  КРУТИМ...  ·  🔴 НИЧЕГО  ·  🟢 NFT",
+        "🎰  🟢 NFT  ·  🔴 НИЧЕГО  ·  🎰",
+    ]
+    sent = await message.answer(
+        "🎰 <b>NFT ROULETTE 50/50</b>\n\n"
+        f"👤 Игрок: {target_label}\n"
+        "🟢 NFT — 50%\n🔴 Ничего — 50%\n\n"
+        + animation[0],
+        parse_mode=ParseMode.HTML,
+    )
+    for frame in animation[1:]:
+        await asyncio.sleep(0.55)
+        try:
+            await sent.edit_text(
+                "🎰 <b>NFT ROULETTE 50/50</b>\n\n"
+                f"👤 Игрок: {target_label}\n"
+                "🟢 NFT — 50%\n🔴 Ничего — 50%\n\n"
+                + frame,
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+
+    outcome = "🎉 <b>ВЫПАЛ NFT!</b>" if won else "😔 <b>NFT НЕ ВЫПАЛА</b>"
+    await sent.edit_text(
+        "🎰 <b>NFT ROULETTE 50/50</b>\n\n"
+        f"👤 Игрок: {target_label}\n\n"
+        f"{outcome}\n\n"
+        "🟢 Шанс NFT: 50%\n🔴 Шанс ничего: 50%",
+        parse_mode=ParseMode.HTML,
+    )
+    log_action(
+        f"Админская NFT-рулетка 50/50: {'NFT' if won else 'ничего'}",
+        actor_id=message.from_user.id,
+        target_id=target_id,
+    )
+
+
 # =========================
 # НОВЫЕ ФУНКЦИИ ОБНОВЛЕНИЯ
 # =========================
@@ -3497,6 +3575,7 @@ async def main():
             BotCommand(command="mystery", description="Тайный подарок"),
             BotCommand(command="roulette", description="Открыть ABUM Рулетку"),
             BotCommand(command="nftroulette", description="Рулетка с шансом на NFT"),
+            BotCommand(command="nft50", description="Админская NFT-рулетка 50/50"),
             BotCommand(command="upgrader", description="Sukuna Upgrader"),
             BotCommand(command="stats", description="Статистика"),
             BotCommand(command="gifts", description="Шансы подарков"),
