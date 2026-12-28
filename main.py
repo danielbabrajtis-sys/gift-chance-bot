@@ -2202,9 +2202,25 @@ async def start_command(message: Message):
     if await security_block_notice(message):
         return
 
-    # Contest deep links immediately start participation; no second click is needed.
+    # Deep link from the group opens the admin-only NFT 50/50 Mini App in private chat.
     start_parts = (message.text or "").split(maxsplit=1)
     payload = start_parts[1].strip() if len(start_parts) > 1 else ""
+    if payload == "nft50":
+        if not is_admin(user.id):
+            await message.answer("⛔ Эта рулетка доступна только администраторам.")
+            return
+        base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+        if not base_url.startswith("https://"):
+            await message.answer("⚠️ Mini App не подключён: проверь WEBAPP_URL.")
+            return
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🎰 Открыть NFT 50/50", web_app=WebAppInfo(url=base_url + "/nft50"))
+        ]])
+        await message.answer(
+            "🎰 <b>NFT ROULETTE 50/50</b>\n\nВведи @username или Telegram ID игрока и запусти рулетку.\n🟢 50% — NFT\n🔴 50% — ничего",
+            parse_mode=ParseMode.HTML, reply_markup=keyboard,
+        )
+        return
     if payload.startswith("contest_") and payload[8:].isdigit():
         contest_id = int(payload[8:])
         try:
@@ -2581,6 +2597,36 @@ async def gift_command(message: Message):
             f"🎟️ У тебя {get_ticket_count(user.id)} билетов. Одна прокрутка стоит 1 билет.\n"
             "Шанс выигрыша — 20%.",
             reply_markup=keyboard,
+        )
+
+
+@router.message(Command("nft50"))
+async def nft50_command(message: Message):
+    user = message.from_user
+    if not user or not is_admin(user.id):
+        await message.answer("⛔ Эта команда доступна только администраторам.")
+        return
+    base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    if not base_url.startswith("https://"):
+        await message.answer("⚠️ Mini App не подключён: проверь WEBAPP_URL.")
+        return
+    if message.chat.type == "private":
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🎰 Открыть NFT 50/50", web_app=WebAppInfo(url=base_url + "/nft50"))
+        ]])
+        await message.answer(
+            "🎰 <b>NFT ROULETTE 50/50</b>\n\nВведи @username или Telegram ID игрока.\n🟢 50% — NFT\n🔴 50% — ничего",
+            parse_mode=ParseMode.HTML, reply_markup=keyboard,
+        )
+    else:
+        me = await bot.get_me()
+        link = f"https://t.me/{me.username}?start=nft50"
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🔐 Открыть в личном чате", url=link)
+        ]])
+        await message.answer(
+            "🎰 <b>NFT ROULETTE 50/50</b>\n\nДля запуска админской Mini App открой личный чат с ботом по кнопке ниже.",
+            parse_mode=ParseMode.HTML, reply_markup=keyboard,
         )
 
 
@@ -5686,6 +5732,48 @@ async def admin_roulette_index(request):
     )
 
 
+async def nft50_index(request):
+    return web.FileResponse(
+        os.path.join(ROULETTE_WEB_DIR, "nft50.html"),
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
+
+
+async def nft50_spin(request):
+    user = verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data", ""))
+    if not user:
+        return web.json_response({"error": "Открой рулетку через личный чат с ботом."}, status=401)
+    admin_id = int(user["id"])
+    if not is_admin(admin_id):
+        return web.json_response({"error": "Эта рулетка доступна только администраторам."}, status=403)
+    try:
+        body = await request.json()
+        raw_target = str(body.get("target", "")).strip()
+    except Exception:
+        return web.json_response({"error": "Некорректный запрос."}, status=400)
+    if not raw_target or len(raw_target) > 64:
+        return web.json_response({"error": "Введи @username или Telegram ID игрока."}, status=400)
+    target_id, target_username = resolve_case_target(raw_target)
+    if not target_id:
+        return web.json_response({"error": "Игрок не найден. Он должен хотя бы раз запустить бота через /start."}, status=404)
+    with connect_db() as db:
+        row = db.execute("SELECT username FROM users WHERE user_id=?", (target_id,)).fetchone()
+    if row and row[0]:
+        target_username = row[0]
+    won = random.SystemRandom().random() < 0.5
+    log_action(
+        "Админская NFT-рулетка 50/50: " + ("NFT" if won else "ничего"),
+        actor_id=admin_id,
+        target_id=target_id,
+    )
+    return web.json_response({
+        "won": won,
+        "targetId": target_id,
+        "target": ("@" + target_username) if target_username else str(target_id),
+        "message": "NFT выпала!" if won else "NFT не выпала.",
+    })
+
+
 async def admin_roulette_spin(request):
     init_data = request.headers.get("X-Telegram-Init-Data", "")
     user = verify_webapp_init_data(init_data)
@@ -6170,6 +6258,8 @@ async def start_upgrader_web_server():
     app.router.add_get("/roulette/bot-avatar", roulette_bot_avatar)
     app.router.add_get("/admin-roulette", admin_roulette_index)
     app.router.add_post("/api/admin-roulette/spin", admin_roulette_spin)
+    app.router.add_get("/nft50", nft50_index)
+    app.router.add_post("/api/nft50/spin", nft50_spin)
     app.router.add_static("/roulette/assets/", ROULETTE_WEB_DIR, show_index=False)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -6279,6 +6369,7 @@ async def main():
             BotCommand(command="gift_win", description="Назначить NFT за активность"),
             BotCommand(command="nftroulette", description="NFT в следующей прокрутке /gift"),
             BotCommand(command="admin_roulette", description="Админская рулетка 70/20/10"),
+            BotCommand(command="nft50", description="Админская NFT-рулетка 50/50"),
             BotCommand(command="nft_roulette", description="Рулетка участников за NFT"),
             BotCommand(command="roulette_on", description="Включить рулетку"),
             BotCommand(command="roulette_off", description="Выключить рулетку"),
