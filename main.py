@@ -3595,14 +3595,18 @@ async def main():
             BotCommand(command="mybonus", description="Проверить бонусы за топ"),
             BotCommand(command="tiktokadd", description="Добавить TikTok-ссылку"),
         ]
-        for manager_id in {ADMIN_ID, OWNER_ID}:
+        with connect_db() as db:
+            database_admin_ids = {row[0] for row in db.execute("SELECT user_id FROM bot_admins")}
+        manager_ids = ({ADMIN_ID, OWNER_ID} | database_admin_ids) - {0}
+        for manager_id in manager_ids:
             try:
                 await bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=manager_id))
-            except Exception:                logger.exception("Не удалось установить меню администратора для %s", manager_id)
-        # В группе обсуждений показываем только эту команду самим администраторам.
+            except Exception:
+                logger.exception("Не удалось установить меню администратора для %s", manager_id)
+        # В группе обсуждений показываем команды управления только администраторам.
         if GAME_CHAT_ID is not None:
             from aiogram.types import BotCommandScopeChatMember
-            for manager_id in {ADMIN_ID, OWNER_ID}:
+            for manager_id in manager_ids:
                 try:
                     await bot.set_my_commands(
                         [BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
