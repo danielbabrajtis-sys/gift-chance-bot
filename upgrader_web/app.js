@@ -49,7 +49,7 @@ function hydrateCollectionCovers(){
     const url=safeUrl(d.image||(d.models||[]).find(m=>m.image)?.image);
     if(!url)return;
     const fallback=card.querySelector(".art-fallback");
-    const img=document.createElement("img");img.className="gift-art-img";img.alt="";img.loading="lazy";img.src=url;
+    const img=document.createElement("img");img.className="gift-art-img";img.alt="";img.loading="lazy";img.onerror=()=>{img.remove();if(fallback)fallback.style.display="grid"};img.src=url;
     if(fallback){card.insertBefore(img,fallback);fallback.style.display="none"}else card.prepend(img);
    }).catch(()=>{});
   });
@@ -146,6 +146,7 @@ function animateWheel(chance,won){
  const center=won?c*180: c*360+(360-c*360)/2;
  const stop=(360-center+360)%360;
  wheel.style.setProperty("--chance",String(c*100));
+ wheel.style.setProperty("--green-angle",(c*360)+"deg");
  wheel.style.transition="none";wheel.style.transform="rotate(0deg)";
  void wheel.offsetWidth;
  wheel.style.transition="transform 5.2s cubic-bezier(.08,.72,.08,1)";
