@@ -102,7 +102,7 @@ function upgradePage(){
    selectedCard("ЖЕЛАЕМЫЙ ПОДАРОК",target?Object.assign({},target,{value:target.valueStars||target.value}):null,"Выбрать цель","target")+
   '</div>'+
   '<div class="multiplier-heading"><span>БЫСТРЫЙ ВЫБОР ЦЕЛИ</span><small>от цены ставки</small></div>'+multiplierButtons()+
-  (busy?'<div class="roulette-stage" id="rouletteStage"><div class="roulette-pointer"></div><div class="roulette-wheel" id="rouletteWheel" style="--chance:'+Number(spinResult&&spinResult.chance||chance)+'"><div class="wheel-center"><b>★</b><small>'+pct(spinResult&&spinResult.chance||chance)+'%</small></div></div><div class="roulette-caption">ПРОВЕРЯЕМ РЕЗУЛЬТАТ</div></div>':
+  (busy?'<div class="roulette-stage" id="rouletteStage"><div class="roulette-labels"><span class="lose-label">ПРОИГРЫШ</span><span class="win-label">ПОБЕДА</span></div><div class="roulette-disc" id="rouletteDisc" style="--chance:'+Number(spinResult&&spinResult.chance||chance)+'"><div class="roulette-needle" id="rouletteNeedle"><i></i></div><div class="roulette-hub">★</div></div><div class="roulette-caption">СТРЕЛКА ОСТАНОВИТСЯ НА РЕЗУЛЬТАТЕ</div></div>':
   '<div class="chance-panel"><div class="chance-top"><span>ШАНС УСПЕХА</span><b>'+pct(chance)+'%</b></div><div class="chance-track"><i style="width:'+chance+'%"></i></div><div class="chance-foot"><span>● Выигрыш</span><span>● Проигрыш</span></div></div>')+
   '<button class="upgrade-button" data-action="upgrade" '+(busy||!selectedTarget||(mode==="gift"&&!selectedSource)||chance<=0?"disabled":"")+'>'+(busy?"РУЛЕТКА ВРАЩАЕТСЯ…":"УЛУЧШИТЬ  ↗")+'</button>'+
   '<p class="fair-note">Шанс и результат рассчитываются сервером. Рыночные цены обновляются из каталога NFT.</p>'+
@@ -141,17 +141,23 @@ async function openCollection(slug){
 }
 function showModal(title,message){$("#modalRoot").innerHTML='<div class="sheet-backdrop"><section class="result-sheet"><div class="result-symbol">✦</div><h2>'+esc(title)+'</h2><p>'+esc(message)+'</p><button class="upgrade-button" data-action="close-picker">ПОНЯТНО</button></section></div>'}
 function animateWheel(chance,won){
- const wheel=$("#rouletteWheel");if(!wheel)return Promise.resolve();
+ const disc=$("#rouletteDisc"),needle=$("#rouletteNeedle");
+ if(!disc||!needle)return Promise.resolve();
  const c=Math.max(.005,Math.min(.95,Number(chance||0)/100));
- const center=won?c*180: c*360+(360-c*360)/2;
- const stop=(360-center+360)%360;
- wheel.style.setProperty("--chance",String(c*100));
- wheel.style.setProperty("--green-angle",(c*360)+"deg");
- wheel.style.transition="none";wheel.style.transform="rotate(0deg)";
- void wheel.offsetWidth;
- wheel.style.transition="transform 5.2s cubic-bezier(.08,.72,.08,1)";
- wheel.style.transform="rotate("+(360*9+stop)+"deg)";
- return new Promise(resolve=>setTimeout(resolve,5350));
+ const span=c*360, start=180-span/2, end=180+span/2;
+ disc.style.setProperty("--green-start",start+"deg");
+ disc.style.setProperty("--green-end",end+"deg");
+ disc.style.setProperty("--green-size",span+"deg");
+ const margin=Math.max(.8,Math.min(3,span*.04));
+ const finalAngle=won
+  ? start+margin+Math.random()*Math.max(1,span-margin*2)
+  : (end+margin+Math.random()*Math.max(1,360-span-margin*2))%360;
+ needle.style.transition="none";
+ needle.style.transform="translate(-50%,-50%) rotate(0deg)";
+ void needle.offsetWidth;
+ needle.style.transition="transform 5.4s cubic-bezier(.08,.72,.08,1)";
+ needle.style.transform="translate(-50%,-50%) rotate("+(360*9+finalAngle)+"deg)";
+ return new Promise(resolve=>setTimeout(resolve,5550));
 }
 async function runUpgrade(){
  if(busy)return;
