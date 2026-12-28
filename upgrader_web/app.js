@@ -126,7 +126,7 @@ async function runUpgrade(){
  try{
   const r=await fetch("/api/upgrader/upgrade",{method:"POST",headers:apiHeaders(),body:JSON.stringify(payload)}),d=await r.json();
   if(!r.ok)throw new Error(d.error||"Не удалось выполнить апгрейд.");
-  spinResult=d;render();await animateWheel(Number(d.chance||0)*100,!!d.won);
+  spinResult={...d,chance:Number(d.chance||0)*100};render();await animateWheel(Number(d.chance||0)*100,!!d.won);
   await loadState();
   showModal(d.won?"АПГРЕЙД УДАЛСЯ":"НЕ ПОВЕЗЛО",d.result||(d.won?"Подарок добавлен в инвентарь.":"Ставка не сыграла."));
  }catch(e){toast(e.message||"Ошибка апгрейда.")}
