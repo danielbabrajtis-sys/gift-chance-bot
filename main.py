@@ -5529,6 +5529,44 @@ async def upgrader_catalog_detail_api(request):
                 data = await response.json(content_type=None)
         if not isinstance(data, dict):
             return web.json_response({"error": "Некорректный ответ каталога."}, status=502)
+        rates = data.get("rates") if isinstance(data.get("rates"), dict) else {}
+        star_rub = rates.get("star_rub")
+        def to_market_stars(offers, floor):
+            values = []
+            for offer in offers if isinstance(offers, list) else []:
+                if not isinstance(offer, dict):
+                    continue
+                rub = offer.get("rub")
+                if isinstance(rub, (int, float)) and rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
+                    values.append(float(rub) / float(star_rub))
+                elif str(offer.get("currency", "")).upper() == "STARS" and isinstance(offer.get("price"), (int, float)) and offer.get("price") > 0:
+                    values.append(float(offer["price"]))
+            if not values and isinstance(floor, dict):
+                rub = floor.get("rub")
+                if isinstance(rub, (int, float)) and rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
+                    values.append(float(rub) / float(star_rub))
+                elif str(floor.get("currency", "")).upper() == "STARS" and isinstance(floor.get("price"), (int, float)):
+                    values.append(float(floor["price"]))
+            return max(1, int(round(min(values)))) if values else 0
+        gift = data.get("gift") if isinstance(data.get("gift"), dict) else {}
+        collection_floor = data.get("floor") if isinstance(data.get("floor"), dict) else {}
+        collection_value = to_market_stars(data.get("offers"), collection_floor)
+        collection_key = "market_" + str(gift.get("slug") or slug)
+        if collection_value > 0:
+            UPGRADER_GIFTS[collection_key] = ("✨", str(gift.get("name") or slug), collection_value, 0.0)
+        for model in data.get("models", []) if isinstance(data.get("models"), list) else []:
+            if not isinstance(model, dict):
+                continue
+            model_floor = model.get("floor") if isinstance(model.get("floor"), dict) else {}
+            model_value = to_market_stars(model.get("offers"), model_floor)
+            model_slug = str(model.get("slug") or "")
+            if model_slug and model_value > 0:
+                model_key = collection_key + "_" + model_slug
+                model["key"] = model_key
+                model["valueStars"] = model_value
+                UPGRADER_GIFTS[model_key] = ("✨", str(gift.get("name") or slug) + " · " + str(model.get("name") or model_slug), model_value, 0.0)
+        data["key"] = collection_key if collection_value > 0 else None
+        data["valueStars"] = collection_value
         return web.json_response(data, headers={"Cache-Control": "public, max-age=120"})
     except Exception:
         logger.exception("Не удалось загрузить NFT-коллекцию %s", slug)
