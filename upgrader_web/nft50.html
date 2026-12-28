@@ -44,7 +44,9 @@ $("spin").onclick=async()=>{
  try{
   const response=await fetch("/api/nft50/spin",{method:"POST",headers:{"Content-Type":"application/json","X-Telegram-Init-Data":tg?.initData||""},body:JSON.stringify({target})});
   const data=await response.json();if(!response.ok)throw new Error(data.error||"Не удалось запустить рулетку.");
-  rotation+=1800+(Math.floor(Math.random()*4)*90)+(data.won?0:180);
+  const desiredMod=data.won?270:90;
+  const delta=((desiredMod-(rotation%360)+360)%360)+1800;
+  rotation+=delta;
   $("wheel").style.transform="rotate("+rotation+"deg)";
   await new Promise(resolve=>setTimeout(resolve,3300));
   $("result").textContent=data.won?"🎉 NFT ВЫПАЛА!":"😔 NFT НЕ ВЫПАЛА";
