@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#10090e">
+<title>NFT Roulette 50/50</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#10090e;--panel:#1b111a;--muted:#a99aa8;--gold:#e9bd67;--green:#29c879;--red:#e65365}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0%,#422033 0,#10090e 58%);color:#fff;font-family:Arial,sans-serif;min-height:100vh}
+main{max-width:480px;margin:auto;padding:22px 18px 34px}.brand{text-align:center;color:var(--gold);font-size:12px;letter-spacing:4px;font-weight:800}.title{text-align:center;font-size:28px;font-weight:900;margin:10px 0 4px}.sub{text-align:center;color:var(--muted);font-size:13px;margin:0 0 22px}
+.panel{background:linear-gradient(145deg,#241725,#171019);border:1px solid #55364a;border-radius:20px;padding:18px;box-shadow:0 16px 45px #0007}
+label{display:block;color:#cbbcc9;font-size:12px;font-weight:700;letter-spacing:1px;margin-bottom:8px}input{width:100%;border:1px solid #65465a;border-radius:12px;background:#100b12;color:white;padding:15px;font-size:16px;outline:none}input:focus{border-color:var(--gold)}
+.odds{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}.odd{border-radius:13px;padding:13px;text-align:center;font-weight:800}.odd b{display:block;font-size:26px;margin-bottom:4px}.win{background:#123d2c;color:#62e8a4;border:1px solid #23784e}.lose{background:#401b27;color:#ff8794;border:1px solid #843344}
+.wheel-wrap{position:relative;width:min(78vw,300px);height:min(78vw,300px);margin:22px auto 18px}.wheel{width:100%;height:100%;border-radius:50%;border:9px solid #d6aa59;background:conic-gradient(var(--green) 0deg 180deg,var(--red) 180deg 360deg);box-shadow:0 0 0 5px #4a2d37,0 12px 35px #0009;position:relative;transition:transform 3.2s cubic-bezier(.12,.75,.12,1);overflow:hidden}.wheel:after{content:"";position:absolute;left:50%;top:50%;width:70px;height:70px;transform:translate(-50%,-50%);border-radius:50%;background:#170f18;border:5px solid #e8c273;box-shadow:0 0 18px #0009}.half{position:absolute;font-weight:900;font-size:18px;text-shadow:0 2px 4px #0008;top:24%;left:50%;transform:translateX(-50%)}.half.bottom{top:auto;bottom:24%}.pointer{position:absolute;z-index:3;top:-9px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:15px solid transparent;border-right:15px solid transparent;border-top:32px solid #fff;filter:drop-shadow(0 3px 4px #000)}
+button{width:100%;border:0;border-radius:13px;padding:16px;font-size:16px;font-weight:900;color:#21140d;background:linear-gradient(100deg,#f6d78e,#d99b42);cursor:pointer}button:disabled{opacity:.55;cursor:default}
+.result{min-height:30px;text-align:center;font-weight:900;font-size:20px;margin-top:16px}.hint{text-align:center;color:var(--muted);font-size:11px;line-height:1.5;margin:14px 8px 0}.tag{text-align:center;color:var(--gold);font-size:11px;letter-spacing:2px;margin-top:12px}
+</style>
+</head>
+<body><main>
+<div class="brand">ABUM • SPECIAL ADMIN TOOL</div>
+<div class="title">NFT ROULETTE</div>
+<p class="sub">Отдельная рулетка с равными шансами</p>
+<section class="panel">
+<label for="target">ИГРОК, ДЛЯ КОТОРОГО КРУТИМ</label>
+<input id="target" maxlength="64" placeholder="@username или Telegram ID" autocomplete="off">
+<div class="odds"><div class="odd win"><b>50%</b>NFT</div><div class="odd lose"><b>50%</b>НИЧЕГО</div></div>
+<div class="wheel-wrap"><div class="pointer"></div><div class="wheel" id="wheel"><div class="half">NFT</div><div class="half bottom">НИЧЕГО</div></div></div>
+<button id="spin">🎰 КРУТИТЬ РУЛЕТКУ</button>
+<div class="result" id="result"></div>
+<div class="tag">50% NFT · 50% NOTHING</div>
+</section>
+<p class="hint">Результат определяется сервером с вероятностью 50/50. Эта рулетка не списывает билеты и не меняет основную рулетку.</p>
+</main>
+<script>
+const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();
+const $=id=>document.getElementById(id);let busy=false,rotation=0;
+$("spin").onclick=async()=>{
+ if(busy)return;
+ const target=$("target").value.trim();
+ if(!target){$("result").textContent="Сначала укажи игрока.";return}
+ busy=true;$("spin").disabled=true;$("result").textContent="Рулетка вращается…";
+ try{
+  const response=await fetch("/api/nft50/spin",{method:"POST",headers:{"Content-Type":"application/json","X-Telegram-Init-Data":tg?.initData||""},body:JSON.stringify({target})});
+  const data=await response.json();if(!response.ok)throw new Error(data.error||"Не удалось запустить рулетку.");
+  const desiredMod=data.won?270:90;
+  const delta=((desiredMod-(rotation%360)+360)%360)+1800;
+  rotation+=delta;
+  $("wheel").style.transform="rotate("+rotation+"deg)";
+  await new Promise(resolve=>setTimeout(resolve,3300));
+  $("result").textContent=data.won?"🎉 NFT ВЫПАЛА!":"😔 NFT НЕ ВЫПАЛА";
+  $("result").style.color=data.won?"#62e8a4":"#ff8794";
+  $("target").value=data.target||target;
+ }catch(e){$("result").textContent=e.message;$("result").style.color="#ff8794"}
+ finally{busy=false;$("spin").disabled=false}
+};
+</script></body></html>
