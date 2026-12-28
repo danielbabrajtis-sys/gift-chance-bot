@@ -1,7 +1,7 @@
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-let page="upgrade", profileTab="overview", state=null, marketCatalog=[], marketModels=[], marketDetails={}, marketDetailPromises={}, selectedSource="", selectedTarget="", mode="gift", busy=false, picker=null, pickerQuery="", marketDetail=null, detailLoading=false, spinResult=null;
+let page="upgrade", profileTab="overview", state=null, marketCatalog=[], marketModels=[], marketDetails={}, marketDetailPromises={}, selectedSource="", selectedTarget="", mode="gift", stakeStarsAmount=100, busy=false, picker=null, pickerQuery="", marketDetail=null, detailLoading=false, spinResult=null;
 const fmt=n=>Number(n||0).toLocaleString("ru-RU");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const safeUrl=s=>{try{const u=new URL(String(s||""),location.href);return ["https:","http:"].includes(u.protocol)?u.href:""}catch(_){return ""}};
@@ -96,7 +96,7 @@ function upgradePage(){
   '<div class="mode-switch"><button data-mode="gift" class="'+(mode==="gift"?"active":"")+'">🎁 Подарок</button><button data-mode="stars" class="'+(mode==="stars"?"active":"")+'">★ Звёзды</button></div>'+
   '<div class="pick-grid">'+
    (mode==="gift"?selectedCard("ТВОЯ СТАВКА",source?Object.assign({},source,{value:source.value||giftValue(source.key),image:giftImage(source.key)}):null,"Выбрать подарок","source"):
-    '<div class="pick-card stars-card"><small>ТВОЯ СТАВКА</small><div class="stars-input-wrap"><span>★</span><input id="stakeStars" type="number" min="1" max="1000000" value="100" inputmode="numeric"></div><b>Игровые звёзды</b><span>Баланс: ★ '+fmt(balance())+'</span></div>')+
+    '<div class="pick-card stars-card"><small>ТВОЯ СТАВКА</small><div class="stars-input-wrap"><span>★</span><input id="stakeStars" type="number" min="1" max="1000000" value="'+fmt(stakeStarsAmount)+'" inputmode="numeric"></div><b>Игровые звёзды</b><span>Баланс: ★ '+fmt(balance())+'</span></div>')+
    '<div class="pick-arrow"><span>➜</span></div>'+
    selectedCard("ЖЕЛАЕМЫЙ ПОДАРОК",target?Object.assign({},target,{value:target.valueStars||target.value}):null,"Выбрать цель","target")+
   '</div>'+
@@ -105,8 +105,7 @@ function upgradePage(){
   '<div class="chance-panel"><div class="chance-top"><span>ШАНС УСПЕХА</span><b>'+pct(chance)+'%</b></div><div class="chance-track"><i style="width:'+chance+'%"></i></div><div class="chance-foot"><span>● Выигрыш</span><span>● Проигрыш</span></div></div>')+
   '<button class="upgrade-button" data-action="upgrade" '+(busy||!selectedTarget||(mode==="gift"&&!selectedSource)||chance<=0?"disabled":"")+'>'+(busy?"РУЛЕТКА ВРАЩАЕТСЯ…":"УЛУЧШИТЬ  ↗")+'</button>'+
   '<p class="fair-note">Шанс и результат рассчитываются сервером. Рыночные цены обновляются из каталога NFT.</p>'+
- '</section>'+
- '<section class="below-market"><div class="below-title"><b>РЫНОЧНЫЕ ПОДАРКИ</b><button data-open-picker="target">Весь каталог →</button></div><div class="market-shortcuts">'+marketCatalog.slice(0,6).map(g=>'<button data-market-target="'+esc(g.key)+'">'+art(g,"shortcut-img")+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.valueStars)+'</small></button>').join("")+'</div></section>';
+ '</section>';
 }
 function profilePage(){
  if(!state)return '<section class="empty-state"><h2>Профиль недоступен</h2><p>Открой мини-приложение через Telegram.</p></section>';
@@ -199,7 +198,7 @@ document.addEventListener("click",async e=>{
 function navTo(n){nav(n)}
 document.addEventListener("input",e=>{
  if(e.target.id==="catalogSearch"){pickerQuery=e.target.value;const q=pickerQuery.toLowerCase();const filtered=marketCatalog.filter(g=>String(g.name||"").toLowerCase().includes(q));const grid=$(".picker-sheet .catalog-grid");if(grid){grid.innerHTML=filtered.map(g=>'<button class="catalog-item" data-collection="'+esc(g.slug)+'">'+art(g)+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.valueStars)+' · '+fmt(g.modelsCount||0)+' моделей</small><em>'+esc(g.market||"MARKET")+'</em></button>').join("");hydrateCollectionCovers();}}
- if(e.target.id==="stakeStars"){const ch=chanceForSelection(),strong=$(".chance-top b"),bar=$(".chance-track i");if(strong)strong.textContent=pct(ch)+"%";if(bar)bar.style.width=ch+"%";}
+ if(e.target.id==="stakeStars"){stakeStarsAmount=Number(e.target.value||0);const ch=chanceForSelection(),strong=$(".chance-top b"),bar=$(".chance-track i");if(strong)strong.textContent=pct(ch)+"%";if(bar)bar.style.width=ch+"%";}
 });
 $("#view").addEventListener("click",e=>{const collection=e.target.closest("[data-collection]");if(collection)openCollection(collection.dataset.collection)});
 $("#profileButton").addEventListener("click",()=>nav("profile"));
