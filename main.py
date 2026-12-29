@@ -2572,7 +2572,7 @@ async def moderate_channel_join_request(event: ChatJoinRequest):
         f"🆔 ID: <code>{user.id}</code>",
         f"🖼️ Фото профиля: {'есть' if has_photo else ('нет' if has_photo is False else 'не удалось проверить')}",
         f"⭐ Premium: {'есть' if user.is_premium else 'нет'}",
-        f"📊 Уровень подозрительности: <b>{score}/100</b>",
+        f"📊 Баллы подозрительных признаков: <b>{score}</b>",
         "Причины: " + (escape(", ".join(reasons)) if reasons else "неизвестны"),
         "",
         "Выбери, что сделать с заявкой:",
