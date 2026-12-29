@@ -14,7 +14,8 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, ChatMemberUpdated, FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+from aiogram.types import Message, ChatMemberUpdated, ChatJoinRequest, FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+from types import SimpleNamespace
 from aiogram.enums import ChatMemberStatus, ParseMode
 from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest
 from aiogram.types import WebAppInfo
@@ -147,9 +148,13 @@ def init_db():
             CREATE TABLE IF NOT EXISTS referrals (
                 referred_id INTEGER PRIMARY KEY,
                 inviter_id INTEGER NOT NULL,
-                joined_at TEXT DEFAULT CURRENT_TIMESTAMP
+                joined_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                is_member INTEGER NOT NULL DEFAULT 1
             )
         """)
+        referral_columns = {row[1] for row in db.execute("PRAGMA table_info(referrals)").fetchall()}
+        if "is_member" not in referral_columns:
+            db.execute("ALTER TABLE referrals ADD COLUMN is_member INTEGER NOT NULL DEFAULT 1")
         db.execute("""
             CREATE TABLE IF NOT EXISTS weekly_invite_adjustments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -294,6 +299,19 @@ def init_db():
             )
         # Таблицы нового обновления. Старые данные и таблицы не удаляются.
         db.executescript("""
+            CREATE TABLE IF NOT EXISTS pending_channel_join_requests (
+                user_id INTEGER PRIMARY KEY,
+                inviter_id INTEGER,
+                invite_link TEXT,
+                username TEXT,
+                first_name TEXT,
+                last_name TEXT,
+                is_premium INTEGER NOT NULL DEFAULT 0,
+                risk_score INTEGER NOT NULL DEFAULT 0,
+                risk_reasons TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
             CREATE TABLE IF NOT EXISTS known_group_chats (
                 chat_id INTEGER PRIMARY KEY,
                 title TEXT,
@@ -2429,60 +2447,234 @@ def update_mystery_quest_progress(db, user_id, quest_key, increment=1):
     return False
 
 
+def inviter_for_link(invite_link):
+    if not invite_link:
+        return None
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT inviter_id FROM invite_link_history WHERE link=? "
+            "UNION ALL SELECT inviter_id FROM invite_links WHERE link=? LIMIT 1",
+            (invite_link, invite_link),
+        ).fetchone()
+    return row[0] if row else None
+
+
+async def score_channel_join_request(user):
+    """Проверяет только признаки, доступные Bot API; баллы не доказывают, что аккаунт фейковый."""
+    if user.is_bot:
+        return 100, ["Telegram пометил аккаунт как бота"], False
+    score = 0
+    reasons = []
+    username = user.username or ""
+    if not username:
+        score += 2
+        reasons.append("нет username")
+    else:
+        digits = sum(ch.isdigit() for ch in username)
+        if re.fullmatch(r"[A-Za-z]{1,3}[0-9]{5,}", username):
+            score += 3
+            reasons.append("username похож на случайный набор с цифрами")
+        elif digits >= 4 and digits / max(1, len(username)) >= 0.4:
+            score += 2
+            reasons.append("много цифр в username")
+    has_photo = None
+    try:
+        photos = await bot.get_user_profile_photos(user_id=user.id, limit=1)
+        has_photo = photos.total_count > 0
+        if not has_photo:
+            score += 2
+            reasons.append("нет фотографии профиля")
+    except Exception:
+        logger.info("Не удалось проверить фото профиля заявки %s", user.id)
+    if not (user.first_name or "").strip():
+        score += 1
+        reasons.append("пустое имя")
+    return score, reasons, has_photo
+
+
+async def process_approved_referral(user_id, username, inviter_id):
+    if not referrals_enabled() or not inviter_id:
+        return
+    if inviter_id == user_id:
+        security_event(inviter_id, "self_referral_link", 25,
+                       f"попытка засчитать собственную ссылку; user={user_id}")
+        return
+    joined = SimpleNamespace(id=user_id, username=username)
+    with connect_db() as db:
+        cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
+        recent = db.execute(
+            "SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
+            (inviter_id, cutoff),
+        ).fetchone()[0]
+        total = credit_referral(db, user_id, inviter_id)
+        if total is not None:
+            update_mystery_quest_progress(db, inviter_id, "invite_3", 1)
+    if total is None:
+        logger.info("Повторное приглашение: invited=%s inviter=%s", user_id, inviter_id)
+        return
+    await finish_referral_reward(joined, inviter_id, total, recent)
+    await send_group_invite_notice(inviter_id, joined)
+
+
+async def approve_channel_request(user_id, inviter_id=None, username=None):
+    await bot.approve_chat_join_request(chat_id=CHANNEL_ID, user_id=user_id)
+    with connect_db() as db:
+        db.execute(
+            "UPDATE pending_channel_join_requests SET status='approved' WHERE user_id=?",
+            (user_id,),
+        )
+    await process_approved_referral(user_id, username, inviter_id)
+
+
+@router.chat_join_request()
+async def moderate_channel_join_request(event: ChatJoinRequest):
+    if not is_target_channel(event.chat):
+        return
+    user = event.from_user
+    invite_url = event.invite_link.invite_link if event.invite_link else None
+    inviter_id = inviter_for_link(invite_url)
+    score, reasons, has_photo = await score_channel_join_request(user)
+
+    if user.is_bot:
+        try:
+            await bot.decline_chat_join_request(chat_id=event.chat.id, user_id=user.id)
+            logger.info("Заявка Telegram-бота отклонена: %s", user.id)
+        except Exception:
+            logger.exception("Не удалось отклонить заявку бота %s", user.id)
+        return
+
+    with connect_db() as db:
+        db.execute(
+            "INSERT INTO pending_channel_join_requests "
+            "(user_id,inviter_id,invite_link,username,first_name,last_name,is_premium,risk_score,risk_reasons,status,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,'pending',CURRENT_TIMESTAMP) "
+            "ON CONFLICT(user_id) DO UPDATE SET inviter_id=excluded.inviter_id,invite_link=excluded.invite_link,"
+            "username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,"
+            "is_premium=excluded.is_premium,risk_score=excluded.risk_score,risk_reasons=excluded.risk_reasons,"
+            "status='pending',created_at=CURRENT_TIMESTAMP",
+            (user.id, inviter_id, invite_url, user.username, user.first_name, user.last_name,
+             int(bool(user.is_premium)), score, "; ".join(reasons)),
+        )
+
+    # A clear profile is accepted automatically. Several weak signals send it to a human.
+    if score < 4:
+        try:
+            await approve_channel_request(user.id, inviter_id, user.username)
+            logger.info("Обычная заявка автоматически принята: user=%s score=%s", user.id, score)
+        except Exception:
+            logger.exception("Не удалось автоматически принять заявку %s", user.id)
+        return
+
+    details = [
+        "⚠️ <b>Подозрительная заявка в канал</b>",
+        f"👤 Имя: {escape(user.first_name or '—')}",
+        f"🔗 Username: {('@' + escape(user.username)) if user.username else 'нет'}",
+        f"🆔 ID: <code>{user.id}</code>",
+        f"🖼️ Фото профиля: {'есть' if has_photo else ('нет' if has_photo is False else 'не удалось проверить')}",
+        f"⭐ Premium: {'есть' if user.is_premium else 'нет'}",
+        f"📊 Уровень подозрительности: <b>{score}/100</b>",
+        "Причины: " + (escape(", ".join(reasons)) if reasons else "неизвестны"),
+        "",
+        "Выбери, что сделать с заявкой:",
+    ]
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✅ Принять", callback_data=f"joinreq:approve:{user.id}"),
+        InlineKeyboardButton(text="❌ Отклонить", callback_data=f"joinreq:reject:{user.id}"),
+    ]])
+    sent = False
+    for admin_id in {OWNER_ID, ADMIN_ID}:
+        try:
+            await bot.send_message(admin_id, "\n".join(details), parse_mode=ParseMode.HTML, reply_markup=keyboard)
+            sent = True
+        except Exception:
+            logger.info("Не удалось отправить заявку на модерацию администратору %s", admin_id)
+    if not sent:
+        logger.warning("Подозрительная заявка %s сохранена, но уведомление администратору не доставлено", user.id)
+
+
+@router.callback_query(lambda q: q.data and q.data.startswith("joinreq:"))
+async def review_channel_join_request(query: CallbackQuery):
+    if not query.from_user or not is_admin(query.from_user.id):
+        await query.answer("⛔ Нет доступа.", show_alert=True)
+        return
+    try:
+        _, action, raw_user_id = query.data.split(":")
+        user_id = int(raw_user_id)
+    except (ValueError, AttributeError):
+        await query.answer("Некорректная заявка.")
+        return
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT inviter_id,username,status FROM pending_channel_join_requests WHERE user_id=?",
+            (user_id,),
+        ).fetchone()
+    if not row or row[2] != "pending":
+        await query.answer("Заявка уже обработана или не найдена.", show_alert=True)
+        return
+    inviter_id, username, _status = row
+    try:
+        if action == "approve":
+            await approve_channel_request(user_id, inviter_id, username)
+            result = "✅ Заявка принята."
+        elif action == "reject":
+            await bot.decline_chat_join_request(chat_id=CHANNEL_ID, user_id=user_id)
+            with connect_db() as db:
+                db.execute(
+                    "UPDATE pending_channel_join_requests SET status='rejected' WHERE user_id=?",
+                    (user_id,),
+                )
+            result = "❌ Заявка отклонена."
+        else:
+            await query.answer("Неизвестное действие.")
+            return
+        if query.message:
+            await query.message.edit_text(result + f"\nID: <code>{user_id}</code>", parse_mode=ParseMode.HTML)
+        await query.answer("Готово")
+    except Exception:
+        logger.exception("Ошибка обработки join request %s", user_id)
+        await query.answer("Не удалось обработать заявку. Проверь права бота в канале.", show_alert=True)
+
+
 @router.chat_member()
 async def track_referral(event: ChatMemberUpdated):
-    """Единая точка обработки вступлений: Telegram передаёт chat_member только одному обработчику."""
-    if not referrals_enabled():
-        return
-    if is_active_member(event.old_chat_member) or not is_active_member(event.new_chat_member):
+    """Отмечает выходы/возвраты и сохраняет реферальную связь без повторной выдачи билета."""
+    if not is_target_channel(event.chat):
         return
     joined = event.new_chat_member.user
-    if joined.is_bot:
-        return
-    logger.info(
-        "Chat member update: chat_id=%s type=%s user_id=%s old=%s new=%s invite=%s",
-        event.chat.id, event.chat.type, joined.id,
-        event.old_chat_member.status, event.new_chat_member.status,
-        event.invite_link.invite_link if event.invite_link else None,
-    )
-    if is_target_channel(event.chat):
-        if not event.invite_link:
-            logger.warning(
-                "Участник %s вступил в канал без invite_link; реферал не засчитан. "
-                "Проверь, что бот администратор канала и получает chat_member updates.",
-                joined.id,
-            )
-            return
+    was_member = is_active_member(event.old_chat_member)
+    is_member = is_active_member(event.new_chat_member)
+
+    if was_member and not is_member:
         with connect_db() as db:
-            row = db.execute(
-                "SELECT inviter_id FROM invite_link_history WHERE link=? "
-                "UNION ALL SELECT inviter_id FROM invite_links WHERE link=? LIMIT 1",
-                (event.invite_link.invite_link, event.invite_link.invite_link),
-            ).fetchone()
-        if not row:
-            logger.warning("Новая ссылка канала не найдена в БД: %s", event.invite_link.invite_link)
-            return
-        inviter_id = row[0]
-        if inviter_id == joined.id:
-            security_event(inviter_id, "self_referral_link", 25,
-                           f"попытка засчитать собственную ссылку; user={joined.id}")
-            return
-        with connect_db() as db:
-            cutoff = utc_timestamp_string(datetime.now(timezone.utc) - timedelta(minutes=10))
-            recent = db.execute("SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
-                                (inviter_id, cutoff)).fetchone()[0]
-            total = credit_referral(db, joined.id, inviter_id)
-            if total is not None:
-                update_mystery_quest_progress(db, inviter_id, "invite_3", 1)
-        if total is None:
-            logger.info("Повторное приглашение: invited=%s inviter=%s", joined.id, inviter_id)
-            return
-        await finish_referral_reward(joined, inviter_id, total, recent)
-        await send_group_invite_notice(inviter_id, joined)
+            db.execute("UPDATE referrals SET is_member=0 WHERE referred_id=?", (joined.id,))
+        logger.info("Реферал покинул канал: user=%s", joined.id)
         return
-    # Приглашения в группы не являются рефералами: билеты выдаются только
-    # за вступление нового пользователя в основной Telegram-канал.
-    return
+
+    if not is_member:
+        return
+
+    with connect_db() as db:
+        db.execute("UPDATE referrals SET is_member=1 WHERE referred_id=?", (joined.id,))
+        existing = db.execute(
+            "SELECT inviter_id FROM referrals WHERE referred_id=?",
+            (joined.id,),
+        ).fetchone()
+        pending = db.execute(
+            "SELECT inviter_id FROM pending_channel_join_requests WHERE user_id=?",
+            (joined.id,),
+        ).fetchone()
+    if existing:
+        return
+    if not referrals_enabled() or joined.is_bot:
+        return
+
+    invite_url = event.invite_link.invite_link if event.invite_link else None
+    inviter_id = inviter_for_link(invite_url) if invite_url else None
+    if not inviter_id and pending:
+        inviter_id = pending[0]
+    if inviter_id:
+        await process_approved_referral(joined.id, joined.username, inviter_id)
+
 
 
 async def finish_referral_reward(joined_user, inviter_id, total, recent):
@@ -2844,7 +3036,7 @@ def weekly_invite_leaders(start_at, limit=10):
             "LEFT JOIN (SELECT inviter_id, SUM(amount) AS amount "
             "FROM weekly_invite_adjustments WHERE period_start=? GROUP BY inviter_id) a "
             "ON a.inviter_id=r.inviter_id "
-            "WHERE r.joined_at >= ? GROUP BY r.inviter_id "
+            "WHERE r.joined_at >= ? AND r.is_member=1 GROUP BY r.inviter_id "
             "HAVING MAX(0, COUNT(*) - COALESCE(MAX(a.amount), 0)) > 0 "
             "ORDER BY invited DESC, MIN(r.joined_at) ASC LIMIT ?",
             (start_at, start_at, limit),
@@ -2906,7 +3098,7 @@ async def remove_invites_command(message: Message):
     period_start = period["weekly_invites_start"]
     with connect_db() as db:
         current = db.execute(
-            "SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=?",
+            "SELECT COUNT(*) FROM referrals WHERE inviter_id=? AND joined_at>=? AND is_member=1",
             (target_id, period_start),
         ).fetchone()[0]
         already = db.execute(
@@ -2987,10 +3179,47 @@ async def weekly_invites_start_command(message: Message):
         logger.exception("Не удалось объявить старт еженедельного рейтинга")
 
 
+async def refresh_weekly_referral_membership(start_at):
+    """Финально перепроверяет подписку каждого реферала перед определением победителей."""
+    with connect_db() as db:
+        rows = db.execute(
+            "SELECT referred_id FROM referrals WHERE joined_at>=?",
+            (start_at,),
+        ).fetchall()
+    checked = 0
+    for (user_id,) in rows:
+        try:
+            member = await bot.get_chat_member(chat_id=CHANNEL_ID, user_id=user_id)
+            with connect_db() as db:
+                db.execute(
+                    "UPDATE referrals SET is_member=? WHERE referred_id=?",
+                    (int(is_active_member(member)), user_id),
+                )
+            checked += 1
+        except TelegramRetryAfter as exc:
+            await asyncio.sleep(float(exc.retry_after) + 1)
+            try:
+                member = await bot.get_chat_member(chat_id=CHANNEL_ID, user_id=user_id)
+                with connect_db() as db:
+                    db.execute(
+                        "UPDATE referrals SET is_member=? WHERE referred_id=?",
+                        (int(is_active_member(member)), user_id),
+                    )
+                checked += 1
+            except Exception:
+                logger.exception("Не удалось повторно проверить подписку реферала %s", user_id)
+        except Exception:
+            # При временной ошибке не исключаем человека автоматически; сохраняем последний известный статус.
+            logger.exception("Не удалось проверить подписку реферала %s", user_id)
+        await asyncio.sleep(0.05)
+    logger.info("Финальная проверка подписок еженедельного рейтинга: %s из %s", checked, len(rows))
+
+
 async def finish_weekly_invites():
     period = weekly_invite_period()
     if period.get("weekly_invites_status") != "active":
         return False
+    await refresh_weekly_referral_membership(period.get("weekly_invites_start", ""))
     leaders = weekly_invite_leaders(period.get("weekly_invites_start", ""), 5)
     with connect_db() as db:
         # Mark finished before sending messages, preventing duplicate rewards after restart.
