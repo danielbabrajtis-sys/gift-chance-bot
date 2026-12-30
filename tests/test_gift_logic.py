@@ -408,6 +408,21 @@ class GiftLogicTests(unittest.TestCase):
         self.assertAlmostEqual(main.upgrader_chance_for_values(100, 150), 0.64)
         self.assertEqual(main.upgrader_chance_for_values(1, 1), 0.0)
 
+    def test_upgrader_nft_targets_require_at_least_one_percent_chance(self):
+        self.assertGreaterEqual(main.upgrader_chance_for_values(100, 9600), 0.01)
+        self.assertLess(main.upgrader_chance_for_values(100, 9601), 0.01)
+        original = main.UPGRADER_GIFTS
+        try:
+            main.UPGRADER_GIFTS = {
+                "gift": ("🎁", "Gift", 100, 0),
+                "nft_allowed": ("💎", "NFT allowed", 9600, 0),
+                "nft_too_rare": ("💎", "NFT too rare", 9601, 0),
+            }
+            self.assertTrue(main.upgrader_target_allowed("gift", "nft_allowed"))
+            self.assertFalse(main.upgrader_target_allowed("gift", "nft_too_rare"))
+        finally:
+            main.UPGRADER_GIFTS = original
+
     def test_upgrader_wheel_angle_matches_server_outcome(self):
         for chance in (0.00001, 0.2, 0.5, 0.95):
             half_win = chance * 180
