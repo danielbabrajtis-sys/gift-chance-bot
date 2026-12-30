@@ -5673,6 +5673,41 @@ def upgrader_setting(key, default="0"):
 
 def verify_webapp_init_data(init_data):
     if not isinstance(init_data, str) or not init_data or not BOT_TOKEN:
+        logger.warning("Mini App auth rejected: initData missing (length=%s)", len(init_data) if isinstance(init_data, str) else -1)
+        return None
+    try:
+        pairs = urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
+        if len(pairs) != len({key for key, _value in pairs}):
+            logger.warning("Mini App auth rejected: duplicate fields")
+            return None
+        data = dict(pairs)
+        received_hash = data.pop("hash", None)
+        if not received_hash or not re.fullmatch(r"[0-9a-fA-F]{64}", received_hash):
+            logger.warning("Mini App auth rejected: missing/invalid hash")
+            return None
+        check_string = "\\n".join(f"{key}={value}" for key, value in sorted(data.items()))
+        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
+        calculated = hmac.new(secret, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calculated, received_hash):
+            logger.warning("Mini App auth rejected: signature mismatch (fields=%s)", ",".join(sorted(data.keys())))
+            return None
+        auth_date = int(data["auth_date"])
+        now = int(time.time())
+        if auth_date > now + 60 or now - auth_date > 86400:
+            logger.warning("Mini App auth rejected: auth_date outside allowed window")
+            return None
+        user = json.loads(data["user"])
+        if not isinstance(user, dict) or isinstance(user.get("id"), bool):
+            logger.warning("Mini App auth rejected: invalid user payload")
+            return None
+        user["id"] = int(user["id"])
+        return user if user["id"] > 0 else None
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        logger.exception("Mini App auth rejected: malformed initData")
+        return None
+
+def verify_webapp_init_data(init_data):
+    if not isinstance(init_data, str) or not init_data or not BOT_TOKEN:
         return None
     try:
         pairs = urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
@@ -5860,6 +5895,54 @@ async def upgrader_index(request):
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
     return response
+
+@router.message(Command("addstars", "upgrader_addstars"))
+async def add_upgrader_stars_command(message: Message):
+    actor = message.from_user
+    if not actor or not is_admin(actor.id):
+        await message.answer("⛔ Команда доступна только администраторам.")
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3:
+        await message.answer("Формат: /addstars @username 1000 или /addstars 123456789 1000")
+        return
+    target, raw_amount = parts[1], parts[2]
+    try:
+        amount = int(raw_amount)
+        if amount <= 0 or amount > 10000000:
+            raise ValueError
+    except ValueError:
+        await message.answer("Укажи целое число от 1 до 10 000 000.")
+        return
+    with connect_db() as db:
+        if target.startswith("@"):
+            username = target[1:].strip().lstrip("@").lower()
+            if not username:
+                await message.answer("Укажи username или Telegram ID.")
+                return
+            rows = db.execute("SELECT user_id, username FROM users WHERE lower(username)=?", (username,)).fetchall()
+            if len(rows) != 1:
+                await message.answer("Пользователь не найден или username неоднозначен. Попроси его написать боту /start либо используй Telegram ID.")
+                return
+            target_id, saved_username = int(rows[0][0]), rows[0][1]
+        else:
+            try:
+                target_id = int(target)
+                if target_id <= 0:
+                    raise ValueError
+            except ValueError:
+                await message.answer("Укажи корректный @username или числовой Telegram ID.")
+                return
+            saved_username = None
+        db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)", (target_id,))
+        db.execute("UPDATE upgrader_wallets SET balance=balance+?, updated_at=CURRENT_TIMESTAMP WHERE user_id=?", (amount, target_id))
+        new_balance = int(db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (target_id,)).fetchone()[0])
+        db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",
+                   (target_id, amount, f"admin_grant:{actor.id}", new_balance, utc_timestamp_string()))
+    log_action(f"Выдано {amount} тестовых звёзд апгрейдера", actor_id=actor.id, target_id=target_id)
+    who = f"@{escape(saved_username)}" if saved_username else str(target_id)
+    await message.answer(f"✅ Выдано <b>{amount:,}</b> ⭐ пользователю {who}.\\nБаланс апгрейдера: <b>{new_balance:,}</b> ⭐", parse_mode=ParseMode.HTML)
+
 
 async def upgrader_api(request):
     user = verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data", ""))
