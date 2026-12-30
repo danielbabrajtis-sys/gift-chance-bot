@@ -9,7 +9,11 @@ const headers=()=>({"Content-Type":"application/json","X-Telegram-Init-Data":tg?
 async function api(url,body){const r=await fetch(url,{method:body?"POST":"GET",headers:headers(),cache:"no-store",...(body?{body:JSON.stringify(body)}:{})});const d=await r.json().catch(()=>({error:"Ответ сервера не JSON"}));if(!r.ok)throw Error(d.error||("HTTP "+r.status));return d}
 function toast(s){const n=document.createElement("div");n.className="toast";n.textContent=s;document.body.append(n);setTimeout(()=>n.remove(),3200)}
 const image=x=>x?.image||x?.imageUrl||"";
-function art(x,extra=""){const fallback=x?.type==="nft"?"💎":(x?.emoji||"🎁");return image(x)?'<img src="'+esc(image(x))+'" loading="lazy" alt="" onerror="this.style.display=\'none\';this.nextElementSibling.hidden=false"><div class="gift-placeholder" hidden>'+fallback+'</div>':'<div class="gift-placeholder">'+fallback+'</div>'}
+function art(x,extra=""){
+ const fallback=x?.type==="nft"?"💎":(x?.emoji||"🎁");
+ if(!image(x))return '<div class="gift-placeholder">'+fallback+'</div>';
+ return '<img src="'+esc(image(x))+'" data-fallback="'+esc(x?.imageFallback||"")+'" loading="lazy" alt="" onerror="if(this.dataset.fallback){const f=this.dataset.fallback;this.dataset.fallback=\'\';this.src=f}else{this.style.display=\'none\';this.nextElementSibling.hidden=false}"><div class="gift-placeholder" hidden>'+fallback+'</div>';
+}
 function giftCard(x,selected=false,baseValue=0){
  const value=Number(x.valueStars||x.value||0),multiple=baseValue>0&&value>baseValue?"x"+(value/baseValue).toFixed(2):"";
  return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'">'+art(x)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small><em>'+(multiple|| (x.type==="nft"?"Коллекционный NFT":x.type==="stars"?"Звёзды":"Подарок Telegram"))+'</em></button>';
