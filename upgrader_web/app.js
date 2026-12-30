@@ -187,7 +187,7 @@ async function refresh(){state=await api("/api/upgrader/state");render()}
 function bootProgress(done,total){const bar=$("#bootProgressBar"),label=$("#bootProgressText"),status=$("#bootStatus");if(!bar||!label)return;const pct=total?Math.round(done/total*100):100;bar.style.width=pct+"%";label.textContent=total?done+" / "+total+" NFT-картинок": "NFT-картинки не найдены";if(status)status.textContent=total?"Загружаем изображения подарков…":"Подготавливаем каталог…"}
 async function init(){
  const boot=$("#bootScreen");
- try{await loadCatalog(bootProgress);bootProgress(1,1);if($("#bootStatus"))$("#bootStatus").textContent="Загружаем ваш инвентарь…";await refresh();if(boot){boot.classList.add("boot-ready");setTimeout(()=>boot.remove(),220)}}
+ try{await loadCatalog(bootProgress);if($("#bootStatus"))$("#bootStatus").textContent="Загружаем ваш инвентарь…";await refresh();if(boot){boot.classList.add("boot-ready");setTimeout(()=>boot.remove(),220)}}
  catch(e){if(boot)boot.remove();$("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';console.error(e)}
 }
 $$(".tab").forEach(btn=>btn.onclick=()=>{page=btn.dataset.page;render()});
