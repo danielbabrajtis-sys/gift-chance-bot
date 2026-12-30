@@ -5481,7 +5481,7 @@ async def last_comment_game_handler(message: Message):
     if pending_nft:
         player = user.mention_html()
         caption = (
-            "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\n\n"
+            "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\\n\\n"
             f"👤 {player}\\n"
             "✨ Ты выиграл NFT за активность в чате!\\n"
             "🎲 Шанс выпадения — <b>0,5%</b>.\\n\\n"
@@ -5999,7 +5999,7 @@ async def upgrader_index(request):
 
 # Both Telegram accounts supplied by the owner are allowed to manage the upgrader.
 # This is separate from the main bot's admin/moderator permissions.
-UPGRADER_OWNER_IDS = {OWNER_ID, ADMIN_ID, 8573534374, 8027490639}
+UPGRADER_OWNER_IDS = {8573534374, 8027490639}
 
 
 def is_upgrader_admin(user_id):
