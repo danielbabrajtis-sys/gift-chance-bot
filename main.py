@@ -3133,6 +3133,7 @@ async def upgrader_api(request):
         return web.json_response({
             "user": {"id": uid, "name": user.get("first_name", "Игрок")},
             "tickets": get_ticket_count(uid),
+            "market": [{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if not is_upgrader_nft(k)],
             "referrals": get_referral_count(uid),
             "activeReferrals": get_active_referral_count(uid),
             "winChance": GIFT_PROBABILITY if gifts_enabled() else 0,
@@ -3363,6 +3364,46 @@ async def upgrader_api(request):
             db.execute("INSERT INTO upgrader_attempts(user_id,source_key,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)",(uid,source,target,chance,int(won),utc_timestamp_string()))
             db.commit()
         return web.json_response({"won":won,"chance":(0 if losses_only else chance),"lossesOnly":losses_only,"source":source,"target":target,"result":("Поздравляем! Предмет улучшен." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — предмет потерян."))})
+    if request.path.endswith("/wheel"):
+        try:
+            body = await request.json()
+            stake = int(body.get("stake", 0))
+        except Exception:
+            return web.json_response({"error":"Некорректная ставка."}, status=400)
+        if stake < 1 or stake > 100000:
+            return web.json_response({"error":"Ставка должна быть от 1 до 100000 ✦."}, status=400)
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            debit = db.execute("UPDATE users SET tickets=tickets-? WHERE user_id=? AND tickets>=?", (stake, uid, stake))
+            if debit.rowcount != 1:
+                db.rollback()
+                return web.json_response({"error":"Недостаточно ✦."}, status=400)
+            won = random.SystemRandom().random() < 0.5
+            payout = stake * 2 if won else 0
+            if payout:
+                db.execute("UPDATE users SET tickets=tickets+? WHERE user_id=?", (payout, uid))
+            db.commit()
+        return web.json_response({"won":won,"stake":stake,"payout":payout,"tickets":get_ticket_count(uid)})
+    if request.path.endswith("/market/buy"):
+        try:
+            body = await request.json()
+            key = str(body.get("key", ""))
+            quantity = int(body.get("quantity", 1))
+        except Exception:
+            return web.json_response({"error":"Некорректная покупка."}, status=400)
+        if key not in UPGRADER_GIFTS or is_upgrader_nft(key) or quantity < 1 or quantity > 100:
+            return web.json_response({"error":"Этот товар недоступен."}, status=400)
+        price = int(UPGRADER_GIFTS[key][2])
+        total = price * quantity
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            debit = db.execute("UPDATE users SET tickets=tickets-? WHERE user_id=? AND tickets>=?", (total, uid, total))
+            if debit.rowcount != 1:
+                db.rollback()
+                return web.json_response({"error":"Недостаточно ✦."}, status=400)
+            db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,?) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+excluded.quantity", (uid,key,quantity))
+            db.commit()
+        return web.json_response({"ok":True,"key":key,"quantity":quantity,"spent":total,"tickets":get_ticket_count(uid)})
     if request.path.endswith("/claim"):
         with connect_db() as db:
             inv = db.execute("SELECT gift_key,quantity FROM upgrader_inventory WHERE user_id=? AND quantity>0",(uid,)).fetchall()
