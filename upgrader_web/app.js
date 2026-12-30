@@ -8,7 +8,8 @@ const money=n=>Number(n||0).toLocaleString("ru-RU");
 const headers=()=>({"Content-Type":"application/json","X-Telegram-Init-Data":tg?.initData||""});
 async function api(url,body){const r=await fetch(url,{method:body?"POST":"GET",headers:headers(),cache:"no-store",...(body?{body:JSON.stringify(body)}:{})});const d=await r.json().catch(()=>({error:"Ответ сервера не JSON"}));if(!r.ok)throw Error(d.error||("HTTP "+r.status));return d}
 function toast(s){const n=document.createElement("div");n.className="toast";n.textContent=s;document.body.append(n);setTimeout(()=>n.remove(),3200)}
-const item=k=>catalog.find(x=>x.key===k)||state?.gifts?.find(x=>x.key===k)||state?.inventory?.find(x=>x.key===k);
+function starTargetItems(){return [1.2,1.4,1.5,2,2.5].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier)+"",emoji:"⭐",valueStars:Math.round(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier,canBuy:false}))}
+const item=k=>catalog.find(x=>x.key===k)||starTargetItems().find(x=>x.key===k)||state?.gifts?.find(x=>x.key===k)||state?.inventory?.find(x=>x.key===k);
 const image=x=>x?.image||x?.imageUrl||"";
 function art(x){return image(x)?'<img src="'+esc(image(x))+'" loading="lazy" alt="">':'<div class="gift-placeholder">'+esc(x?.emoji||"🎁")+'</div>'}
 function giftCard(x,selected=false,mode="view",baseValue=0){
@@ -69,7 +70,8 @@ function targetAllowed(x,baseValue,source){
 function openCatalog(){
  const source=upgradeMode==="gift"?item(selectedSource):null;
  const baseValue=upgradeMode==="stars"?Number(stake):Number(source?.valueStars||source?.value||0);
- const list=catalog.filter(x=>Number(x.valueStars)>0&&targetAllowed(x,baseValue,source));
+ const allTargets=upgradeMode==="stars"?catalog.concat(starTargetItems()):catalog;
+ const list=allTargets.filter(x=>Number(x.valueStars)>0&&targetAllowed(x,baseValue,source));
  modal("ОБЩИЙ КАТАЛОГ ЦЕЛЕЙ",'<input class="field" id="searchGift" placeholder="Поиск подарка или NFT"><div class="grid" id="catalogGrid">'+list.map(x=>giftCard(x,false,"view",baseValue)).join("")+'</div><div class="sub">Официальные подарки Telegram и NFT-модели показаны вместе. Цена цели — в игровых ⭐.</div>');
  $("#searchGift").oninput=()=>{$$("#catalogGrid .gift").forEach(btn=>{btn.hidden=!btn.textContent.toLowerCase().includes(($("#searchGift").value||"").toLowerCase())})};
  $$("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()});
@@ -78,7 +80,8 @@ async function doUpgrade(){
  if(busy)return;
  busy=true;$("#doUpgrade").disabled=true;
  try{
-  const payload=upgradeMode==="stars"?{target:selectedTarget,stakeStars:stake}:{source:selectedSource,target:selectedTarget,stakeStars:0};
+  const starTarget=upgradeMode==="stars"&&selectedTarget.startsWith("stars_");
+  const payload=upgradeMode==="stars"?(starTarget?{target:"stars",targetMultiplier:Number(selectedTarget.slice(6)),stakeStars:stake}:{target:selectedTarget,stakeStars:stake}):{source:selectedSource,target:selectedTarget,stakeStars:0};
   const d=await api("/api/upgrader/upgrade",payload);
   const p=$("#dialPointer");
   if(p){p.style.transition="transform 3s cubic-bezier(.12,.75,.1,1)";p.style.transform="translate(-50%,-100%) rotate("+(1440+(d.won?15:-15))+"deg)"}
