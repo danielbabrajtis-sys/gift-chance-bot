@@ -156,7 +156,7 @@ function marketPage(){
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
  $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Рыночные цены · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
  $("#marketSearch").oninput=()=>{const q=$("#marketSearch").value.toLowerCase();$$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(q));$$('#marketNfts .market-card').forEach(card=>card.hidden=!card.dataset.marketName.toLowerCase().includes(q))};
- $("#marketRegular .gift").forEach(btn=>btn.onclick=()=>buy(btn.dataset.key));
+ document.querySelectorAll("#marketRegular .gift").forEach(btn=>btn.onclick=()=>buy(btn.dataset.key));
 }
 async function buy(key){
  const x=catalog.find(g=>g.key===key);if(!x||!x.canBuy){toast("Недоступно для покупки");return}
