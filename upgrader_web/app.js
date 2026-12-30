@@ -11,10 +11,10 @@ function toast(s){const n=document.createElement("div");n.className="toast";n.te
 const image=x=>x?.image||x?.imageUrl||"";
 function isNft(x){return String(x?.key||"").startsWith("nft_")||x?.key==="nft"||x?.type==="nft"}
 function art(x,showImage=true){
- const fallback=x?.emoji||"🎁";
- if(isNft(x))return '<div class="nft-mark">NFT</div>';
- if(!showImage||!image(x))return '<div class="gift-placeholder">'+fallback+'</div>';
- return '<img src="'+esc(image(x))+'" loading="lazy" decoding="async" alt="" onerror="this.style.display=\'none\';this.nextElementSibling.hidden=false"><div class="gift-placeholder" hidden>'+fallback+'</div>';
+ const fallback=isNft(x)?'<div class="nft-mark">NFT</div>':'<div class="gift-placeholder">'+(x?.emoji||"🎁")+'</div>';
+ if(!showImage||!image(x))return fallback;
+ const hiddenFallback=fallback.replace('class="nft-mark"','class="nft-mark" hidden').replace('class="gift-placeholder"','class="gift-placeholder" hidden');
+ return '<img src="'+esc(image(x))+'" data-fallback="'+esc(x?.imageFallback||"")+'" loading="lazy" decoding="async" alt="" onerror="if(this.dataset.fallback){const f=this.dataset.fallback;this.dataset.fallback=\'\';this.src=f}else{this.style.display=\'none\';this.nextElementSibling.hidden=false}">'+hiddenFallback;
 }
 function giftCard(x,selected=false,baseValue=0){
  const value=Number(x.valueStars||x.value||0),multiple=baseValue>0&&value>baseValue?"x"+(value/baseValue).toFixed(2):"";
