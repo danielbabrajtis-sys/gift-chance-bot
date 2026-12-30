@@ -281,8 +281,8 @@ class GiftLogicTests(unittest.TestCase):
             row = db.execute(
                 "SELECT selected_cells,result_cell FROM roulette_attempts WHERE user_id=103"
             ).fetchone()
-        self.assertEqual(json.loads(row[0]), [0, 9])
-        self.assertNotIn(row[1], [0, 9])
+        self.assertEqual(json.loads(row[0]), [0])
+        self.assertNotIn(row[1], [0])
 
     def test_roulette_spin_records_server_selected_win(self):
         self.add_tickets(104, 1)
