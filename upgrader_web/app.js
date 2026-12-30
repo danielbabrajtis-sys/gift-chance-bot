@@ -14,7 +14,7 @@ const image=x=>x?.image||x?.imageUrl||"";
 function art(x){return image(x)?'<img src="'+esc(image(x))+'" loading="lazy" alt="">':'<div class="gift-placeholder">'+esc(x?.emoji||"🎁")+'</div>'}
 function giftCard(x,selected=false,mode="view",baseValue=0){
  const value=Number(x.valueStars||x.value||0),multiple=baseValue>0&&value>baseValue?"x"+(value/baseValue).toFixed(2):"";
- return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'" '+(mode==="disabled"?'disabled':'')+'>'+art(x)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small><em>'+(multiple|| (x.type==="nft"?"Коллекционный NFT":"Подарок Telegram"))+'</em></button>';
+ return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'" '+(mode==="disabled"?'disabled':'')+'>'+art(x)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small><em>'+(multiple|| (x.type==="nft"?"Коллекционный NFT":x.type==="stars"?"Звёздный приз":"Подарок Telegram"))+'</em></button>';
 }
 function heading(t,p){return '<div class="heading"><h1>'+t+'</h1><p>'+p+'</p></div>'}
 function chanceFor(a,b){
