@@ -5886,7 +5886,52 @@ async def upgrader_api(request):
         history = history[:20]
         claim_list = [{"id":i,"key":k,"quantity":q,"status":s,"date":d} for i,k,q,s,d in claims]
         gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
-        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance})
+        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]})
+    if request.path.endswith("/wheel"):
+        try:
+            body = await request.json()
+            stake = int(body.get("stake") or 0)
+        except Exception:
+            return web.json_response({"error":"Укажи корректную ставку."}, status=400)
+        if stake < 1 or stake > 1000000:
+            return web.json_response({"error":"Ставка должна быть от 1 до 1 000 000 ⭐."}, status=400)
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
+            balance = int(row[0]) if row else 0
+            if balance < stake:
+                db.rollback()
+                return web.json_response({"error":"Недостаточно игровых ⭐."}, status=400)
+            won = random.SystemRandom().random() < 0.5
+            new_balance = balance + stake if won else balance - stake
+            db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=excluded.balance,updated_at=excluded.updated_at", (uid,new_balance,utc_timestamp_string()))
+            delta = stake if won else -stake
+            db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (uid,delta,"wheel_win" if won else "wheel_loss",new_balance,utc_timestamp_string()))
+            db.commit()
+        return web.json_response({"won":won,"stake":stake,"balance":new_balance,"payout":stake*2 if won else 0})
+    if request.path.endswith("/market/buy"):
+        try:
+            body = await request.json()
+            key = str(body.get("key") or "")
+            quantity = int(body.get("quantity") or 1)
+        except Exception:
+            return web.json_response({"error":"Некорректная покупка."}, status=400)
+        if key not in UPGRADER_GIFTS or key == "nft" or key.startswith("nft_") or quantity < 1 or quantity > 100:
+            return web.json_response({"error":"Такой товар недоступен."}, status=400)
+        price = int(UPGRADER_GIFTS[key][2]) * quantity
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
+            balance = int(row[0]) if row else 0
+            if balance < price:
+                db.rollback()
+                return web.json_response({"error":"Недостаточно игровых ⭐."}, status=400)
+            new_balance = balance - price
+            db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=excluded.balance,updated_at=excluded.updated_at", (uid,new_balance,utc_timestamp_string()))
+            db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (uid,-price,"market_purchase:"+key,new_balance,utc_timestamp_string()))
+            db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,?) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+excluded.quantity", (uid,key,quantity))
+            db.commit()
+        return web.json_response({"ok":True,"key":key,"quantity":quantity,"price":price,"starBalance":new_balance})
     if request.path.endswith("/upgrade"):
         if not gifts_enabled():
             return web.json_response({"error":"Выдача подарков временно отключена."}, status=403)
