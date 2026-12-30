@@ -6314,6 +6314,11 @@ async def upgrader_api(request):
             return web.json_response({"error":"Апгрейдер временно отключён."}, status=403)
         try: body = await request.json(); source = str(body.get("source") or ""); target = str(body.get("target") or ""); stake_stars = int(body.get("stakeStars") or 0)
         except Exception: return web.json_response({"error":"Некорректный запрос."}, status=400)
+        # Dynamic Telegram/NFT catalog entries are loaded into this process
+        # by the catalog endpoint. Refresh locally if this request landed on
+        # another worker that has not populated its in-memory gift registry.
+        if (stake_stars > 0 and target != "stars" and target not in UPGRADER_GIFTS) or (stake_stars <= 0 and (source not in UPGRADER_GIFTS or target not in UPGRADER_GIFTS)):
+            await upgrader_catalog_api(request)
         if stake_stars > 0:
             if stake_stars > 1000000:
                 return web.json_response({"error":"Максимальная ставка — 1 000 000 ⭐."}, status=400)
