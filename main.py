@@ -5483,7 +5483,17 @@ def upgrader_chance_for_values(source_value, target_value):
     target = int(target_value or 0)
     if source <= 0 or target <= source:
         return 0.0
-    return max(0.005, min(0.95, UPGRADER_PAYOUT_FACTOR * source / target))
+    return min(0.95, UPGRADER_PAYOUT_FACTOR * source / target)
+
+
+def upgrader_wheel_angle(chance, won):
+    """Return a pointer angle that always lands inside the server-selected sector."""
+    rng = random.SystemRandom()
+    half_win = max(0.0, min(180.0, float(chance or 0) * 180.0))
+    if won and half_win > 0:
+        return rng.uniform(-half_win, half_win)
+    gray_span = max(0.0, 360.0 - 2.0 * half_win)
+    return (half_win + rng.uniform(0.0, gray_span)) % 360.0 if gray_span else 0.0
 
 
 def upgrader_chance(source_key, target_key):
@@ -5602,7 +5612,7 @@ async def upgrader_catalog_api(request):
     collectibles, nft_updated = [], None
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get("https://starprice.net/api/v1/gifts", headers={"Accept":"application/json","User-Agent":"GiftChanceUpgrader/2.0"}) as response:
+            async with session.get("https://starprice.me/api/v1/gifts", headers={"Accept":"application/json","User-Agent":"GiftChanceUpgrader/2.1"}) as response:
                 if response.status != 200:
                     raise RuntimeError(f"StarPrice HTTP {response.status}")
                 raw = await response.json(content_type=None)
@@ -5612,28 +5622,25 @@ async def upgrader_catalog_api(request):
             if not isinstance(row, dict):
                 continue
             rates = row.get("rates") if isinstance(row.get("rates"), dict) else {}
-            star_rub, ton_rub = rates.get("star_rub"), rates.get("ton_rub")
+            star_rub, gram_rub = rates.get("star_rub"), rates.get("gram_rub")
             def market_star_value(offers, floor):
                 values = []
-                for offer in offers if isinstance(offers, list) else []:
-                    if not isinstance(offer, dict): continue
+                candidates = list(offers) if isinstance(offers, list) else []
+                if isinstance(floor, dict):
+                    candidates.append(floor)
+                for offer in candidates:
+                    if not isinstance(offer, dict):
+                        continue
                     rub = offer.get("rub")
                     currency = str(offer.get("currency", "")).upper()
                     price = offer.get("price")
-                    if isinstance(rub,(int,float)) and rub>0 and isinstance(star_rub,(int,float)) and star_rub>0:
-                        values.append(float(rub)/float(star_rub))
-                    elif currency=="STARS" and isinstance(price,(int,float)) and price>0:
+                    if isinstance(rub, (int, float)) and rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
+                        values.append(float(rub) / float(star_rub))
+                    elif currency == "STARS" and isinstance(price, (int, float)) and price > 0:
                         values.append(float(price))
-                    elif currency=="TON" and isinstance(price,(int,float)) and price>0 and isinstance(ton_rub,(int,float)) and isinstance(star_rub,(int,float)) and star_rub>0:
-                        values.append(float(price)*float(ton_rub)/float(star_rub))
-                if not values and isinstance(floor,dict):
-                    rub=floor.get("rub"); price=floor.get("price"); currency=str(floor.get("currency","")).upper()
-                    if isinstance(rub,(int,float)) and rub>0 and isinstance(star_rub,(int,float)) and star_rub>0:
-                        values.append(float(rub)/float(star_rub))
-                    elif currency=="STARS" and isinstance(price,(int,float)) and price>0: values.append(float(price))
-                    elif currency=="TON" and isinstance(price,(int,float)) and price>0 and isinstance(ton_rub,(int,float)) and isinstance(star_rub,(int,float)) and star_rub>0:
-                        values.append(float(price)*float(ton_rub)/float(star_rub))
-                return max(1,int(round(min(values)))) if values else 0
+                    elif currency in ("GRAM", "TON") and isinstance(price, (int, float)) and price > 0 and isinstance(gram_rub, (int, float)) and gram_rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
+                        values.append(float(price) * float(gram_rub) / float(star_rub))
+                return max(1, int(round(min(values)))) if values else 0
             slug, gift_name = str(row.get("slug") or ""), str(row.get("name") or row.get("slug") or "Telegram collectible")
             fragment_image_name = re.sub(r"[^A-Za-z0-9]", "", gift_name) or slug.replace("-", "")
             cdn_image_name = re.sub(r"[^a-z0-9]+", "_", gift_name.lower()).strip("_")
@@ -5653,7 +5660,9 @@ async def upgrader_catalog_api(request):
                     "name":gift_name+" · "+model_name,"image":image,"imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp","valueStars":value,
                     "type":"nft","canBuy":False,"marketPrice":mf.get("price"),
                     "currency":mf.get("currency"),"market":mf.get("market"),
-                    "updatedAt":mf.get("updated_at") or row.get("updated_at"),"url":row.get("url")})
+                    "updatedAt":mf.get("updated_at") or row.get("updated_at"),"url":row.get("url"),
+                    "marketFloor":mf.get("price"),"marketCurrency":mf.get("currency"),
+                    "marketRub":mf.get("rub"),"marketName":mf.get("market")})
                 if value > 0: priced_models += 1
             if not priced_models:
                 floor=row.get("floor") if isinstance(row.get("floor"),dict) else {}
@@ -6329,7 +6338,7 @@ async def upgrader_api(request):
                     target_multiplier = round(float(body.get("targetMultiplier") or 0), 2)
                 except (TypeError, ValueError):
                     target_multiplier = 0.0
-                allowed_multipliers = {1.2, 1.4, 1.5, 2.0, 2.5}
+                allowed_multipliers = {1.5, 2.0, 3.0}
                 if target_multiplier not in allowed_multipliers:
                     return web.json_response({"error":"Выбери один из доступных множителей звёзд."}, status=400)
                 target_value = int(round(stake_stars * target_multiplier))
@@ -6353,6 +6362,7 @@ async def upgrader_api(request):
                     return web.json_response({"error":"Недостаточно игровых ⭐ на балансе."}, status=400)
                 losses_only = upgrader_setting("losses_only","0") == "1"
                 won = (random.SystemRandom().random() < chance) and not losses_only
+                wheel_angle = upgrader_wheel_angle(chance, won)
                 new_balance = balance - stake_stars
                 db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=excluded.balance,updated_at=excluded.updated_at", (uid,new_balance,utc_timestamp_string()))
                 db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (uid,-stake_stars,"upgrade_bet",new_balance,utc_timestamp_string()))
@@ -6364,7 +6374,7 @@ async def upgrader_api(request):
                     db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,1) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+1", (uid,target))
                 db.execute("INSERT INTO upgrader_star_attempts(user_id,stake,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)", (uid,stake_stars,target_key,chance,int(won),utc_timestamp_string()))
                 db.commit()
-            return web.json_response({"won":won,"chance":(0 if losses_only else chance),"lossesOnly":losses_only,"source":f"Ставка {format_stars(stake_stars)} ⭐","target":target_name,"targetValue":target_value,"starBalance":new_balance,"result":(("Выигрыш: "+format_stars(target_value)+" ⭐ начислены на баланс.") if won and target_is_stars else ("Поздравляем! Предмет добавлен в инвентарь." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — игровые звёзды потеряны.")) )})
+            return web.json_response({"won":won,"chance":(0 if losses_only else chance),"lossesOnly":losses_only,"source":f"Ставка {format_stars(stake_stars)} ⭐","target":target_name,"targetValue":target_value,"starBalance":new_balance,"wheelAngle":wheel_angle,"result":(("Выигрыш: "+format_stars(target_value)+" ⭐ начислены на баланс.") if won and target_is_stars else ("Поздравляем! Предмет добавлен в инвентарь." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — игровые звёзды потеряны.")) )})
         if source not in UPGRADER_GIFTS or target not in UPGRADER_GIFTS:
             return web.json_response({"error":"Такого предмета нет в каталоге."}, status=400)
         if not upgrader_target_allowed(source, target):
@@ -6382,13 +6392,14 @@ async def upgrader_api(request):
                 return web.json_response({"error":"Такого предмета нет в инвентаре."}, status=400)
             chance = upgrader_chance(source, target)
             losses_only = upgrader_setting("losses_only","0") == "1"
-            won = (random.random() < chance) and not losses_only
+            won = (random.SystemRandom().random() < chance) and not losses_only
+            wheel_angle = upgrader_wheel_angle(chance, won)
             db.execute("UPDATE upgrader_inventory SET quantity=quantity-1 WHERE user_id=? AND gift_key=? AND quantity>0",(uid,source))
             if won:
                 db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,1) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+1",(uid,target))
             db.execute("INSERT INTO upgrader_attempts(user_id,source_key,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)",(uid,source,target,chance,int(won),utc_timestamp_string()))
             db.commit()
-        return web.json_response({"won":won,"chance":(0 if losses_only else chance),"lossesOnly":losses_only,"source":source,"target":target,"result":("Поздравляем! Предмет улучшен." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — предмет потерян."))})
+        return web.json_response({"won":won,"chance":(0 if losses_only else chance),"wheelAngle":wheel_angle,"lossesOnly":losses_only,"source":source,"target":target,"result":("Поздравляем! Предмет улучшен." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — предмет потерян."))})
     if request.path.endswith("/inventory/sell"):
         try:
             body = await request.json()
