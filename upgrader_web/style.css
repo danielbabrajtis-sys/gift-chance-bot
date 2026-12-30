@@ -42,3 +42,30 @@
 .inventory-actions .small-action{font-size:9px;padding:6px 7px;white-space:nowrap}
 .nft-mark{width:68px;height:68px;display:grid;place-items:center;border:1px solid #75516c;border-radius:12px;background:linear-gradient(145deg,#39213b,#17101d);color:#e6c6ff;font-size:13px;font-weight:900;letter-spacing:1px;margin:auto}
 @media(max-width:370px){.inventory-item{gap:6px;padding:8px}.inventory-actions .small-action{font-size:8px;padding:5px}.duel{grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr)}}
+
+/* Refined upgrader wheel, live market cards and stake control */
+.chance-wrap{padding:18px 0 10px}
+.roulette-wrap{width:270px;height:280px;margin:6px auto 14px;padding-top:16px;filter:drop-shadow(0 14px 22px #0009)}
+.chance-dial{width:250px;height:250px;border:9px solid #5a303b;background:repeating-conic-gradient(#ffffff18 0deg 1deg,transparent 1deg 15deg),conic-gradient(from var(--start,0deg),#20c98a 0 var(--win),#626d7a var(--win) 360deg);box-shadow:0 0 0 5px #1a1014,0 0 0 8px #6b3542,0 0 34px #d4385333,inset 0 0 24px #0007}
+.chance-dial:after{inset:15px;border:1px solid #ffffff44;box-shadow:inset 0 0 22px #0006}
+.dial-center{width:86px;height:86px;border:3px solid #f5d6dd;background:radial-gradient(circle at 35% 25%,#49232d,#160d12 72%);box-shadow:0 0 0 5px #ffffff12,0 0 28px #000d,inset 0 0 18px #0009}
+.dial-center b{font-size:21px;text-shadow:0 2px 9px #000}
+.roulette-pointer{top:24px;height:116px;width:5px;margin-left:-2.5px;transform-origin:50% 116px;background:linear-gradient(180deg,#fff 0%,#ffe4a3 52%,#e83b54 100%);box-shadow:0 0 8px #fff,0 0 18px #e33c4c88}
+.roulette-pointer:before{top:-10px;left:-7px;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:15px solid #fff;filter:drop-shadow(0 2px 5px #000)}
+.chance-legend{gap:20px;font-size:10px}
+.chance-legend span{padding:7px 12px;border:1px solid #ffffff16;border-radius:20px;background:#ffffff08}
+.filter-row{gap:6px}
+.target-kinds .filter{font-weight:800}
+.target-multipliers .filter{font-size:11px;font-weight:900}
+.stake-range{width:100%;margin:12px 0 2px;accent-color:#e33c4c;cursor:pointer}
+.market-updated{margin:8px 2px;color:var(--muted);font-size:9px}
+.market-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.market-card{min-width:0;padding:10px 8px;border:1px solid #54303a;border-radius:13px;background:linear-gradient(145deg,#21151a,#120d10);display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px}
+.market-card img{width:76px;height:76px;object-fit:contain}
+.market-card .nft-mark{width:76px;height:76px}
+.market-card b{font-size:10px;line-height:1.35;min-height:26px}
+.market-card small{font-size:9px;color:#ffd36b}
+.market-card em{font-size:8px;color:var(--muted);font-style:normal}
+.market-card[hidden]{display:none}
+@media(min-width:480px){.market-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:370px){.roulette-wrap{transform:scale(.92);transform-origin:top center;margin-bottom:-8px}}
