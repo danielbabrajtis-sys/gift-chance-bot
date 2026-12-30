@@ -5513,6 +5513,9 @@ def upgrader_target_allowed(source_key, target_key):
     target_value = UPGRADER_GIFTS[target_key][2]
     if target_value <= source_value:
         return False
+    # NFT targets must have at least a 1% displayed win probability.
+    if is_upgrader_nft(target_key) and upgrader_chance_for_values(source_value, target_value) < 0.01:
+        return False
     # NFT-to-NFT: target must cost at least 100 Stars more.
     if is_upgrader_nft(source_key) and is_upgrader_nft(target_key):
         return target_value >= source_value + 100
@@ -6246,12 +6249,30 @@ async def upgrader_api(request):
             gift_totals = db.execute("SELECT source_key,COUNT(*) AS rounds,SUM(won) AS wins FROM upgrader_attempts WHERE user_id=? GROUP BY source_key", (uid,)).fetchall()
             gift_rounds = db.execute("SELECT COUNT(*),COALESCE(SUM(won),0) FROM upgrader_attempts WHERE user_id=?", (uid,)).fetchone()
             star_totals = db.execute("SELECT COUNT(*),COALESCE(SUM(won),0),COALESCE(SUM(stake),0) FROM upgrader_star_attempts WHERE user_id=?", (uid,)).fetchone()
+            best_gift = db.execute("SELECT target_key FROM upgrader_attempts WHERE user_id=? AND won=1", (uid,)).fetchall()
+            best_star = db.execute("SELECT target_key FROM upgrader_star_attempts WHERE user_id=? AND won=1", (uid,)).fetchall()
         balance = int(wallet[0]) if wallet else 0
         gift_turnover = sum(int(row[1]) * int(UPGRADER_GIFTS.get(row[0], ("🎁", "", 0, 0))[2]) for row in gift_totals)
+        rounds = int(gift_rounds[0] or 0) + int(star_totals[0] or 0)
+        wins = int(gift_rounds[1] or 0) + int(star_totals[1] or 0)
+        turnover = gift_turnover + int(star_totals[2] or 0)
+        won_values = []
+        for (target_key,) in best_gift:
+            if target_key in UPGRADER_GIFTS:
+                won_values.append(int(UPGRADER_GIFTS[target_key][2]))
+        for (target_key,) in best_star:
+            if str(target_key).startswith("stars_") and str(target_key).split("_", 1)[1].isdigit():
+                won_values.append(int(str(target_key).split("_", 1)[1]))
+            elif target_key in UPGRADER_GIFTS:
+                won_values.append(int(UPGRADER_GIFTS[target_key][2]))
+        favorite_game = "Апгрейд за ⭐" if int(star_totals[0] or 0) > int(gift_rounds[0] or 0) else ("Апгрейд за подарки" if int(gift_rounds[0] or 0) else "Пока нет данных")
         stats = {
-            "rounds": int(gift_rounds[0] or 0) + int(star_totals[0] or 0),
-            "wins": int(gift_rounds[1] or 0) + int(star_totals[1] or 0),
-            "turnover": gift_turnover + int(star_totals[2] or 0),
+            "rounds": rounds,
+            "wins": wins,
+            "winRate": round((wins / rounds) * 100, 1) if rounds else 0,
+            "turnover": turnover,
+            "biggestWin": max(won_values, default=0),
+            "favoriteGame": favorite_game,
         }
         inventory = [{"key":k,"quantity":q,"emoji":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[0],"name":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[1],"value":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[2]} for k,q in inv]
         history = [{"source":a,"target":b,"chance":c,"won":bool(w),"date":d,"type":"gift"} for a,b,c,w,d in attempts]
@@ -6353,6 +6374,8 @@ async def upgrader_api(request):
             if target_value <= stake_stars:
                 return web.json_response({"error":"Цель должна быть дороже твоей ставки."}, status=400)
             chance = upgrader_chance_for_values(stake_stars, target_value)
+            if not target_is_stars and is_upgrader_nft(target_key) and chance < 0.01:
+                return web.json_response({"error":"Для этой NFT нужен шанс не ниже 1%. Увеличь ставку или выбери NFT дешевле."}, status=400)
             with connect_db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
@@ -6410,8 +6433,7 @@ async def upgrader_api(request):
             await upgrader_catalog_api(request)
         if key not in UPGRADER_GIFTS:
             return web.json_response({"error":"Предмет не найден в каталоге."}, status=404)
-        if is_upgrader_nft(key):
-            return web.json_response({"error":"NFT можно только отправить на выдачу."}, status=400)
+        # NFT and regular gifts can both be sold back at their current catalog value.
         amount = int(UPGRADER_GIFTS[key][2])
         if amount <= 0:
             return web.json_response({"error":"Для этого предмета пока нет цены продажи."}, status=400)
