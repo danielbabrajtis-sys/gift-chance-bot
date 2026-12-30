@@ -107,3 +107,21 @@
 .profile-stat small{display:block;color:#a99499;font-size:9px;font-weight:900;letter-spacing:.65px;margin-bottom:8px}
 .profile-stat b{display:block;color:#ffe0a0;font-size:15px;overflow-wrap:anywhere}
 @media(max-width:350px){.custom-multiplier{grid-template-columns:1fr}.profile-stat b{font-size:13px}}
+
+
+/* Post-win reward modal */
+.win-result{text-align:center;padding:8px 2px 4px}
+.win-confetti{color:#ffd36b;font-size:23px;letter-spacing:12px;margin:2px 0 7px;text-shadow:0 0 18px #e6a94b88}
+.win-art{width:142px;height:142px;margin:0 auto 10px;display:grid;place-items:center;border:1px solid #8a4b55;border-radius:28px;background:radial-gradient(circle at 50% 35%,#542330,#211319 72%);box-shadow:0 0 35px #d4385333,inset 0 0 22px #0008}
+.win-art img{width:116px;height:116px;object-fit:contain}
+.win-art .gift-placeholder,.win-art .nft-mark{width:116px;height:116px;font-size:54px}
+.win-caption{font-size:9px;font-weight:900;letter-spacing:2px;color:#c5aeb2}
+.win-result h2{margin:7px 0 9px;font-size:20px;color:#ffe0a0}
+.win-chance{font-size:11px;color:#bda8ad;margin-bottom:20px}
+.win-chance b{color:#fff;font-size:13px}
+.win-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.win-actions button{border:1px solid #70404b;border-radius:11px;padding:13px 8px;font-size:10px;font-weight:900;letter-spacing:.5px;color:#fff;background:#29171d}
+.win-actions .win-sell{background:linear-gradient(100deg,#75431a,#bd7b2c);border-color:#d99a49}
+.win-actions .win-keep{background:linear-gradient(100deg,#176747,#20a875);border-color:#39c48b}
+.win-actions .win-upgrade{grid-column:1/-1;background:linear-gradient(100deg,#81172b,#d52d42);border:0}
+.win-actions button:disabled{opacity:.5}
