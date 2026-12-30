@@ -48,7 +48,7 @@ function canPlay(){
 function upgradePage(){
  const source=item(selectedSource),target=item(selectedTarget),balance=Number(state?.starBalance||0);
  const sourceCard=sourceMode==="stars"
-  ?'<div class="source-preview"><b>⭐ '+money(stake)+' звёзд</b><small>Доступно: '+money(balance)+' ⭐</small><input class="field" id="stakeAmount" type="number" min="1" max="'+Math.max(1,balance)+'" step="1" value="'+esc(stake)+'" placeholder="Сумма ставки"></div>'
+  ?'<div class="source-preview"><b>⭐ '+money(stake)+' звёзд</b><small>Доступно: '+money(balance)+' ⭐</small><input class="field" id="stakeAmount" type="number" min="1" max="'+balance+'" step="1" '+(balance<1?'disabled':'')+' value="'+esc(stake)+'" placeholder="Сумма ставки"></div>'
   :sourceMode==="gift"?'<div class="source-preview">'+(source?art(source):'<div class="gift-placeholder">🎁</div>')+'<b>'+(source?esc(source.name):"Подарок не выбран")+'</b><small>'+(source?money(source.valueStars||source.value)+" ⭐":"Выбери предмет из инвентаря")+'</small></div>'
   :'<div class="source-preview"><b>＋ Выбрать ставку</b><small>Звёздами или подарком из инвентаря</small></div>';
  $("#view").innerHTML=heading("АПГРЕЙД","Выбери ставку и цель. Шанс зависит от стоимости предмета.")
