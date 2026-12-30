@@ -5710,7 +5710,7 @@ def verify_webapp_init_data(init_data):
         if not received_hash or not re.fullmatch(r"[0-9a-fA-F]{64}", received_hash):
             logger.warning("Mini App auth rejected: missing/invalid hash")
             return None
-        check_string = "\\n".join(f"{key}={value}" for key, value in sorted(data.items()))
+        check_string = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
         secret = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
         calculated = hmac.new(secret, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(calculated, received_hash):
