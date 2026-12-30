@@ -154,11 +154,30 @@ async function doUpgrade(){
   const payload=sourceMode==="stars"?(starTarget?{target:"stars",targetMultiplier:Number(selectedTarget.slice(6)),stakeStars:stake}:{target:selectedTarget,stakeStars:stake}):{source:selectedSource,target:selectedTarget,stakeStars:0};
   const d=await api("/api/upgrader/upgrade",payload);
   await spinPointer(d.wheelAngle);
-  toast(d.won?"ПОБЕДА! "+(d.result||"Апгрейд успешен."):(d.result||"Не повезло"));
   selectedSource="";selectedTarget="";sourceMode="";
   await refresh();
+  if(d.won&&!starTarget&&d.target){
+   const prize=item(d.target);
+   if(prize)showWinModal(prize,d.chance);
+   else toast(d.result||"Поздравляем с выигрышем!");
+  }else{
+   toast(d.won?(d.result||"Апгрейд успешен."):(d.result||"Не повезло"));
+  }
  }catch(e){toast(e.message)}
  finally{busy=false;render()}
+}
+function showWinModal(prize,chance){
+ const pct=chanceLabel(Number(chance||0));
+ modal("ПОЗДРАВЛЯЕМ!",'<div class="win-result"><div class="win-confetti">✦ ✧ ✦</div><div class="win-art">'+art(prize,true)+'</div><div class="win-caption">ТЫ ВЫИГРАЛ</div><h2>'+esc(prize.name||"Подарок")+'</h2><div class="win-chance">Шанс выпадения: <b>'+pct+'</b></div><div class="win-actions"><button class="win-sell" id="winSell">ПРОДАТЬ</button><button class="win-keep" id="winKeep">ОСТАВИТЬ</button><button class="win-upgrade" id="winUpgrade">УЛУЧШИТЬ</button></div></div>');
+ $("#winKeep").onclick=()=>{$("#modal").innerHTML="";toast("Подарок сохранён в инвентаре")};
+ $("#winSell").onclick=async()=>{
+  const btn=$("#winSell");if(btn)btn.disabled=true;
+  try{const sold=await api("/api/upgrader/inventory/sell",{key:prize.key});$("#modal").innerHTML="";toast("Подарок продан за "+money(sold.amount)+" ⭐");await refresh()}
+  catch(e){if(btn)btn.disabled=false;toast(e.message)}
+ };
+ $("#winUpgrade").onclick=()=>{
+  $("#modal").innerHTML="";sourceMode="gift";selectedSource=prize.key;selectedTarget="";page="upgrade";render();
+ };
 }
 function inventoryPage(){
  const units=inventoryUnits(),nfts=units.filter(isNft),sellable=units.filter(x=>!isNft(x));
