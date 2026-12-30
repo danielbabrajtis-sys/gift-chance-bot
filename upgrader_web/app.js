@@ -2,13 +2,16 @@
 const tg=window.Telegram?.WebApp||null;
 if(tg){tg.ready();tg.expand()}
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-let page="upgrade",state=null,catalog=[],selectedSource="",selectedTarget="",busy=false,stake=1,sourceMode="";
+let page="upgrade",state=null,catalog=[],selectedSource="",selectedTarget="",busy=false,stake=1,sourceMode="",targetKind="all",targetMultiplier="all";
+const preloadedImages=new Map();
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=n=>Number(n||0).toLocaleString("ru-RU");
 const headers=()=>({"Content-Type":"application/json","X-Telegram-Init-Data":tg?.initData||""});
 async function api(url,body){const r=await fetch(url,{method:body?"POST":"GET",headers:headers(),cache:"no-store",...(body?{body:JSON.stringify(body)}:{})});const d=await r.json().catch(()=>({error:"Ответ сервера не JSON"}));if(!r.ok)throw Error(d.error||("HTTP "+r.status));return d}
 function toast(s){const n=document.createElement("div");n.className="toast";n.textContent=s;document.body.append(n);setTimeout(()=>n.remove(),3200)}
 const image=x=>x?.image||x?.imageUrl||"";
+function warmImage(x){const url=image(x);if(!url||preloadedImages.has(url))return preloadedImages.get(url)||Promise.resolve();const promise=new Promise(resolve=>{const img=new Image();img.onload=()=>resolve(true);img.onerror=()=>resolve(false);img.src=url});preloadedImages.set(url,promise);return promise}
+function preloadNftImages(){const list=catalog.filter(isNft).filter(x=>image(x)).sort((a,b)=>targetValue(a)-targetValue(b)).slice(0,120);let index=0;const worker=async()=>{while(index<list.length){const x=list[index++];await warmImage(x)}};for(let i=0;i<5;i++)worker()}
 function isNft(x){return String(x?.key||"").startsWith("nft_")||x?.key==="nft"||x?.type==="nft"}
 function art(x,showImage=true){
  const fallback=isNft(x)?'<div class="nft-mark">NFT</div>':'<div class="gift-placeholder">'+(x?.emoji||"🎁")+'</div>';
@@ -18,14 +21,15 @@ function art(x,showImage=true){
 }
 function giftCard(x,selected=false,baseValue=0){
  const value=Number(x.valueStars||x.value||0),multiple=baseValue>0&&value>baseValue?"x"+(value/baseValue).toFixed(2):"";
- return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'">'+art(x,!isNft(x))+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small><em>'+(multiple||(isNft(x)?"NFT":x.type==="stars"?"Звёзды":"Подарок"))+'</em></button>';
+ return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'">'+art(x,true)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small><em>'+(multiple||(isNft(x)?"NFT":x.type==="stars"?"Звёзды":"Подарок"))+'</em></button>';
 }
 function heading(t){return '<div class="heading"><h1>'+t+'</h1></div>'}
-function starsTargets(){return [1.2,1.4,1.5,2,2.5].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.round(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
+function starsTargets(){return [1.5,2,3].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.round(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
 const item=k=>catalog.find(x=>x.key===k)||starsTargets().find(x=>x.key===k)||state?.gifts?.find(x=>x.key===k)||state?.inventory?.find(x=>x.key===k);
 function sourceValue(){return sourceMode==="stars"?Number(stake):sourceMode==="gift"?Number(item(selectedSource)?.valueStars||item(selectedSource)?.value||0):0}
 function targetValue(x){return Number(x?.valueStars||x?.value||0)}
-function chanceFor(x){const a=sourceValue(),b=targetValue(x);return a>0&&b>a?Math.max(.005,Math.min(.95,.96*a/b)):0}
+function chanceFor(x){const a=sourceValue(),b=targetValue(x);return a>0&&b>a?Math.min(.95,.96*a/b):0}
+function chanceLabel(chance){const pct=chance*100;return pct<0.01?pct.toFixed(4)+"%":pct<1?pct.toFixed(3)+"%":pct.toFixed(1)+"%"}
 function render(){
  $("#balance").textContent="⭐ "+money(state?.starBalance||0);
  $$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
@@ -35,11 +39,11 @@ function render(){
  if(page==="profile")profilePage();
 }
 function updateOdds(){
- const b=item(selectedTarget),chance=chanceFor(b),pct=Math.round(chance*1000)/10;
+ const b=item(selectedTarget),chance=chanceFor(b),pct=chanceLabel(chance);
  const center=$("#chancePercent"),green=$("#chanceWin"),gray=$("#chanceLoss"),play=$("#doUpgrade");
- if(center)center.textContent=b?pct+"%":"—";
- if(green)green.textContent=b?pct+"%":"—";
- if(gray)gray.textContent=b?(100-pct).toFixed(1)+"%":"—";
+ if(center)center.textContent=b?pct:"—";
+ if(green)green.textContent=b?pct:"—";
+ if(gray)gray.textContent=b?chanceLabel(1-chance):"—";
  if(play)play.disabled=!b||!chance||busy||!canPlay();
 }
 function canPlay(){
@@ -50,15 +54,19 @@ function canPlay(){
 function upgradePage(){
  const source=item(selectedSource),target=item(selectedTarget),balance=Number(state?.starBalance||0);
  const sourceCard=sourceMode==="stars"
-  ?'<div class="source-preview"><b>⭐ '+money(stake)+'</b><input class="field" id="stakeAmount" type="number" min="1" max="'+balance+'" step="1" '+(balance<1?'disabled':'')+' value="'+esc(stake)+'" placeholder="Сумма"></div>'
+  ?'<div class="source-preview"><b>⭐ '+money(stake)+'</b><input class="field" id="stakeAmount" type="number" min="1" max="'+balance+'" step="1" '+(balance<1?'disabled':'')+' value="'+esc(stake)+'" placeholder="Сумма"><input class="stake-range" id="stakeSlider" type="range" min="1" max="'+Math.max(1,balance)+'" step="1" '+(balance<1?'disabled':'')+' value="'+Math.min(Math.max(1,stake),Math.max(1,balance))+'"></div>'
   :sourceMode==="gift"?'<div class="source-preview">'+(source?art(source):'<div class="gift-placeholder">🎁</div>')+'<b>'+(source?esc(source.name):"")+'</b><small>'+(source?money(source.valueStars||source.value)+" ⭐":"")+'</small></div>'
   :'<div class="source-preview"><b>Выбрать ставку</b></div>';
  $("#view").innerHTML=heading("АПГРЕЙД")
  +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick">'+sourceCard+'</div><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick" id="targetPick">'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Цель")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Выбрать")+'</small></button></div>'
- +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(180-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?Math.round(chanceFor(target)*1000)/10+"%":"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer" id="roulettePointer"></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?Math.round(chanceFor(target)*1000)/10+"%":"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?(100-chanceFor(target)*100).toFixed(1)+"%":"—")+'</b></span></div></div>'
+ +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?chanceLabel(chanceFor(target)):"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer" id="roulettePointer"></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?chanceLabel(chanceFor(target)):"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?chanceLabel(1-chanceFor(target)):"—")+'</b></span></div></div>'
  +'<button class="action" id="doUpgrade" '+(!target||!chanceFor(target)||!canPlay()||busy?"disabled":"")+'>'+(sourceMode==="stars"?"АПГРЕЙД ЗА ⭐":"АПГРЕЙД")+'</button>'
  +(sourceMode==="stars"&&stake>balance?'<div class="sub error-note">Недостаточно ⭐</div>':"")+'</section>';
- if($("#stakeAmount")){$("#stakeAmount").onclick=e=>e.stopPropagation();$("#stakeAmount").oninput=()=>{const v=Number($("#stakeAmount").value);stake=Number.isFinite(v)?Math.floor(v):0;updateOdds()};}
+ if($("#stakeAmount")){
+  const syncStake=value=>{const v=Number(value);stake=Number.isFinite(v)?Math.max(1,Math.min(balance,Math.floor(v))):1;$("#stakeAmount").value=String(stake);if($("#stakeSlider"))$("#stakeSlider").value=String(stake);const label=$(".source-preview b");if(label)label.textContent="⭐ "+money(stake);updateOdds()};
+  $("#stakeAmount").onclick=e=>e.stopPropagation();$("#stakeAmount").oninput=()=>syncStake($("#stakeAmount").value);
+  if($("#stakeSlider")){$("#stakeSlider").onclick=e=>e.stopPropagation();$("#stakeSlider").oninput=()=>syncStake($("#stakeSlider").value)}
+ }
  $("#sourcePick").onclick=openStakePicker;
  $("#centerPlus").onclick=openStakePicker;
  $("#targetPick").onclick=()=>{if(!sourceMode){toast("Сначала выбери ставку");return}openCatalog()};
@@ -90,42 +98,46 @@ function openCatalog(){
  const source=sourceMode==="gift"?item(selectedSource):null,base=sourceValue();
  const all=sourceMode==="stars"?catalog.concat(starsTargets()):catalog;
  const allowed=all.filter(x=>targetAllowed(x,base,source));
- const renderTargets=list=>'<div class="grid" id="catalogGrid">'+list.map(x=>giftCard(x,false,base)).join("")+'</div>';
- modal("ВЫБОР ЦЕЛИ",'<div class="filter-row"><button class="filter active" data-mult="all">Все</button><button class="filter" data-mult="1.5">x1.5</button><button class="filter" data-mult="2">x2</button><button class="filter" data-mult="2.5">x2.5</button></div><input class="field" id="searchGift" placeholder="Поиск"><div id="targetResults">'+renderTargets(allowed)+'</div>');
- const show=mult=>{
-  let list=allowed;
-  if(mult!=="all"){const m=Number(mult);list=allowed.filter(x=>{const r=targetValue(x)/base;return r>=m*.88&&r<=m*1.12});if(!list.length)list=[...allowed].sort((a,b)=>Math.abs(targetValue(a)/base-m)-Math.abs(targetValue(b)/base-m)).slice(0,8)}
-  const q=($("#searchGift")?.value||"").toLowerCase();list=list.filter(x=>x.name.toLowerCase().includes(q));
-  $("#targetResults").innerHTML=renderTargets(list);
-  $$("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()});
+ targetKind="all";targetMultiplier="all";
+ const kinds=sourceMode==="stars"?[["all","Все"],["regular","Подарки"],["nft","NFT"],["stars","Звёзды"]]:[["all","Все"],["regular","Подарки"],["nft","NFT"]];
+ const kindMarkup='<div class="filter-row target-kinds">'+kinds.map(([key,label],i)=>'<button class="filter '+(i===0?'active':'')+'" data-kind="'+key+'">'+label+'</button>').join("")+'</div>';
+ const multMarkup='<div class="filter-row target-multipliers"><button class="filter active" data-mult="all">Любой x</button><button class="filter" data-mult="1.5">x1.5</button><button class="filter" data-mult="2">x2</button><button class="filter" data-mult="3">x3</button></div>';
+ const renderTargets=list=>list.length?'<div class="grid" id="catalogGrid">'+list.map(x=>giftCard(x,false,base)).join("")+'</div>':'<div class="empty">Нет подходящих целей с таким множителем</div>';
+ modal("ВЫБОР ЦЕЛИ",kindMarkup+multMarkup+'<input class="field" id="searchGift" placeholder="Поиск подарка или NFT"><div id="targetResults">'+renderTargets(allowed)+'</div>');
+ const bindTargets=()=>{$("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{const chosen=item(btn.dataset.key);if(chosen&&isNft(chosen))warmImage(chosen);selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()})};
+ const show=()=>{
+  let list=allowed.filter(x=>targetKind==="all"||(targetKind==="nft"?isNft(x):targetKind==="regular"?(!isNft(x)&&x.type!=="stars"):x.type===targetKind));
+  if(targetMultiplier!=="all"){const m=Number(targetMultiplier);list=list.filter(x=>{const ratio=targetValue(x)/base;return ratio>=m*.90&&ratio<=m*1.10})}
+  const q=($("#searchGift")?.value||"").toLowerCase();list=list.filter(x=>String(x.name||"").toLowerCase().includes(q));
+  $("#targetResults").innerHTML=renderTargets(list);bindTargets();
  };
- $$(".filter").forEach(btn=>btn.onclick=()=>{$$(".filter").forEach(x=>x.classList.toggle("active",x===btn));show(btn.dataset.mult)});
- $("#searchGift").oninput=()=>show($(".filter.active")?.dataset.mult||"all");
- $$("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()});
+ $(".target-kinds .filter").forEach(btn=>btn.onclick=()=>{targetKind=btn.dataset.kind;$(".target-kinds .active")?.classList.remove("active");btn.classList.add("active");show()});
+ $(".target-multipliers .filter").forEach(btn=>btn.onclick=()=>{targetMultiplier=btn.dataset.mult;$(".target-multipliers .active")?.classList.remove("active");btn.classList.add("active");show()});
+ $("#searchGift").oninput=show;bindTargets();
 }
-async function spinPointer(){
+async function spinPointer(serverAngle){
  const pointer=$("#roulettePointer");if(!pointer)return;
+ const finalAngle=Number.isFinite(Number(serverAngle))?((Number(serverAngle)%360)+360)%360:180;
  pointer.style.transition="none";pointer.style.transform="rotate(0deg)";
- const stop=720+Math.random()*360;
- const anim=pointer.animate([{transform:"rotate(0deg)"},{transform:"rotate("+stop+"deg)"}],{duration:4200,easing:"cubic-bezier(.08,.72,.08,1)",fill:"forwards"});
+ const stop=720+finalAngle;
+ const anim=pointer.animate([{transform:"rotate(0deg)"},{transform:"rotate("+stop+"deg)"}],{duration:4100,easing:"cubic-bezier(.08,.72,.08,1)",fill:"forwards"});
  await anim.finished;
- pointer.style.transform="rotate("+(stop%360)+"deg)";anim.cancel();
- await new Promise(r=>setTimeout(r,650));
+ pointer.style.transform="rotate("+finalAngle+"deg)";anim.cancel();
+ await new Promise(r=>setTimeout(r,700));
  pointer.style.transition="transform .42s ease";pointer.style.transform="rotate(0deg)";
  await new Promise(r=>setTimeout(r,440));pointer.style.transition="";
 }
 async function doUpgrade(){
  if(busy||!canPlay())return;
  busy=true;const button=$("#doUpgrade");if(button)button.disabled=true;
- const spin=spinPointer();
  try{
   const starTarget=sourceMode==="stars"&&selectedTarget.startsWith("stars_");
   const payload=sourceMode==="stars"?(starTarget?{target:"stars",targetMultiplier:Number(selectedTarget.slice(6)),stakeStars:stake}:{target:selectedTarget,stakeStars:stake}):{source:selectedSource,target:selectedTarget,stakeStars:0};
   const d=await api("/api/upgrader/upgrade",payload);
-  await spin;
+  await spinPointer(d.wheelAngle);
   toast(d.won?"ПОБЕДА! "+(d.result||"Апгрейд успешен."):(d.result||"Не повезло"));
   selectedTarget="";await refresh();
- }catch(e){await spin.catch(()=>{});toast(e.message)}
+ }catch(e){toast(e.message)}
  finally{busy=false;render()}
 }
 function inventoryPage(){
@@ -159,6 +171,7 @@ async function loadCatalog(){
  const d=await api("/api/upgrader/catalog");
  catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);
  if(!catalog.length)throw Error("Каталог пока недоступен.");
+ preloadNftImages();
 }
 async function refresh(){state=await api("/api/upgrader/state");render()}
 async function init(){
