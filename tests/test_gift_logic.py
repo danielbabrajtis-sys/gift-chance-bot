@@ -403,6 +403,24 @@ class GiftLogicTests(unittest.TestCase):
         self.assertTrue(any("отключены" in reply.lower() for reply in message.replies))
 
 
+    def test_upgrader_chance_has_no_artificial_half_percent_floor(self):
+        self.assertAlmostEqual(main.upgrader_chance_for_values(1, 2000), 0.00048)
+        self.assertAlmostEqual(main.upgrader_chance_for_values(100, 150), 0.64)
+        self.assertEqual(main.upgrader_chance_for_values(1, 1), 0.0)
+
+    def test_upgrader_wheel_angle_matches_server_outcome(self):
+        for chance in (0.00001, 0.2, 0.5, 0.95):
+            half_win = chance * 180
+            for _ in range(100):
+                win_angle = main.upgrader_wheel_angle(chance, True)
+                win_signed = ((win_angle + 180) % 360) - 180
+                self.assertLessEqual(abs(win_signed), half_win + 1e-9)
+
+                lose_angle = main.upgrader_wheel_angle(chance, False)
+                lose_signed = ((lose_angle + 180) % 360) - 180
+                self.assertGreaterEqual(abs(lose_signed), half_win - 1e-9)
+
+
 class FakeMessage:
     def __init__(self, user, text="/gift"):
         self.from_user = user
