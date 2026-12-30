@@ -2223,6 +2223,23 @@ async def start_command(message: Message):
     # Deep link from the group opens the admin-only NFT 50/50 Mini App in private chat.
     start_parts = (message.text or "").split(maxsplit=1)
     payload = start_parts[1].strip() if len(start_parts) > 1 else ""
+    if payload == "upgrader":
+        base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+        if not base_url.startswith("https://"):
+            await message.answer("⚠️ Mini App не подключён: проверь WEBAPP_URL.")
+            return
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(
+                text="🎁 Открыть апгрейдер",
+                web_app=WebAppInfo(url=base_url + "/upgrader?build=arena-20261230-5"),
+            )
+        ]])
+        await message.answer(
+            "🎁 <b>GIFTCHANGE UPGRADER</b>\n\nНажми кнопку ниже, чтобы открыть апгрейдер.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=keyboard,
+        )
+        return
     if payload == "nft50":
         if not is_admin(user.id):
             await message.answer("⛔ Эта рулетка доступна только администраторам.")
@@ -2773,10 +2790,18 @@ async def gift_command(message: Message):
             web_app=WebAppInfo(url=roulette_url),
         )
     else:
-        roulette_button = InlineKeyboardButton(
-            text=("🎁 Открыть апгрейдер" if is_upgrader else "🎡 Открыть рулетку"),
-            url=roulette_url,
-        )
+        if is_upgrader:
+            me = await bot.get_me()
+            private_url = f"https://t.me/{me.username}?start=upgrader"
+            roulette_button = InlineKeyboardButton(
+                text="🎁 Открыть апгрейдер",
+                url=private_url,
+            )
+        else:
+            roulette_button = InlineKeyboardButton(
+                text="🎡 Открыть рулетку",
+                url=roulette_url,
+            )
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[roulette_button]])
     if is_upgrader:
         await message.answer(
