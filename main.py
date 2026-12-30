@@ -6417,13 +6417,19 @@ async def upgrader_api(request):
             db.commit()
         return web.json_response({"ok":True,"key":key,"amount":amount,"starBalance":balance})
     if request.path.endswith("/claim"):
+        try:
+            claim_body = await request.json()
+            selected_key = str(claim_body.get("key") or "")
+        except Exception:
+            selected_key = ""
         with connect_db() as db:
             inv = db.execute("SELECT gift_key,quantity FROM upgrader_inventory WHERE user_id=? AND quantity>0",(uid,)).fetchall()
-            nfts = [(key,qty) for key,qty in inv if is_upgrader_nft(key)]
-            if not nfts: return web.json_response({"error":"В инвентаре нет NFT для выдачи."},status=400)
+            nfts = [(key,qty) for key,qty in inv if is_upgrader_nft(key) and (not selected_key or key == selected_key)]
+            if not nfts: return web.json_response({"error":"Выбери NFT из инвентаря."},status=400)
             for key, qty in nfts:
-                db.execute("INSERT INTO upgrader_claims(user_id,gift_key,quantity,status,created_at) VALUES(?,?,?,'pending',?)",(uid,key,qty,utc_timestamp_string()))
-                db.execute("UPDATE upgrader_inventory SET quantity=0 WHERE user_id=? AND gift_key=?",(uid,key))
+                claim_qty = 1 if selected_key else qty
+                db.execute("INSERT INTO upgrader_claims(user_id,gift_key,quantity,status,created_at) VALUES(?,?,?,'pending',?)",(uid,key,claim_qty,utc_timestamp_string()))
+                db.execute("UPDATE upgrader_inventory SET quantity=quantity-? WHERE user_id=? AND gift_key=?",(claim_qty,uid,key))
         return web.json_response({"ok":True,"message":"Заявка на выдачу NFT отправлена владельцу."})
     return web.json_response({"error":"Неизвестный запрос."},status=404)
 
