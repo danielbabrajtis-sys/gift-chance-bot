@@ -5989,15 +5989,11 @@ async def upgrader_index(request):
     return response
 
 def is_upgrader_admin(user_id):
-    """All bot administrators and explicitly appointed upgrader admins use the admin area."""
+    """Only the bot owner gets upgrader administration; the owner remains a normal player too."""
     try:
-        uid = int(user_id)
+        return is_owner(int(user_id))
     except (TypeError, ValueError):
         return False
-    if is_admin(uid):
-        return True
-    with connect_db() as db:
-        return db.execute("SELECT 1 FROM upgrader_admins WHERE user_id=?", (uid,)).fetchone() is not None
 
 
 def resolve_upgrader_admin_target(raw_target):
@@ -6136,7 +6132,6 @@ async def upgrader_promo_redeem_api(request):
     user=verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data",""))
     if not user: return web.json_response({"error":"Открой мини-приложение через Telegram-бота."},status=401)
     uid=int(user["id"])
-    if is_upgrader_admin(uid): return web.json_response({"error":"Администраторская учётная запись не участвует в играх."},status=403)
     try:
         body=await request.json(); code=str(body.get("code") or "").strip().upper()
         if not re.fullmatch(r"[A-Z0-9_-]{3,24}",code): raise ValueError
@@ -6210,8 +6205,6 @@ async def upgrader_api(request):
     if not user:
         return web.json_response({"error":"Открой мини-приложение через Telegram-бота."}, status=401)
     uid = int(user["id"])
-    if is_upgrader_admin(uid):
-        return web.json_response({"error":"Администраторская учётная запись предназначена только для панели управления."}, status=403)
     if request.path.endswith("/state"):
         with connect_db() as db:
             inv = db.execute("SELECT gift_key,quantity FROM upgrader_inventory WHERE user_id=? AND quantity>0", (uid,)).fetchall()
