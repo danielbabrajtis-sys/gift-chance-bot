@@ -20,11 +20,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
-      - name: Check roulette JavaScript syntax
-        run: node --check roulette_web/app.js
       - name: Check Python syntax
         run: python -m py_compile main.py
+      - name: Check roulette JavaScript syntax
+        run: node --check roulette_web/app.js
       - name: Check upgrader JavaScript syntax
         run: node --check upgrader_web/app.js
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
