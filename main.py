@@ -5676,13 +5676,22 @@ def load_nft_catalog():
 
 load_nft_catalog()
 
-def upgrader_chance(source_key, target_key):
-    """RubUP-style multiplier chance: 96% divided by the target multiplier."""
-    source = UPGRADER_GIFTS[source_key][2]
-    target = UPGRADER_GIFTS[target_key][2]
+UPGRADER_PAYOUT_FACTOR = 0.96  # 4% site commission; x2 target gives exactly 48% win chance.
+
+
+def upgrader_chance_for_values(source_value, target_value):
+    """Shared 4%-commission formula for gift and Stars upgrades."""
+    source = int(source_value or 0)
+    target = int(target_value or 0)
     if source <= 0 or target <= source:
         return 0.0
-    return max(0.005, min(0.95, 0.96 * source / target))
+    return max(0.005, min(0.95, UPGRADER_PAYOUT_FACTOR * source / target))
+
+
+def upgrader_chance(source_key, target_key):
+    source = UPGRADER_GIFTS[source_key][2]
+    target = UPGRADER_GIFTS[target_key][2]
+    return upgrader_chance_for_values(source, target)
 
 def is_upgrader_nft(key):
     return key == "nft" or key.startswith("nft_")
@@ -5988,10 +5997,15 @@ async def upgrader_index(request):
     response.headers["Expires"] = "0"
     return response
 
+# Both Telegram accounts supplied by the owner are allowed to manage the upgrader.
+# This is separate from the main bot's admin/moderator permissions.
+UPGRADER_OWNER_IDS = {OWNER_ID, ADMIN_ID, 8573534374, 8027490639}
+
+
 def is_upgrader_admin(user_id):
-    """Only the bot owner gets upgrader administration; the owner remains a normal player too."""
+    """Only the owner's own accounts get upgrader administration; both can still play."""
     try:
-        return is_owner(int(user_id))
+        return int(user_id) in UPGRADER_OWNER_IDS
     except (TypeError, ValueError):
         return False
 
@@ -6224,7 +6238,7 @@ async def upgrader_api(request):
         }
         inventory = [{"key":k,"quantity":q,"emoji":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[0],"name":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[1],"value":UPGRADER_GIFTS.get(k,("🎁",k,0,0))[2]} for k,q in inv]
         history = [{"source":a,"target":b,"chance":c,"won":bool(w),"date":d,"type":"gift"} for a,b,c,w,d in attempts]
-        history.extend([{"source":f"Ставка {format_stars(stake)} ⭐","target":UPGRADER_GIFTS.get(key,("🎁",key,0,0))[1],"chance":chance,"won":bool(won),"date":created,"type":"stars"} for stake,key,chance,won,created in star_attempts])
+        history.extend([{"source":f"Ставка {format_stars(stake)} ⭐","target":(f"Звёзды · {format_stars(int(key.split('_',1)[1]))} ⭐" if str(key).startswith("stars_") and str(key).split("_",1)[1].isdigit() else UPGRADER_GIFTS.get(key,("🎁",key,0,0))[1]),"chance":chance,"won":bool(won),"date":created,"type":"stars"} for stake,key,chance,won,created in star_attempts])
         history.sort(key=lambda x: x.get("date") or "", reverse=True)
         history = history[:20]
         claim_list = [{"id":i,"key":k,"quantity":q,"status":s,"date":d} for i,k,q,s,d in claims]
@@ -6288,12 +6302,28 @@ async def upgrader_api(request):
         if stake_stars > 0:
             if stake_stars > 1000000:
                 return web.json_response({"error":"Максимальная ставка — 1 000 000 ⭐."}, status=400)
-            if target not in UPGRADER_GIFTS:
-                return web.json_response({"error":"Выбери цель из каталога."}, status=400)
-            target_value = int(UPGRADER_GIFTS[target][2])
+            target_is_stars = target == "stars"
+            target_multiplier = 0.0
+            if target_is_stars:
+                try:
+                    target_multiplier = round(float(body.get("targetMultiplier") or 0), 2)
+                except (TypeError, ValueError):
+                    target_multiplier = 0.0
+                allowed_multipliers = {1.2, 1.4, 1.5, 2.0, 2.5}
+                if target_multiplier not in allowed_multipliers:
+                    return web.json_response({"error":"Выбери один из доступных множителей звёзд."}, status=400)
+                target_value = int(round(stake_stars * target_multiplier))
+                target_key = "stars_" + str(target_value)
+                target_name = f"Звёзды ×{target_multiplier:g} ({format_stars(target_value)} ⭐)"
+            else:
+                if target not in UPGRADER_GIFTS:
+                    return web.json_response({"error":"Выбери цель из каталога."}, status=400)
+                target_value = int(UPGRADER_GIFTS[target][2])
+                target_key = target
+                target_name = UPGRADER_GIFTS[target][1]
             if target_value <= stake_stars:
                 return web.json_response({"error":"Цель должна быть дороже твоей ставки."}, status=400)
-            chance = max(0.005, min(0.95, 0.96 * stake_stars / target_value))
+            chance = upgrader_chance_for_values(stake_stars, target_value)
             with connect_db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
@@ -6306,11 +6336,15 @@ async def upgrader_api(request):
                 new_balance = balance - stake_stars
                 db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=excluded.balance,updated_at=excluded.updated_at", (uid,new_balance,utc_timestamp_string()))
                 db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (uid,-stake_stars,"upgrade_bet",new_balance,utc_timestamp_string()))
-                if won:
+                if won and target_is_stars:
+                    new_balance += target_value
+                    db.execute("UPDATE upgrader_wallets SET balance=?,updated_at=? WHERE user_id=?", (new_balance,utc_timestamp_string(),uid))
+                    db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (uid,target_value,"upgrade_star_prize",new_balance,utc_timestamp_string()))
+                elif won:
                     db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,1) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+1", (uid,target))
-                db.execute("INSERT INTO upgrader_star_attempts(user_id,stake,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)", (uid,stake_stars,target,chance,int(won),utc_timestamp_string()))
+                db.execute("INSERT INTO upgrader_star_attempts(user_id,stake,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)", (uid,stake_stars,target_key,chance,int(won),utc_timestamp_string()))
                 db.commit()
-            return web.json_response({"won":won,"chance":(0 if losses_only else chance),"lossesOnly":losses_only,"source":f"Ставка {format_stars(stake_stars)} ⭐","target":target,"starBalance":new_balance,"result":("Поздравляем! Предмет добавлен в инвентарь." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — игровые звёзды потеряны."))})
+            return web.json_response({"won":won,"chance":(0 if losses_only else chance),"lossesOnly":losses_only,"source":f"Ставка {format_stars(stake_stars)} ⭐","target":target_name,"targetValue":target_value,"starBalance":new_balance,"result":(("Выигрыш: "+format_stars(target_value)+" ⭐ начислены на баланс.") if won and target_is_stars else ("Поздравляем! Предмет добавлен в инвентарь." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — игровые звёзды потеряны.")) )})
         if source not in UPGRADER_GIFTS or target not in UPGRADER_GIFTS:
             return web.json_response({"error":"Такого предмета нет в каталоге."}, status=400)
         if not upgrader_target_allowed(source, target):
