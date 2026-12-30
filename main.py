@@ -2241,7 +2241,7 @@ async def start_command(message: Message):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(
                 text="🎁 Открыть апгрейдер",
-                web_app=WebAppInfo(url=base_url + "/upgrader?build=den-upgrader-assets-20261230-2"),
+                web_app=WebAppInfo(url=base_url + "/upgrader?build=den-upgrader-assets-20261230-3"),
             )
         ]])
         await message.answer(
@@ -2279,7 +2279,7 @@ async def start_command(message: Message):
     rows = []
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
-    roulette_url = ((base_url + "/upgrader?build=den-upgrader-assets-20261230-2") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
+    roulette_url = ((base_url + "/upgrader?build=den-upgrader-assets-20261230-3") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if roulette_url.startswith("https://"):
         rows.append([InlineKeyboardButton(text=("🎁 Открыть апгрейдер" if is_upgrader else "🎡 Открыть рулетку"), web_app=WebAppInfo(url=roulette_url))])
     rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
@@ -2785,7 +2785,7 @@ async def gift_command(message: Message):
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
     # Separate versioned URL for the gift upgrader; keep the classic roulette unchanged.
-    roulette_url = ((base_url + "/upgrader?build=den-upgrader-assets-20261230-2") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
+    roulette_url = ((base_url + "/upgrader?build=den-upgrader-assets-20261230-3") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if not roulette_url.startswith("https://"):
         await message.answer(
             "🎡 Рулетка пока не подключена. Попробуй немного позже.",
@@ -6950,6 +6950,7 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/upgrader/upgrade", upgrader_api)
     app.router.add_post("/api/upgrader/wheel", upgrader_api)
     app.router.add_post("/api/upgrader/market/buy", upgrader_api)
+    app.router.add_post("/api/upgrader/inventory/sell", upgrader_api)
     async def upgrader_static_asset(request):
         filename = request.match_info["filename"]
         if filename not in {"app.js", "style.css", "sukuna-cat.svg"}:
