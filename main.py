@@ -5850,7 +5850,7 @@ async def upgrader_catalog_api(request):
                 image=model.get("image") or (f"https://starprice.net/uploads/gifts/{urllib.parse.quote(slug, safe='')}/{urllib.parse.quote(model_slug, safe='')}.webp" if slug and model_slug else "")
                 UPGRADER_GIFTS[key]=("💎",gift_name+" · "+model_name,value,0.0)
                 collectibles.append({"key":key,"slug":slug,"modelSlug":model_slug,
-                    "name":gift_name+" · "+model_name,"image":image,"valueStars":value,
+                    "name":gift_name+" · "+model_name,"image":image,"imageFallback":(f"https://fragment.com/file/gifts/{urllib.parse.quote(slug, safe='')}/thumb.webp" if slug else ""),"valueStars":value,
                     "type":"nft","canBuy":False,"marketPrice":mf.get("price"),
                     "currency":mf.get("currency"),"market":mf.get("market"),
                     "updatedAt":mf.get("updated_at") or row.get("updated_at"),"url":row.get("url")})
@@ -5862,7 +5862,7 @@ async def upgrader_catalog_api(request):
                     key="nft_market_"+slug
                     UPGRADER_GIFTS[key]=("💎",gift_name,value,0.0)
                     collectibles.append({"key":key,"slug":slug,"name":gift_name,
-                        "image":row.get("image") or (f"https://starprice.net/uploads/gifts/{urllib.parse.quote(slug, safe='')}.webp" if slug else ""),"valueStars":value,"type":"nft",
+                        "image":row.get("image") or (f"https://starprice.net/uploads/gifts/{urllib.parse.quote(slug, safe='')}.webp" if slug else ""),"imageFallback":(f"https://fragment.com/file/gifts/{urllib.parse.quote(slug, safe='')}/thumb.webp" if slug else ""),"valueStars":value,"type":"nft",
                         "canBuy":False,"marketPrice":floor.get("price"),"currency":floor.get("currency"),
                         "market":floor.get("market"),"updatedAt":floor.get("updated_at") or row.get("updated_at"),
                         "url":row.get("url")})
