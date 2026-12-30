@@ -26,7 +26,7 @@
 .source-pick{border:1px solid var(--line);background:#1b1115;color:var(--text);border-radius:13px;padding:12px 5px}
 .source-pick .source-preview{min-height:110px;justify-content:center}
 .pick{cursor:pointer}
-.roulette-pointer{position:absolute;z-index:6;left:50%;top:24px;width:4px;height:104px;margin-left:-2px;border-radius:5px;background:linear-gradient(180deg,#fff 0%,#ffd36b 70%,#e33c4c 100%);box-shadow:0 0 9px #fff9;transform-origin:50% 104px;transform:rotate(0deg);pointer-events:none}
+.roulette-pointer{border:0;filter:none;position:absolute;z-index:6;left:50%;top:24px;width:4px;height:104px;margin-left:-2px;border-radius:5px;background:linear-gradient(180deg,#fff 0%,#ffd36b 70%,#e33c4c 100%);box-shadow:0 0 9px #fff9;transform-origin:50% 104px;transform:rotate(0deg);pointer-events:none}
 .roulette-pointer:before{content:"";position:absolute;top:-8px;left:-5px;width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:12px solid #fff;filter:drop-shadow(0 1px 3px #000)}
 .inventory-summary{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:11px}
 .inventory-summary b{color:#fff;font-size:15px}
