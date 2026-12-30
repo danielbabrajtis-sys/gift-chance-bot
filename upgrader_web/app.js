@@ -10,8 +10,8 @@ const headers=()=>({"Content-Type":"application/json","X-Telegram-Init-Data":tg?
 async function api(url,body){const r=await fetch(url,{method:body?"POST":"GET",headers:headers(),cache:"no-store",...(body?{body:JSON.stringify(body)}:{})});const d=await r.json().catch(()=>({error:"Ответ сервера не JSON"}));if(!r.ok)throw Error(d.error||("HTTP "+r.status));return d}
 function toast(s){const n=document.createElement("div");n.className="toast";n.textContent=s;document.body.append(n);setTimeout(()=>n.remove(),3200)}
 const image=x=>x?.image||x?.imageUrl||"";
-function warmImage(x){const url=image(x);if(!url||preloadedImages.has(url))return preloadedImages.get(url)||Promise.resolve();const promise=new Promise(resolve=>{const img=new Image();img.onload=()=>resolve(true);img.onerror=()=>resolve(false);img.src=url});preloadedImages.set(url,promise);return promise}
-function preloadNftImages(){const list=catalog.filter(isNft).filter(x=>image(x)).sort((a,b)=>targetValue(a)-targetValue(b)).slice(0,120);let index=0;const worker=async()=>{while(index<list.length){const x=list[index++];await warmImage(x)}};for(let i=0;i<5;i++)worker()}
+function warmImage(x){const url=image(x);if(!url)return Promise.resolve(null);if(preloadedImages.has(url))return preloadedImages.get(url);const promise=new Promise(resolve=>{const img=new Image();img.decoding="async";img.onload=async()=>{try{if(img.decode)await img.decode()}catch(_){}resolve(img)};img.onerror=()=>resolve(null);img.src=url;if(img.complete&&img.naturalWidth>0)resolve(img)});preloadedImages.set(url,promise);return promise}
+async function preloadNftImages(onProgress=()=>{}){const urls=[...new Set(catalog.filter(isNft).map(image).filter(Boolean))];let index=0,done=0;onProgress(0,urls.length);const worker=async()=>{while(index<urls.length){const url=urls[index++];await warmImage({image:url});done++;onProgress(done,urls.length)}};await Promise.all(Array.from({length:Math.min(6,urls.length)},worker));onProgress(urls.length,urls.length)}
 function isNft(x){return String(x?.key||"").startsWith("nft_")||x?.key==="nft"||x?.type==="nft"}
 function art(x,showImage=true){
  const fallback=isNft(x)?'<div class="nft-mark">NFT</div>':'<div class="gift-placeholder">'+(x?.emoji||"🎁")+'</div>';
@@ -28,6 +28,8 @@ function starsTargets(){return [1.5,2,3].map(multiplier=>({key:"stars_"+String(m
 const item=k=>catalog.find(x=>x.key===k)||starsTargets().find(x=>x.key===k)||state?.gifts?.find(x=>x.key===k)||state?.inventory?.find(x=>x.key===k);
 function sourceValue(){return sourceMode==="stars"?Number(stake):sourceMode==="gift"?Number(item(selectedSource)?.valueStars||item(selectedSource)?.value||0):0}
 function targetValue(x){return Number(x?.valueStars||x?.value||0)}
+function multiplierCandidate(multiplier){const base=sourceValue();if(!base)return null;const source=sourceMode==="gift"?item(selectedSource):null;const pool=(sourceMode==="stars"?catalog.concat(starsTargets()):catalog).filter(x=>targetAllowed(x,base,source));return pool.filter(x=>{const ratio=targetValue(x)/base;return ratio>=multiplier*.90&&ratio<=multiplier*1.10}).sort((a,b)=>Math.abs(targetValue(a)/base-multiplier)-Math.abs(targetValue(b)/base-multiplier))[0]||null}
+function chooseMultiplier(multiplier){const target=multiplierCandidate(multiplier);if(!target){toast("Нет подарка с подходящим множителем ×"+multiplier);return}selectedTarget=target.key;render()}
 function chanceFor(x){const a=sourceValue(),b=targetValue(x);return a>0&&b>a?Math.min(.95,.96*a/b):0}
 function chanceLabel(chance){const pct=chance*100;return pct<0.01?pct.toFixed(4)+"%":pct<1?pct.toFixed(3)+"%":pct.toFixed(1)+"%"}
 function render(){
@@ -60,7 +62,8 @@ function upgradePage(){
   :sourceMode==="gift"?'<div class="source-preview">'+(source?art(source):'<div class="gift-placeholder">🎁</div>')+'<b>'+(source?esc(source.name):"")+'</b><small>'+(source?money(source.valueStars||source.value)+" ⭐":"")+'</small></div>'
   :'<div class="source-preview"><b>Выбрать ставку</b></div>';
  $("#view").innerHTML=heading("АПГРЕЙД")
- +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick">'+sourceCard+'</div><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick" id="targetPick">'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Цель")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Выбрать")+'</small></button></div>'
+ +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick"><span class="pick-label">ВАША СТАВКА</span>'+sourceCard+'</div><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick target-pick" id="targetPick"><span class="pick-label">ЖЕЛАЕМАЯ ЦЕЛЬ</span>'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Выбрать подарок")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Каталог подарков") +'</small>'+(target?'<em class="target-ratio">×'+(targetValue(target)/Math.max(1,sourceValue())).toFixed(2)+'</em>':"")+'</button></div>'
+ +'<div class="quick-multipliers"><div class="quick-title">БЫСТРЫЙ ВЫБОР МНОЖИТЕЛЯ</div><div class="quick-row">'+[1.5,2,4,8].map(m=>'<button class="quick-multiplier '+(target&&Math.abs(targetValue(target)/Math.max(1,sourceValue())-m)<=m*.10?"active":"") +'" data-multiplier="'+m+'" '+(!multiplierCandidate(m)?"disabled":"")+'><b>×'+m+'</b><small>'+(multiplierCandidate(m)?"Подобрать цель":"Нет цели") +'</small></button>').join("")+'</div></div>'
  +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?chanceLabel(chanceFor(target)):"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer" id="roulettePointer"></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?chanceLabel(chanceFor(target)):"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?chanceLabel(1-chanceFor(target)):"—")+'</b></span></div></div>'
  +'<button class="action" id="doUpgrade" '+(!target||!chanceFor(target)||!canPlay()||busy?"disabled":"")+'>'+(sourceMode==="stars"?"АПГРЕЙД ЗА ⭐":"АПГРЕЙД")+'</button>'
  +(sourceMode==="stars"&&stake>balance?'<div class="sub error-note">Недостаточно ⭐</div>':"")+'</section>';
@@ -72,6 +75,7 @@ function upgradePage(){
  $("#sourcePick").onclick=openStakePicker;
  $("#centerPlus").onclick=openStakePicker;
  $("#targetPick").onclick=()=>{if(!sourceMode){toast("Сначала выбери ставку");return}openCatalog()};
+ $(".quick-multiplier").forEach(btn=>btn.onclick=()=>chooseMultiplier(Number(btn.dataset.multiplier)));
  $("#doUpgrade").onclick=doUpgrade;
 }
 function modal(title,content){
@@ -138,7 +142,8 @@ async function doUpgrade(){
   const d=await api("/api/upgrader/upgrade",payload);
   await spinPointer(d.wheelAngle);
   toast(d.won?"ПОБЕДА! "+(d.result||"Апгрейд успешен."):(d.result||"Не повезло"));
-  selectedTarget="";await refresh();
+  selectedSource="";selectedTarget="";sourceMode="";
+  await refresh();
  }catch(e){toast(e.message)}
  finally{busy=false;render()}
 }
@@ -171,17 +176,19 @@ function profilePage(){
  +'<div class="section-title">ИСТОРИЯ</div><section class="panel">'+((state?.history||[]).map(x=>'<div class="row"><div><b>'+esc(x.source)+' → '+esc(x.target)+'</b><small>'+esc(x.date||"")+'</small></div><b class="'+(x.won?"win":"loss")+'">'+(x.won?"ПОБЕДА":"ПРОИГРЫШ")+'</b></div>').join("")||'<div class="empty">История пуста</div>')+'</section>';
  $("#redeemPromo").onclick=async()=>{try{const d=await api("/api/upgrader/promo/redeem",{code:$("#promoCode").value});toast("Начислено "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}};
 }
-async function loadCatalog(){
+async function loadCatalog(onProgress=()=>{}){
  const d=await api("/api/upgrader/catalog");
  catalogUpdatedAt=d.updatedAt||"";
  catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);
  if(!catalog.length)throw Error("Каталог пока недоступен.");
- preloadNftImages();
+ await preloadNftImages(onProgress);
 }
 async function refresh(){state=await api("/api/upgrader/state");render()}
+function bootProgress(done,total){const bar=$("#bootProgressBar"),label=$("#bootProgressText"),status=$("#bootStatus");if(!bar||!label)return;const pct=total?Math.round(done/total*100):100;bar.style.width=pct+"%";label.textContent=total?done+" / "+total+" NFT-картинок": "NFT-картинки не найдены";if(status)status.textContent=total?"Загружаем изображения подарков…":"Подготавливаем каталог…"}
 async function init(){
- try{await loadCatalog();await refresh()}
- catch(e){$("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';console.error(e)}
+ const boot=$("#bootScreen");
+ try{await loadCatalog(bootProgress);bootProgress(1,1);if($("#bootStatus"))$("#bootStatus").textContent="Загружаем ваш инвентарь…";await refresh();if(boot){boot.classList.add("boot-ready");setTimeout(()=>boot.remove(),220)}}
+ catch(e){if(boot)boot.remove();$("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';console.error(e)}
 }
 $$(".tab").forEach(btn=>btn.onclick=()=>{page=btn.dataset.page;render()});
 init();
