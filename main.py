@@ -2279,7 +2279,7 @@ async def start_command(message: Message):
     rows = []
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
-    roulette_url = ((base_url + "/upgrader?build=reborn-2") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
+    roulette_url = ((base_url + "/upgrader?build=den-cache-fix-20261230-1") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if roulette_url.startswith("https://"):
         rows.append([InlineKeyboardButton(text=("🎁 Открыть апгрейдер" if is_upgrader else "🎡 Открыть рулетку"), web_app=WebAppInfo(url=roulette_url))])
     rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
@@ -2785,7 +2785,7 @@ async def gift_command(message: Message):
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
     # Separate versioned URL for the gift upgrader; keep the classic roulette unchanged.
-    roulette_url = ((base_url + "/upgrader?build=reborn-2") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
+    roulette_url = ((base_url + "/upgrader?build=den-cache-fix-20261230-1") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if not roulette_url.startswith("https://"):
         await message.answer(
             "🎡 Рулетка пока не подключена. Попробуй немного позже.",
