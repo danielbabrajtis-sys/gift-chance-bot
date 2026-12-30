@@ -63,7 +63,7 @@ function upgradePage(){
   :'<div class="source-preview"><b>Выбрать ставку</b></div>';
  $("#view").innerHTML=heading("АПГРЕЙД")
  +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick"><span class="pick-label">ВАША СТАВКА</span>'+sourceCard+'</div><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick target-pick" id="targetPick"><span class="pick-label">ЖЕЛАЕМАЯ ЦЕЛЬ</span>'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Выбрать подарок")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Каталог подарков") +'</small>'+(target?'<em class="target-ratio">×'+(targetValue(target)/Math.max(1,sourceValue())).toFixed(2)+'</em>':"")+'</button></div>'
- +'<div class="quick-multipliers"><div class="quick-title">БЫСТРЫЙ ВЫБОР МНОЖИТЕЛЯ</div><div class="quick-row">'+[1.5,2,4,8].map(m=>'<button class="quick-multiplier '+(target&&Math.abs(targetValue(target)/Math.max(1,sourceValue())-m)<=m*.10?"active":"") +'" data-multiplier="'+m+'" '+(!multiplierCandidate(m)?"disabled":"")+'><b>×'+m+'</b><small>'+(multiplierCandidate(m)?"Подобрать цель":"Нет цели") +'</small></button>').join("")+'</div></div>'
+ +'<div class="quick-multipliers"><div class="quick-title">БЫСТРЫЙ ВЫБОР МНОЖИТЕЛЯ</div><div class="quick-row">'+[1.5,2,4,8].map(m=>'<button class="quick-multiplier '+(target&&Math.abs(targetValue(target)/Math.max(1,sourceValue())-m)<=m*.10?"active":"") +'" data-multiplier="'+m+'" '+(!multiplierCandidate(m)?"disabled":"")+'><b>×'+m+'</b><small>'+(multiplierCandidate(m)?"Подобрать цель":"Нет цели") +'</small></button>').join("")+'</div><div class="custom-multiplier"><input class="field" id="customMultiplier" type="number" min="1.01" max="1000" step="0.01" placeholder="Например, 2.75"><button class="small-action" id="applyCustomMultiplier">ПРИМЕНИТЬ ×</button></div></div>'
  +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?chanceLabel(chanceFor(target)):"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer" id="roulettePointer"></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?chanceLabel(chanceFor(target)):"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?chanceLabel(1-chanceFor(target)):"—")+'</b></span></div></div>'
  +'<button class="action" id="doUpgrade" '+(!target||!chanceFor(target)||!canPlay()||busy?"disabled":"")+'>'+(sourceMode==="stars"?"АПГРЕЙД ЗА ⭐":"АПГРЕЙД")+'</button>'
  +(sourceMode==="stars"&&stake>balance?'<div class="sub error-note">Недостаточно ⭐</div>':"")+'</section>';
@@ -75,7 +75,9 @@ function upgradePage(){
  $("#sourcePick").onclick=openStakePicker;
  $("#centerPlus").onclick=openStakePicker;
  $("#targetPick").onclick=()=>{if(!sourceMode){toast("Сначала выбери ставку");return}openCatalog()};
- $$(".quick-multiplier").forEach(btn=>btn.onclick=()=>chooseMultiplier(Number(btn.dataset.multiplier)));
+ $(".quick-multiplier").forEach(btn=>btn.onclick=()=>chooseMultiplier(Number(btn.dataset.multiplier)));
+ $("#applyCustomMultiplier").onclick=chooseCustomMultiplier;
+ $("#customMultiplier").onkeydown=e=>{if(e.key==="Enter")chooseCustomMultiplier()};
  $("#doUpgrade").onclick=doUpgrade;
 }
 function modal(title,content){
@@ -97,13 +99,24 @@ function openStakePicker(){
 }
 function targetAllowed(x,base,source){
  const value=targetValue(x);if(value<=base)return false;
+ if(isNft(x)&&chanceForValue(base,value)<.01)return false;
  if(sourceMode==="gift"&&source&&isNft(source)&&isNft(x))return value>=base+100;
  return true;
+}
+function chanceForValue(base,value){return base>0&&value>base?Math.min(.95,.96*base/value):0}
+function chooseCustomMultiplier(){
+ const input=$("#customMultiplier"),mult=Number(input?.value);
+ if(!Number.isFinite(mult)||mult<=1){toast("Укажи множитель больше ×1");return}
+ const base=sourceValue(),source=sourceMode==="gift"?item(selectedSource):null;
+ const pool=(sourceMode==="stars"?catalog.concat(starsTargets()):catalog).filter(x=>targetAllowed(x,base,source));
+ const target=pool.sort((a,b)=>Math.abs(targetValue(a)/base-mult)-Math.abs(targetValue(b)/base-mult))[0];
+ if(!target){toast("Нет доступной цели для такого множителя");return}
+ selectedTarget=target.key;render();
 }
 function openCatalog(){
  const source=sourceMode==="gift"?item(selectedSource):null,base=sourceValue();
  const all=sourceMode==="stars"?catalog.concat(starsTargets()):catalog;
- const allowed=all.filter(x=>targetAllowed(x,base,source));
+ const allowed=all.filter(x=>targetAllowed(x,base,source)).sort((a,b)=>targetValue(a)-targetValue(b));
  targetKind="all";targetMultiplier="all";
  const kinds=sourceMode==="stars"?[["all","Все"],["regular","Подарки"],["nft","NFT"],["stars","Звёзды"]]:[["all","Все"],["regular","Подарки"],["nft","NFT"]];
  const kindMarkup='<div class="filter-row target-kinds">'+kinds.map(([key,label],i)=>'<button class="filter '+(i===0?'active':'')+'" data-kind="'+key+'">'+label+'</button>').join("")+'</div>';
@@ -149,14 +162,14 @@ async function doUpgrade(){
 }
 function inventoryPage(){
  const units=inventoryUnits(),nfts=units.filter(isNft),sellable=units.filter(x=>!isNft(x));
- const cards=units.map(x=>'<div class="inventory-item"><div class="inventory-art">'+art(x)+'</div><div class="inventory-info"><b>'+esc(x.name||x.key)+'</b><small>'+money(x.valueStars||x.value)+' ⭐</small></div><div class="inventory-actions">'+(isNft(x)?'<button class="small-action" data-claim="'+esc(x.key)+'">Выдать</button>':'<button class="small-action" data-sell="'+esc(x.key)+'">Продать</button>')+'<button class="small-action" data-play="'+esc(x.key)+'">Апгрейд</button></div></div>').join("");
+ const cards=units.map(x=>'<div class="inventory-item"><div class="inventory-art">'+art(x)+'</div><div class="inventory-info"><b>'+esc(x.name||x.key)+'</b><small>'+money(x.valueStars||x.value)+' ⭐</small></div><div class="inventory-actions">'+(isNft(x)?'<button class="small-action" data-claim="'+esc(x.key)+'">Выдать</button>':'')+'<button class="small-action" data-sell="'+esc(x.key)+'">Продать</button><button class="small-action" data-play="'+esc(x.key)+'">Апгрейд</button></div></div>').join("");
  $("#view").innerHTML=heading("ИНВЕНТАРЬ")+'<section class="panel inventory-summary"><b>'+units.length+' предметов</b><span>'+nfts.length+' NFT · '+sellable.length+' подарков</span></section>'+ (cards||'<div class="empty">Пока пусто</div>');
  $$("[data-sell]").forEach(btn=>btn.onclick=async()=>{try{const d=await api("/api/upgrader/inventory/sell",{key:btn.dataset.sell});toast("Продано за "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}});
  $$("[data-play]").forEach(btn=>btn.onclick=()=>{sourceMode="gift";selectedSource=btn.dataset.play;selectedTarget="";page="upgrade";render()});
  $$("[data-claim]").forEach(btn=>btn.onclick=async()=>{try{const d=await api("/api/upgrader/claim",{key:btn.dataset.claim});toast(d.message||"Заявка отправлена");await refresh()}catch(e){toast(e.message)}});
 }
 function marketPage(){
- const regular=catalog.filter(x=>x.type==="regular"),nfts=catalog.filter(isNft);
+ const regular=catalog.filter(x=>x.type==="regular"),nfts=catalog.filter(isNft).sort((a,b)=>targetValue(a)-targetValue(b));
  const nftCards=nfts.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>Флор: '+(x.marketPrice?money(x.marketPrice)+" "+esc(x.marketCurrency||""):"нет лотов")+'</small><em>≈ '+money(x.valueStars)+' ⭐'+(x.marketName?" · "+esc(x.marketName):"")+'</em></div>').join("");
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
  $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Рыночные цены · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
@@ -171,7 +184,8 @@ async function buy(key){
 function profilePage(){
  const s=state?.stats||{};
  $("#view").innerHTML=heading("ПРОФИЛЬ",esc(state?.user?.name||"Игрок"))
- +'<section class="panel"><div class="section-title">БАЛАНС</div><h1 class="gold">'+money(state?.starBalance)+' ⭐</h1><div class="sub">Раундов: '+money(s.rounds)+' · Побед: '+money(s.wins)+'</div></section>'
+ +'<section class="panel profile-hero"><div class="section-title">ТВОЙ ПРОФИЛЬ</div><h1 class="gold">'+money(state?.starBalance)+' ⭐</h1><small>Текущий баланс</small></section>'
+ +'<div class="profile-stats"><div class="profile-stat"><small>ПОТРАЧЕНО</small><b>'+money(s.turnover)+' ⭐</b></div><div class="profile-stat"><small>ПОБЕДЫ</small><b>'+money(s.wins)+'</b></div><div class="profile-stat"><small>ШАНС ПОБЕДЫ</small><b>'+Number(s.winRate||0).toLocaleString("ru-RU")+'%</b></div><div class="profile-stat"><small>ВСЕГО РАУНДОВ</small><b>'+money(s.rounds)+'</b></div><div class="profile-stat"><small>САМЫЙ ДОРОГОЙ ВЫИГРЫШ</small><b>'+money(s.biggestWin)+' ⭐</b></div><div class="profile-stat"><small>ЛЮБИМЫЙ РЕЖИМ</small><b>'+esc(s.favoriteGame||"Пока нет данных")+'</b></div></div>'
  +'<section class="panel"><b>ПРОМОКОД</b><input class="field" id="promoCode" placeholder="Промокод"><button class="action" id="redeemPromo">АКТИВИРОВАТЬ</button></section>'
  +'<div class="section-title">ИСТОРИЯ</div><section class="panel">'+((state?.history||[]).map(x=>'<div class="row"><div><b>'+esc(x.source)+' → '+esc(x.target)+'</b><small>'+esc(x.date||"")+'</small></div><b class="'+(x.won?"win":"loss")+'">'+(x.won?"ПОБЕДА":"ПРОИГРЫШ")+'</b></div>').join("")||'<div class="empty">История пуста</div>')+'</section>';
  $("#redeemPromo").onclick=async()=>{try{const d=await api("/api/upgrader/promo/redeem",{code:$("#promoCode").value});toast("Начислено "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}};
