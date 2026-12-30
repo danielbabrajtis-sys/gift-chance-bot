@@ -239,3 +239,12 @@ body{background:#080b10;color:var(--text);font-family:Inter,Arial,sans-serif}
 .roulette-hub{position:absolute;z-index:4;left:50%;top:50%;width:43px;height:43px;display:grid;place-items:center;transform:translate(-50%,-50%);border-radius:50%;border:3px solid #dce8f5;background:radial-gradient(circle,#304a63,#111923);color:#ffd36d;font-size:19px;box-shadow:0 3px 12px #0009}
 .roulette-caption{margin-top:13px;font-size:8px;font-weight:900;letter-spacing:1px;color:#a9c9e8;text-align:center}
 @media(min-width:480px){.roulette-disc{width:260px;height:260px}}
+
+/* Wallet roulette + internal gift market */
+.dock{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
+.dock .tab{min-width:0;padding:8px 2px}
+.dock .tab small{font-size:9px;white-space:nowrap}
+.catalog-grid .catalog-item .upgrade-button{width:100%;margin-top:8px;padding:9px 5px;font-size:10px}
+.catalog-grid article.catalog-item{cursor:default}
+.stars-input-wrap{margin:14px 0}
+.stars-input-wrap input{width:100%;min-width:0}
