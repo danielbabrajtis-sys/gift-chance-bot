@@ -5835,7 +5835,7 @@ async def upgrader_catalog_api(request):
                 mf=model.get("floor") if isinstance(model.get("floor"),dict) else {}
                 value=market_star_value(model.get("offers",[]),mf)
                 model_slug=str(model.get("slug") or "")
-                if not model_slug or value<=0: continue
+                if not model_slug: continue
                 key="nft_market_"+slug+"_"+model_slug
                 model_name=str(model.get("name") or model_slug)
                 image=model.get("image") or row.get("image") or ""
@@ -5845,7 +5845,7 @@ async def upgrader_catalog_api(request):
                     "type":"nft","canBuy":False,"marketPrice":mf.get("price"),
                     "currency":mf.get("currency"),"market":mf.get("market"),
                     "updatedAt":mf.get("updated_at") or row.get("updated_at"),"url":row.get("url")})
-                priced_models += 1
+                if value > 0: priced_models += 1
             if not priced_models:
                 floor=row.get("floor") if isinstance(row.get("floor"),dict) else {}
                 value=market_star_value(row.get("offers",[]),floor)
