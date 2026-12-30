@@ -2,7 +2,7 @@
 const tg=window.Telegram?.WebApp||null;
 if(tg){tg.ready();tg.expand()}
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-let page="upgrade",state=null,catalog=[],selectedSource="",selectedTarget="",busy=false,stake=1,sourceMode="",targetKind="all",targetMultiplier="all";
+let page="upgrade",state=null,catalog=[],catalogUpdatedAt="",selectedSource="",selectedTarget="",busy=false,stake=1,sourceMode="",targetKind="all",targetMultiplier="all";
 const preloadedImages=new Map();
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=n=>Number(n||0).toLocaleString("ru-RU");
@@ -149,10 +149,12 @@ function inventoryPage(){
  $$("[data-claim]").forEach(btn=>btn.onclick=async()=>{try{const d=await api("/api/upgrader/claim",{key:btn.dataset.claim});toast(d.message||"Заявка отправлена");await refresh()}catch(e){toast(e.message)}});
 }
 function marketPage(){
- const regular=catalog.filter(x=>x.type==="regular");
- $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарков <b>'+regular.length+'</b></span></div><input class="field" id="marketSearch" placeholder="Найти подарок"><div class="grid" id="marketGrid">'+regular.map(x=>giftCard(x,false)).join("")+'</div>';
- $("#marketSearch").oninput=()=>{$$("#marketGrid .gift").forEach(btn=>{btn.hidden=!btn.textContent.toLowerCase().includes($("#marketSearch").value.toLowerCase())})};
- $$("#marketGrid .gift").forEach(btn=>btn.onclick=()=>buy(btn.dataset.key));
+ const regular=catalog.filter(x=>x.type==="regular"),nfts=catalog.filter(isNft);
+ const nftCards=nfts.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>Флор: '+(x.marketPrice?money(x.marketPrice)+" "+esc(x.marketCurrency||""):"нет лотов")+'</small><em>≈ '+money(x.valueStars)+' ⭐'+(x.marketName?" · "+esc(x.marketName):"")+'</em></div>').join("");
+ const regularCards=regular.map(x=>giftCard(x,false)).join("");
+ $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Рыночные цены · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
+ $("#marketSearch").oninput=()=>{const q=$("#marketSearch").value.toLowerCase();$("#marketRegular .gift").forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(q));$("#marketNfts .market-card").forEach(card=>card.hidden=!card.dataset.marketName.toLowerCase().includes(q))};
+ $("#marketRegular .gift").forEach(btn=>btn.onclick=()=>buy(btn.dataset.key));
 }
 async function buy(key){
  const x=catalog.find(g=>g.key===key);if(!x||!x.canBuy){toast("Недоступно для покупки");return}
@@ -169,6 +171,7 @@ function profilePage(){
 }
 async function loadCatalog(){
  const d=await api("/api/upgrader/catalog");
+ catalogUpdatedAt=d.updatedAt||"";
  catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);
  if(!catalog.length)throw Error("Каталог пока недоступен.");
  preloadNftImages();
