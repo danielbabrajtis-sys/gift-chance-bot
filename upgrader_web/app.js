@@ -1,7 +1,7 @@
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-let page="upgrade", profileTab="overview", state=null, marketCatalog=[], marketModels=[], marketDetails={}, marketDetailPromises={}, selectedSource="", selectedTarget="", mode="gift", stakeStarsAmount=100, busy=false, picker=null, pickerQuery="", marketDetail=null, detailLoading=false, spinResult=null;
+let page="games", profileTab="overview", state=null, marketCatalog=[], marketModels=[], marketDetails={}, marketDetailPromises={}, selectedSource="", selectedTarget="", mode="gift", stakeStarsAmount=100, busy=false, picker=null, pickerQuery="", marketDetail=null, detailLoading=false, spinResult=null;
 const fmt=n=>Number(n||0).toLocaleString("ru-RU");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const safeUrl=s=>{try{const u=new URL(String(s||""),location.href);return ["https:","http:"].includes(u.protocol)?u.href:""}catch(_){return ""}};
@@ -119,7 +119,27 @@ function profilePage(){
 }
 function historyList(items){if(!items.length)return '<div class="inline-empty">История пока пуста.</div>';return '<div class="history-list">'+items.map(x=>'<div class="history-row"><span class="history-status '+(x.won?"win":"lose")+'">'+(x.won?"✓":"×")+'</span><div><b>'+esc(x.type==="stars"?x.source:giftName(x.source))+' → '+esc(giftName(x.target))+'</b><small>'+esc(x.date||"")+' · '+pct(Number(x.chance||0)*100)+'%</small></div><strong class="'+(x.won?"positive":"negative")+'">'+(x.won?"Успех":"Мимо")+'</strong></div>').join("")+'</div>'}
 function inventoryList(items){if(!items.length)return '<div class="inline-empty">Пока нет подарков.</div>';return '<div class="inventory-list">'+items.map(x=>{const g=giftByKey(x.key)||x;return '<div class="inventory-row">'+art(g,"inventory-img")+'<div><b>'+esc(x.name||g.name||x.key)+'</b><small>★ '+fmt(x.value||giftValue(x.key))+'</small></div><strong>×'+fmt(x.quantity)+'</strong></div>'}).join("")+'</div>'}
-function render(){ $("#view").innerHTML=page==="upgrade"?upgradePage():page==="profile"?profilePage():page==="wheel"?wheelPage():marketPage();$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.nav===page));}
+
+function gamesPage(){
+ if(!state)return '<section class="empty-state"><h2>Открой приложение через Telegram</h2><p>Игры и баланс доступны после запуска через бота.</p></section>';
+ const st=state.stats||{};
+ return '<section class="welcome-hero"><div class="hero-kicker">GIFTCHANGE ARENA</div><h1>ИГРАЙ.<br><em>ПОЛУЧАЙ.</em></h1><p>Испытай удачу и обменивай подарки на более редкие.</p><div class="hero-balance">★ '+fmt(balance())+' <small>ТВОЙ БАЛАНС</small></div></section>'+
+ '<div class="section-title game-section-title"><b>ИГРЫ</b><span>Выбери режим</span></div>'+
+ '<div class="game-grid">'+
+ '<button class="game-card game-upgrade" data-nav="upgrade"><span class="game-icon">↗</span><small>УЛУЧШЕНИЕ</small><b>Апгрейд</b><p>Обменивай подарки на более ценные</p><strong>ИГРАТЬ →</strong></button>'+
+ '<button class="game-card game-wheel" data-nav="wheel"><span class="game-icon">◉</span><small>50 / 50</small><b>Рулетка</b><p>Испытай удачу на игровых звёздах</p><strong>КРУТИТЬ →</strong></button>'+
+ '</div>'+
+ '<button class="wide-feature" data-nav="cases"><span>🎁</span><div><b>Магазин подарков</b><small>Покупай подарки за игровой баланс</small></div><i>→</i></button>'+
+ '<div class="quick-stats"><div><b>'+fmt(st.rounds||0)+'</b><small>ИГР СЫГРАНО</small></div><div><b>'+fmt(st.wins||0)+'</b><small>ПОБЕД</small></div><div><b>'+fmt(inventory().reduce((n,x)=>n+Number(x.quantity||0),0))+'</b><small>ПОДАРКОВ</small></div></div>';
+}
+function simpleHubPage(kind){
+ const data=kind==="tasks"?["ЗАДАНИЯ","Выполняй активности и получай награды","✓","Задания появятся здесь","Система заданий пока подключается."]:["БОНУСЫ","Дополнительные возможности и награды","✦","Бонусы скоро","Раздел подготовлен для бонусной системы. Новые функции появятся после подключения серверной логики."];
+ return head(data[0],data[1])+'<section class="coming-panel"><div class="coming-symbol">'+data[2]+'</div><h2>'+data[3]+'</h2><p>'+data[4]+'</p><button class="secondary-button" data-nav="games">ВЕРНУТЬСЯ К ИГРАМ</button></section>';
+}
+function render(){
+ $("#view").innerHTML=page==="games"?gamesPage():page==="upgrade"?upgradePage():page==="profile"?profilePage():page==="wheel"?wheelPage():page==="cases"?marketPage():page==="tasks"?simpleHubPage("tasks"):page==="bonuses"?simpleHubPage("bonuses"):gamesPage();
+ $(".tab").forEach(b=>b.classList.toggle("active",b.dataset.nav===page));
+}
 
 function wheelPage(){
  if(!state)return '<section class="empty-state"><h2>Открой приложение через Telegram</h2></section>';
@@ -129,7 +149,7 @@ function wheelPage(){
 function marketPage(){
  if(!state)return '<section class="empty-state"><h2>Открой приложение через Telegram</h2></section>';
  const items=state.market||[];
- return head("МАРКЕТ","Покупай подарки за игровые ⭐")+'<section class="profile-panel"><div class="section-title"><b>ТВОЙ БАЛАНС</b><b>★ '+fmt(balance())+'</b></div><div class="catalog-grid">'+items.map(g=>'<article class="catalog-item">'+art(g)+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.value)+'</small><button class="upgrade-button" data-market-key="'+esc(g.key)+'">КУПИТЬ</button></article>').join("")+'</div></section>';
+ return head("МАГАЗИН ПОДАРКОВ","Покупай подарки за игровые ⭐")+'<section class="profile-panel"><div class="section-title"><b>ТВОЙ БАЛАНС</b><b>★ '+fmt(balance())+'</b></div><div class="catalog-grid">'+items.map(g=>'<article class="catalog-item">'+art(g)+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.value)+'</small><button class="upgrade-button" data-market-key="'+esc(g.key)+'">КУПИТЬ</button></article>').join("")+'</div></section>';
 }
 async function runWalletWheel(){
  if(busy)return;
