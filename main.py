@@ -6330,8 +6330,8 @@ async def upgrader_promo_redeem_api(request):
 @router.message(Command("addstars", "upgrader_addstars"))
 async def add_upgrader_stars_command(message: Message):
     actor = message.from_user
-    if not actor or not is_admin(actor.id):
-        await message.answer("⛔ Команда доступна только администраторам.")
+    if not actor or not is_upgrader_admin(actor.id):
+        await message.answer("⛔ Команда доступна только владельцу апгрейдера.")
         return
     parts = (message.text or "").split()
     if len(parts) != 3:
