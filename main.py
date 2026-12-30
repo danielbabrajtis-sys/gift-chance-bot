@@ -5847,7 +5847,7 @@ async def upgrader_catalog_api(request):
                 if not model_slug: continue
                 key="nft_market_"+slug+"_"+model_slug
                 model_name=str(model.get("name") or model_slug)
-                image=model.get("image") or row.get("image") or ""
+                image=model.get("image") or (f"https://starprice.net/uploads/gifts/{urllib.parse.quote(slug, safe='')}/{urllib.parse.quote(model_slug, safe='')}.webp" if slug and model_slug else "")
                 UPGRADER_GIFTS[key]=("💎",gift_name+" · "+model_name,value,0.0)
                 collectibles.append({"key":key,"slug":slug,"modelSlug":model_slug,
                     "name":gift_name+" · "+model_name,"image":image,"valueStars":value,
@@ -5862,7 +5862,7 @@ async def upgrader_catalog_api(request):
                     key="nft_market_"+slug
                     UPGRADER_GIFTS[key]=("💎",gift_name,value,0.0)
                     collectibles.append({"key":key,"slug":slug,"name":gift_name,
-                        "image":row.get("image") or "","valueStars":value,"type":"nft",
+                        "image":row.get("image") or (f"https://starprice.net/uploads/gifts/{urllib.parse.quote(slug, safe='')}.webp" if slug else ""),"valueStars":value,"type":"nft",
                         "canBuy":False,"marketPrice":floor.get("price"),"currency":floor.get("currency"),
                         "market":floor.get("market"),"updatedAt":floor.get("updated_at") or row.get("updated_at"),
                         "url":row.get("url")})
@@ -6141,6 +6141,167 @@ async def upgrader_admin_api(request):
         return web.json_response({"error":"Такой промокод уже существует."},status=409)
     except (ValueError,TypeError,json.JSONDecodeError):
         return web.json_response({"error":"Проверь ID, сумму, никнейм или промокод."},status=400)
+
+
+# Owner-only chat commands for the upgrader. These are intentionally separate
+# from the regular bot admin commands and do not expose an in-app admin panel.
+def _upgrader_command_owner(message):
+    actor = message.from_user
+    return bool(actor and is_upgrader_admin(actor.id))
+
+
+def _upgrader_command_denied():
+    return "⛔ Эта команда доступна только владельцу апгрейдера."
+
+
+@router.message(Command("upadmin"))
+async def upgrader_admin_help_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    await message.answer(
+        "<b>🛠 Команды управления апгрейдером</b>\\n\\n"
+        "/upstars ID|@username сумма — выдать игровые звёзды\\n"
+        "/upgift ID|@username ключ [количество] — выдать подарок\\n"
+        "/upgifts — список ключей подарков\\n"
+        "/uppromo КОД сумма лимит — создать промокод\\n"
+        "/uppromos — список промокодов и активаций\\n"
+        "/upprice ключ цена — изменить цену предмета\\n"
+        "/upadmin — показать эту справку",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+@router.message(Command("upstars"))
+async def upgrader_grant_stars_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3:
+        await message.answer("Формат: /upstars @username 1000 или /upstars 123456789 1000")
+        return
+    try:
+        target, username = resolve_upgrader_admin_target(parts[1])
+        amount = int(parts[2])
+        if not 1 <= amount <= 10000000:
+            raise ValueError
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)", (target,))
+            db.execute("UPDATE upgrader_wallets SET balance=balance+?,updated_at=? WHERE user_id=?", (amount, utc_timestamp_string(), target))
+            balance = int(db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (target,)).fetchone()[0])
+            db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (target, amount, f"upgrader_admin:{message.from_user.id}", balance, utc_timestamp_string()))
+            db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)", (message.from_user.id, "grant_stars_command", target, str(amount)))
+        who = "@" + username if username else str(target)
+        await message.answer(f"✅ Выдано <b>{amount:,} ⭐</b> пользователю <code>{who}</code>.\\nБаланс апгрейдера: <b>{balance:,} ⭐</b>", parse_mode=ParseMode.HTML)
+    except (ValueError, TypeError):
+        await message.answer("Не удалось найти пользователя или сумму. Username должен быть известен боту; можно указать Telegram ID.")
+
+
+@router.message(Command("upgift"))
+async def upgrader_grant_gift_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    parts = (message.text or "").split()
+    if len(parts) not in (3, 4):
+        await message.answer("Формат: /upgift @username diamond 1")
+        return
+    try:
+        target, username = resolve_upgrader_admin_target(parts[1])
+        key = parts[2].strip()
+        quantity = int(parts[3]) if len(parts) == 4 else 1
+        if key not in UPGRADER_GIFTS or is_upgrader_nft(key) or key == "nft" or not 1 <= quantity <= 100:
+            raise ValueError
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,?) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+excluded.quantity", (target, key, quantity))
+            db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)", (message.from_user.id, "grant_gift_command", target, f"{key}:{quantity}"))
+        who = "@" + username if username else str(target)
+        await message.answer(f"✅ Выдано <b>{quantity} × {UPGRADER_GIFTS[key][1]}</b> пользователю <code>{who}</code>.", parse_mode=ParseMode.HTML)
+    except (ValueError, TypeError):
+        await message.answer("Проверь пользователя, ключ подарка и количество. Список ключей: /upgifts")
+
+
+@router.message(Command("upgifts"))
+async def upgrader_gifts_list_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    rows = [(key, data[1], int(data[2])) for key, data in UPGRADER_GIFTS.items() if not is_upgrader_nft(key) and key != "nft"]
+    rows.sort(key=lambda item: item[0])
+    body = "\\n".join(f"<code>{key}</code> — {escape(name)} · {price:,} ⭐" for key, name, price in rows)
+    await message.answer("<b>🎁 Подарки для /upgift</b>\\n" + (body or "Список пока пуст."), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("uppromo"))
+async def upgrader_create_promo_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 4:
+        await message.answer("Формат: /uppromo CODE 500 100 — 500 ⭐, максимум 100 активаций.")
+        return
+    code = parts[1].strip().upper()
+    try:
+        amount, limit = int(parts[2]), int(parts[3])
+        if not re.fullmatch(r"[A-Z0-9_-]{3,24}", code) or not 1 <= amount <= 10000000 or not 1 <= limit <= 1000000:
+            raise ValueError
+        with connect_db() as db:
+            db.execute("INSERT INTO upgrader_promos(code,amount,max_uses,created_by) VALUES(?,?,?,?)", (code, amount, limit, message.from_user.id))
+            db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)", (message.from_user.id, "create_promo_command", f"{code}:{amount}:{limit}"))
+        await message.answer(f"✅ Промокод <code>{code}</code> создан. Награда: <b>{amount:,} ⭐</b>, лимит: <b>{limit}</b> активаций.", parse_mode=ParseMode.HTML)
+    except sqlite3.IntegrityError:
+        await message.answer("Такой промокод уже существует.")
+    except (ValueError, TypeError):
+        await message.answer("Проверь формат. Пример: /uppromo WELCOME 500 100")
+
+
+@router.message(Command("uppromos"))
+async def upgrader_list_promos_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    with connect_db() as db:
+        rows = db.execute("SELECT code,amount,max_uses,uses,active FROM upgrader_promos ORDER BY created_at DESC LIMIT 50").fetchall()
+    if not rows:
+        await message.answer("Промокодов пока нет.")
+        return
+    text_rows = [f"<code>{escape(row[0])}</code> — {int(row[1]):,} ⭐ · {int(row[3])}/{int(row[2])} активаций · {'включён' if row[4] else 'выключен'}" for row in rows]
+    await message.answer("<b>🎟 Промокоды апгрейдера</b>\\n" + "\\n".join(text_rows), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("upprice"))
+async def upgrader_set_price_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 3:
+        await message.answer("Формат: /upprice diamond 150")
+        return
+    key = parts[1].strip()
+    try:
+        price = int(parts[2])
+        if key not in UPGRADER_GIFTS or not 1 <= price <= 100000000:
+            raise ValueError
+        old = UPGRADER_GIFTS[key]
+        UPGRADER_GIFTS[key] = (old[0], old[1], price, old[3])
+        cached = _UPGRADER_MARKET_CACHE.get("data")
+        if cached:
+            for item in cached.get("gifts", []):
+                if item.get("key") == key:
+                    item["valueStars"] = price
+                    if item.get("type") == "regular":
+                        item["priceStars"] = price
+        with connect_db() as db:
+            db.execute("INSERT INTO upgrader_price_overrides(gift_key,price_stars,updated_by) VALUES(?,?,?) ON CONFLICT(gift_key) DO UPDATE SET price_stars=excluded.price_stars,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP", (key, price, message.from_user.id))
+            db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)", (message.from_user.id, "set_price_command", f"{key}:{price}"))
+        await message.answer(f"✅ Цена <code>{key}</code> изменена на <b>{price:,} ⭐</b>.", parse_mode=ParseMode.HTML)
+    except (ValueError, TypeError):
+        await message.answer("Проверь ключ и цену. Список ключей: /upgifts")
 
 async def upgrader_promo_redeem_api(request):
     user=verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data",""))
