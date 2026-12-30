@@ -7241,20 +7241,13 @@ async def main():
             BotCommand(command="contest_captcha_off", description="Выключить капчу"),
             BotCommand(command="contest_recheck5_on", description="Проверять подписку через 5 минут"),
             BotCommand(command="contest_recheck5_off", description="Отключить проверку через 5 минут"),
-            BotCommand(command="upadmin", description="Команды управления апгрейдером"),
-            BotCommand(command="upstars", description="Выдать звёзды апгрейдера"),
-            BotCommand(command="upgift", description="Выдать подарок апгрейдера"),
-            BotCommand(command="upgifts", description="Список подарков апгрейдера"),
-            BotCommand(command="uppromo", description="Создать промокод апгрейдера"),
-            BotCommand(command="uppromos", description="Список промокодов апгрейдера"),
-            BotCommand(command="upprice", description="Изменить цену подарка апгрейдера"),
         ]
         for manager_id in {ADMIN_ID, OWNER_ID}:
             try:
                 await bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=manager_id))
             except Exception:
                 logger.exception("Не удалось установить меню администратора для %s", manager_id)
-        owner_only_commands = public_commands + [
+        owner_admin_commands = admin_commands + [
             BotCommand(command="upadmin", description="Команды управления апгрейдером"),
             BotCommand(command="upstars", description="Выдать звёзды апгрейдера"),
             BotCommand(command="upgift", description="Выдать подарок апгрейдера"),
@@ -7263,9 +7256,9 @@ async def main():
             BotCommand(command="uppromos", description="Список промокодов апгрейдера"),
             BotCommand(command="upprice", description="Изменить цену подарка апгрейдера"),
         ]
-        for owner_id in UPGRADER_OWNER_IDS - {ADMIN_ID, OWNER_ID}:
+        for owner_id in UPGRADER_OWNER_IDS:
             try:
-                await bot.set_my_commands(owner_only_commands, scope=BotCommandScopeChat(chat_id=owner_id))
+                await bot.set_my_commands(owner_admin_commands, scope=BotCommandScopeChat(chat_id=owner_id))
             except Exception:
                 logger.exception("Не удалось установить меню апгрейдера для владельца %s", owner_id)
         if GAME_CHAT_ID is not None:
