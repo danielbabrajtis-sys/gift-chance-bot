@@ -54,11 +54,11 @@ function upgradePage(){
   :sourceMode==="gift"?'<div class="source-preview">'+(source?art(source):'<div class="gift-placeholder">🎁</div>')+'<b>'+(source?esc(source.name):"")+'</b><small>'+(source?money(source.valueStars||source.value)+" ⭐":"")+'</small></div>'
   :'<div class="source-preview"><b>Выбрать ставку</b></div>';
  $("#view").innerHTML=heading("АПГРЕЙД")
- +'<section class="panel"><div class="duel"><button class="pick source-pick" id="sourcePick">'+sourceCard+'</button><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick" id="targetPick">'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Цель")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Выбрать")+'</small></button></div>'
+ +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick">'+sourceCard+'</div><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick" id="targetPick">'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Цель")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Выбрать")+'</small></button></div>'
  +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(180-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?Math.round(chanceFor(target)*1000)/10+"%":"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer" id="roulettePointer"></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?Math.round(chanceFor(target)*1000)/10+"%":"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?(100-chanceFor(target)*100).toFixed(1)+"%":"—")+'</b></span></div></div>'
  +'<button class="action" id="doUpgrade" '+(!target||!chanceFor(target)||!canPlay()||busy?"disabled":"")+'>'+(sourceMode==="stars"?"АПГРЕЙД ЗА ⭐":"АПГРЕЙД")+'</button>'
  +(sourceMode==="stars"&&stake>balance?'<div class="sub error-note">Недостаточно ⭐</div>':"")+'</section>';
- if($("#stakeAmount"))$("#stakeAmount").oninput=()=>{const v=Number($("#stakeAmount").value);stake=Number.isFinite(v)?Math.floor(v):0;updateOdds()};
+ if($("#stakeAmount")){$("#stakeAmount").onclick=e=>e.stopPropagation();$("#stakeAmount").oninput=()=>{const v=Number($("#stakeAmount").value);stake=Number.isFinite(v)?Math.floor(v):0;updateOdds()};}
  $("#sourcePick").onclick=openStakePicker;
  $("#centerPlus").onclick=openStakePicker;
  $("#targetPick").onclick=()=>{if(!sourceMode){toast("Сначала выбери ставку");return}openCatalog()};
@@ -130,12 +130,11 @@ async function doUpgrade(){
 }
 function inventoryPage(){
  const units=inventoryUnits(),nfts=units.filter(isNft),sellable=units.filter(x=>!isNft(x));
- const cards=units.map((x,i)=>'<div class="inventory-item"><div class="inventory-art">'+art(x)+'</div><div class="inventory-info"><b>'+esc(x.name||x.key)+'</b><small>'+money(x.valueStars||x.value)+' ⭐</small></div><div class="inventory-actions">'+(isNft(x)?'<button class="small-action" data-claim="'+esc(x.key)+'">Выдать</button>':'<button class="small-action" data-sell="'+esc(x.key)+'">Продать</button>')+'<button class="small-action" data-play="'+esc(x.key)+'">Апгрейд</button></div></div>').join("");
- $("#view").innerHTML=heading("ИНВЕНТАРЬ")+'<section class="panel inventory-summary"><b>'+units.length+' предметов</b><span>'+nfts.length+' NFT · '+sellable.length+' подарков</span></section>'+ (cards||'<div class="empty">Пока пусто</div>')+(nfts.length?'<button class="action" id="claimNfts">ЗАПРОСИТЬ ВЫДАЧУ NFT</button>':"");
+ const cards=units.map(x=>'<div class="inventory-item"><div class="inventory-art">'+art(x)+'</div><div class="inventory-info"><b>'+esc(x.name||x.key)+'</b><small>'+money(x.valueStars||x.value)+' ⭐</small></div><div class="inventory-actions">'+(isNft(x)?'<button class="small-action" data-claim="'+esc(x.key)+'">Выдать</button>':'<button class="small-action" data-sell="'+esc(x.key)+'">Продать</button>')+'<button class="small-action" data-play="'+esc(x.key)+'">Апгрейд</button></div></div>').join("");
+ $("#view").innerHTML=heading("ИНВЕНТАРЬ")+'<section class="panel inventory-summary"><b>'+units.length+' предметов</b><span>'+nfts.length+' NFT · '+sellable.length+' подарков</span></section>'+ (cards||'<div class="empty">Пока пусто</div>');
  $$("[data-sell]").forEach(btn=>btn.onclick=async()=>{try{const d=await api("/api/upgrader/inventory/sell",{key:btn.dataset.sell});toast("Продано за "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}});
  $$("[data-play]").forEach(btn=>btn.onclick=()=>{sourceMode="gift";selectedSource=btn.dataset.play;selectedTarget="";page="upgrade";render()});
- $("#claimNfts")?.addEventListener("click",async()=>{try{const d=await api("/api/upgrader/claim",{});toast(d.message||"Заявка отправлена");await refresh()}catch(e){toast(e.message)}});
- $$("[data-claim]").forEach(btn=>btn.onclick=()=>toast("Для выдачи нажми общую кнопку выше"));
+ $$("[data-claim]").forEach(btn=>btn.onclick=async()=>{try{const d=await api("/api/upgrader/claim",{key:btn.dataset.claim});toast(d.message||"Заявка отправлена");await refresh()}catch(e){toast(e.message)}});
 }
 function marketPage(){
  const regular=catalog.filter(x=>x.type==="regular");
