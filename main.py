@@ -5423,208 +5423,6 @@ async def fakecontest_command(message: Message):
 
 
 
-@router.message()
-async def last_comment_game_handler(message: Message):
-    # Сначала обрабатываем команды и диалог с II-Abum, не затрагивая игровые механики.
-    if await handle_ii_abum_message(message, bot, connect_db, is_admin):
-        return
-    # Игра работает только в группе обсуждений.
-    if message.chat.type not in ("group", "supergroup"):
-        return
-    user = message.from_user
-    if not user or user.is_bot or (message.text or "").lstrip().startswith("/"):
-        return
-    try:
-        with connect_db() as db:
-            update_streak_for_activity(db, user.id, today_utc())
-    except Exception:
-        logger.exception("Не удалось обновить серию активности")
-    if GAME_CHAT_ID is None or message.chat.id != GAME_CHAT_ID:
-        return
-    if not (message.text or message.caption):
-        return
-    user = message.from_user
-    if not user or user.is_bot:
-        return
-    if not (message.text or message.caption):
-        return
-    if (message.text or "").lstrip().startswith("/"):
-        return
-
-    # Считаем обычные сообщения в группе обсуждений для Mystery Box-квеста.
-    with connect_db() as db:
-        update_mystery_quest_progress(db, user.id, "messages_500", 1)
-
-    # Регистрируем username участника и проверяем персональные призы.
-    register_user(user.id, user.username)
-
-    # Администратор может назначить NFT конкретному игроку; объявление с фото
-    # публикуется только после его следующего обычного сообщения в группе.
-    pending_nft = None
-    with connect_db() as db:
-        db.execute("BEGIN IMMEDIATE")
-        pending_nft = db.execute(
-            "SELECT id FROM pending_nft_activity_wins "
-            "WHERE chat_id=? AND target_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
-            (message.chat.id,user.id),
-        ).fetchone()
-        if pending_nft:
-            cur = db.execute(
-                "UPDATE pending_nft_activity_wins SET status='completed',completed_at=? "
-                "WHERE id=? AND status='pending'",
-                (utc_timestamp_string(),pending_nft[0]),
-            )
-            if cur.rowcount != 1:
-                pending_nft = None
-        db.commit()
-
-    if pending_nft:
-        player = user.mention_html()
-        caption = (
-            "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\\n\\n"
-            f"👤 {player}\\n"
-            "✨ Ты выиграл NFT за активность в чате!\\n"
-            "🎲 Шанс выпадения — <b>0,5%</b>.\\n\\n"
-            "⏳ Ожидай выдачу в течение <b>12 часов</b>."
-        )
-        image_file_id = None
-        with connect_db() as db:
-            row = db.execute(
-                "SELECT value FROM settings WHERE key='nft_activity_image_file_id'"
-            ).fetchone()
-            image_file_id = row[0] if row else None
-        try:
-            if image_file_id:
-                sent_nft = await bot.send_photo(
-                    chat_id=message.chat.id, photo=image_file_id,
-                    caption=caption, parse_mode=ParseMode.HTML,
-                )
-            else:
-                sent_nft = await bot.send_photo(
-                    chat_id=message.chat.id,
-                    photo=FSInputFile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win_NFT.jpg")),
-                    caption=caption, parse_mode=ParseMode.HTML,
-                )
-            await bot.pin_chat_message(
-                chat_id=message.chat.id, message_id=sent_nft.message_id,
-                disable_notification=True,
-            )
-            log_action("Опубликовано и закреплено объявление NFT за активность",target_id=user.id)
-        except Exception:
-            logger.exception("Не удалось опубликовать объявление NFT за активность")
-            await message.answer("⚠️ Не удалось опубликовать объявление о NFT. Администратор проверит ситуацию.")
-
-    pending_reward = None
-    balance_shortfall = False
-    with connect_db() as db:
-        db.execute("BEGIN IMMEDIATE")
-        pending_reward = db.execute(
-            "SELECT id, amount FROM pending_star_gifts "
-            "WHERE chat_id=? AND status='pending' AND "
-            "(target_id=? OR (target_id IS NULL AND lower(target_username)=?)) "
-            "ORDER BY id DESC LIMIT 1",
-            (message.chat.id, user.id, (user.username or "").lower())
-        ).fetchone()
-        if pending_reward:
-            balance_row = db.execute(
-                "SELECT value FROM settings WHERE key='bot_balance_stars'"
-            ).fetchone()
-            balance = int(balance_row[0]) if balance_row else 88536
-            amount = int(pending_reward[1])
-            if amount <= balance:
-                cursor = db.execute(
-                    "UPDATE pending_star_gifts SET target_id=?, status='completed', completed_at=? "
-                    "WHERE id=? AND status='pending'",
-                    (user.id, utc_timestamp_string(), pending_reward[0])
-                )
-                if cursor.rowcount == 1:
-                    new_balance = balance - amount
-                    db.execute(
-                        "UPDATE settings SET value=? WHERE key='bot_balance_stars'",
-                        (str(new_balance),),
-                    )
-                    db.execute(
-                        "INSERT INTO star_wins(user_id,amount,source,status,created_at) "
-                        "VALUES(?,?, 'send_gift','pending',?)",
-                        (user.id, amount, utc_timestamp_string()),
-                    )
-                    db.commit()
-                else:
-                    db.rollback()
-                    pending_reward = None
-            else:
-                db.rollback()
-                pending_reward = None
-                balance_shortfall = True
-        else:
-            db.rollback()
-    if balance_shortfall:
-        await message.answer("⚠️ Приз назначен, но на балансе бота сейчас недостаточно звёзд. Администратор проверит выдачу.")
-    if pending_reward:
-        await message.answer(
-            f"🎉 <b>Поздравляем!</b>\\n\\n{user.mention_html()}, ты выиграл "
-            f"<b>{pending_reward[1]} ⭐</b> за активность в чате! Приз записан, администратор выдаст звёзды вручную.",
-            parse_mode=ParseMode.HTML
-        )
-
-    # За активность — отдельно от игры последнего комментария.
-    if gifts_enabled() and chat_activity_enabled and random.random() < CHAT_ACTIVITY_CHANCE:
-        gift_key, gift_name, _weight = random.choices(
-            CHAT_ACTIVITY_GIFTS, weights=[item[2] for item in CHAT_ACTIVITY_GIFTS], k=1
-        )[0]
-        user_link = (f'<a href="https://t.me/{escape(user.username, quote=True)}">{escape(user.full_name)}</a>'
-                     if user.username else f'<a href="tg://user?id={user.id}">{escape(user.full_name)}</a>')
-        image_name = "Win_NFT" if gift_key == "nft" else ("Win_Rare" if gift_key in {"diamond", "ring"} else "Win_Chat")
-        with connect_db() as db:
-            db.execute("INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",(user.id,gift_key,gift_name))
-        activity_win_message = await answer_with_result_image(
-            message, image_name,
-            f"🎉 <b>Подарок за активность!</b>\n\n{user_link}, тебе выпал {gift_name} за общение в чате!",
-        )
-        if activity_win_message:
-            try:
-                await bot.pin_chat_message(chat_id=message.chat.id, message_id=activity_win_message.message_id, disable_notification=True)
-            except Exception:
-                logger.exception("Не удалось закрепить объявление о выигрыше за активность")
-
-    username = (user.username or "").lower()
-    if user.id in last_comment_excluded_ids or username in last_comment_excluded_usernames:
-        return
-    if not last_comment_game_enabled:
-        return
-
-    chat_id = message.chat.id
-    lock = get_last_comment_lock(chat_id)
-    async with lock:
-        # Пока сообщение ждало блокировку, игра могла завершиться или выключиться.
-        if not last_comment_game_enabled:
-            return
-        previous_notice_id = last_comment_bot_notice_ids.pop(chat_id, None)
-        previous = last_comment_tasks.get(chat_id)
-        if previous:
-            previous[1].cancel()
-
-        # Сохраняем новый активный комментарий до отправки подсказки.
-        # Это не даёт двум одновременным обработчикам создать два таймера.
-        task = asyncio.create_task(finish_last_comment(chat_id, message))
-        last_comment_tasks[chat_id] = (message.message_id, task)
-
-        # Удаление старой подсказки не должно блокировать перезапуск таймера.
-        if previous_notice_id:
-            asyncio.create_task(_delete_last_comment_notice(chat_id, previous_notice_id))
-        try:
-            notice = await message.reply(
-                "⏳ 🔥 Игра «Последний комментарий»!\nУдержи свой комментарий ровно 3 минуты, чтобы победить.\nЕсли кто-то напишет раньше — отсчёт начнётся заново!"
-            )
-            # Не сохраняем устаревшую подсказку, если уже появился более новый комментарий.
-            current = last_comment_tasks.get(chat_id)
-            if current and current[0] == message.message_id:
-                last_comment_bot_notice_ids[chat_id] = notice.message_id
-            else:
-                asyncio.create_task(_delete_last_comment_notice(chat_id, notice.message_id))
-        except Exception:
-            logger.exception("Не удалось отправить подсказку игры «Последний комментарий»")
-
 
 async def _delete_last_comment_notice(chat_id: int, message_id: int):
     try:
@@ -7141,6 +6939,209 @@ async def weekend_x2_scheduler():
 # =========================
 
 
+
+
+@router.message()
+async def last_comment_game_handler(message: Message):
+    # Сначала обрабатываем команды и диалог с II-Abum, не затрагивая игровые механики.
+    if await handle_ii_abum_message(message, bot, connect_db, is_admin):
+        return
+    # Игра работает только в группе обсуждений.
+    if message.chat.type not in ("group", "supergroup"):
+        return
+    user = message.from_user
+    if not user or user.is_bot or (message.text or "").lstrip().startswith("/"):
+        return
+    try:
+        with connect_db() as db:
+            update_streak_for_activity(db, user.id, today_utc())
+    except Exception:
+        logger.exception("Не удалось обновить серию активности")
+    if GAME_CHAT_ID is None or message.chat.id != GAME_CHAT_ID:
+        return
+    if not (message.text or message.caption):
+        return
+    user = message.from_user
+    if not user or user.is_bot:
+        return
+    if not (message.text or message.caption):
+        return
+    if (message.text or "").lstrip().startswith("/"):
+        return
+
+    # Считаем обычные сообщения в группе обсуждений для Mystery Box-квеста.
+    with connect_db() as db:
+        update_mystery_quest_progress(db, user.id, "messages_500", 1)
+
+    # Регистрируем username участника и проверяем персональные призы.
+    register_user(user.id, user.username)
+
+    # Администратор может назначить NFT конкретному игроку; объявление с фото
+    # публикуется только после его следующего обычного сообщения в группе.
+    pending_nft = None
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        pending_nft = db.execute(
+            "SELECT id FROM pending_nft_activity_wins "
+            "WHERE chat_id=? AND target_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
+            (message.chat.id,user.id),
+        ).fetchone()
+        if pending_nft:
+            cur = db.execute(
+                "UPDATE pending_nft_activity_wins SET status='completed',completed_at=? "
+                "WHERE id=? AND status='pending'",
+                (utc_timestamp_string(),pending_nft[0]),
+            )
+            if cur.rowcount != 1:
+                pending_nft = None
+        db.commit()
+
+    if pending_nft:
+        player = user.mention_html()
+        caption = (
+            "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\\n\\n"
+            f"👤 {player}\\n"
+            "✨ Ты выиграл NFT за активность в чате!\\n"
+            "🎲 Шанс выпадения — <b>0,5%</b>.\\n\\n"
+            "⏳ Ожидай выдачу в течение <b>12 часов</b>."
+        )
+        image_file_id = None
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT value FROM settings WHERE key='nft_activity_image_file_id'"
+            ).fetchone()
+            image_file_id = row[0] if row else None
+        try:
+            if image_file_id:
+                sent_nft = await bot.send_photo(
+                    chat_id=message.chat.id, photo=image_file_id,
+                    caption=caption, parse_mode=ParseMode.HTML,
+                )
+            else:
+                sent_nft = await bot.send_photo(
+                    chat_id=message.chat.id,
+                    photo=FSInputFile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win_NFT.jpg")),
+                    caption=caption, parse_mode=ParseMode.HTML,
+                )
+            await bot.pin_chat_message(
+                chat_id=message.chat.id, message_id=sent_nft.message_id,
+                disable_notification=True,
+            )
+            log_action("Опубликовано и закреплено объявление NFT за активность",target_id=user.id)
+        except Exception:
+            logger.exception("Не удалось опубликовать объявление NFT за активность")
+            await message.answer("⚠️ Не удалось опубликовать объявление о NFT. Администратор проверит ситуацию.")
+
+    pending_reward = None
+    balance_shortfall = False
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        pending_reward = db.execute(
+            "SELECT id, amount FROM pending_star_gifts "
+            "WHERE chat_id=? AND status='pending' AND "
+            "(target_id=? OR (target_id IS NULL AND lower(target_username)=?)) "
+            "ORDER BY id DESC LIMIT 1",
+            (message.chat.id, user.id, (user.username or "").lower())
+        ).fetchone()
+        if pending_reward:
+            balance_row = db.execute(
+                "SELECT value FROM settings WHERE key='bot_balance_stars'"
+            ).fetchone()
+            balance = int(balance_row[0]) if balance_row else 88536
+            amount = int(pending_reward[1])
+            if amount <= balance:
+                cursor = db.execute(
+                    "UPDATE pending_star_gifts SET target_id=?, status='completed', completed_at=? "
+                    "WHERE id=? AND status='pending'",
+                    (user.id, utc_timestamp_string(), pending_reward[0])
+                )
+                if cursor.rowcount == 1:
+                    new_balance = balance - amount
+                    db.execute(
+                        "UPDATE settings SET value=? WHERE key='bot_balance_stars'",
+                        (str(new_balance),),
+                    )
+                    db.execute(
+                        "INSERT INTO star_wins(user_id,amount,source,status,created_at) "
+                        "VALUES(?,?, 'send_gift','pending',?)",
+                        (user.id, amount, utc_timestamp_string()),
+                    )
+                    db.commit()
+                else:
+                    db.rollback()
+                    pending_reward = None
+            else:
+                db.rollback()
+                pending_reward = None
+                balance_shortfall = True
+        else:
+            db.rollback()
+    if balance_shortfall:
+        await message.answer("⚠️ Приз назначен, но на балансе бота сейчас недостаточно звёзд. Администратор проверит выдачу.")
+    if pending_reward:
+        await message.answer(
+            f"🎉 <b>Поздравляем!</b>\\n\\n{user.mention_html()}, ты выиграл "
+            f"<b>{pending_reward[1]} ⭐</b> за активность в чате! Приз записан, администратор выдаст звёзды вручную.",
+            parse_mode=ParseMode.HTML
+        )
+
+    # За активность — отдельно от игры последнего комментария.
+    if gifts_enabled() and chat_activity_enabled and random.random() < CHAT_ACTIVITY_CHANCE:
+        gift_key, gift_name, _weight = random.choices(
+            CHAT_ACTIVITY_GIFTS, weights=[item[2] for item in CHAT_ACTIVITY_GIFTS], k=1
+        )[0]
+        user_link = (f'<a href="https://t.me/{escape(user.username, quote=True)}">{escape(user.full_name)}</a>'
+                     if user.username else f'<a href="tg://user?id={user.id}">{escape(user.full_name)}</a>')
+        image_name = "Win_NFT" if gift_key == "nft" else ("Win_Rare" if gift_key in {"diamond", "ring"} else "Win_Chat")
+        with connect_db() as db:
+            db.execute("INSERT INTO wins(user_id,gift_key,gift_name) VALUES(?,?,?)",(user.id,gift_key,gift_name))
+        activity_win_message = await answer_with_result_image(
+            message, image_name,
+            f"🎉 <b>Подарок за активность!</b>\n\n{user_link}, тебе выпал {gift_name} за общение в чате!",
+        )
+        if activity_win_message:
+            try:
+                await bot.pin_chat_message(chat_id=message.chat.id, message_id=activity_win_message.message_id, disable_notification=True)
+            except Exception:
+                logger.exception("Не удалось закрепить объявление о выигрыше за активность")
+
+    username = (user.username or "").lower()
+    if user.id in last_comment_excluded_ids or username in last_comment_excluded_usernames:
+        return
+    if not last_comment_game_enabled:
+        return
+
+    chat_id = message.chat.id
+    lock = get_last_comment_lock(chat_id)
+    async with lock:
+        # Пока сообщение ждало блокировку, игра могла завершиться или выключиться.
+        if not last_comment_game_enabled:
+            return
+        previous_notice_id = last_comment_bot_notice_ids.pop(chat_id, None)
+        previous = last_comment_tasks.get(chat_id)
+        if previous:
+            previous[1].cancel()
+
+        # Сохраняем новый активный комментарий до отправки подсказки.
+        # Это не даёт двум одновременным обработчикам создать два таймера.
+        task = asyncio.create_task(finish_last_comment(chat_id, message))
+        last_comment_tasks[chat_id] = (message.message_id, task)
+
+        # Удаление старой подсказки не должно блокировать перезапуск таймера.
+        if previous_notice_id:
+            asyncio.create_task(_delete_last_comment_notice(chat_id, previous_notice_id))
+        try:
+            notice = await message.reply(
+                "⏳ 🔥 Игра «Последний комментарий»!\nУдержи свой комментарий ровно 3 минуты, чтобы победить.\nЕсли кто-то напишет раньше — отсчёт начнётся заново!"
+            )
+            # Не сохраняем устаревшую подсказку, если уже появился более новый комментарий.
+            current = last_comment_tasks.get(chat_id)
+            if current and current[0] == message.message_id:
+                last_comment_bot_notice_ids[chat_id] = notice.message_id
+            else:
+                asyncio.create_task(_delete_last_comment_notice(chat_id, notice.message_id))
+        except Exception:
+            logger.exception("Не удалось отправить подсказку игры «Последний комментарий»")
 
 async def main():
     global GAME_CHAT_ID
