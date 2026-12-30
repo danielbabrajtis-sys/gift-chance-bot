@@ -6034,6 +6034,14 @@ async def upgrader_admin_api(request):
         if action=="set_price":
             key=str(body.get("key") or ""); price=int(body.get("priceStars") or 0)
             if key not in UPGRADER_GIFTS or not 1<=price<=100000000: raise ValueError
+            old_item=UPGRADER_GIFTS[key]
+            UPGRADER_GIFTS[key]=(old_item[0],old_item[1],price,old_item[3])
+            cached_catalog=_UPGRADER_MARKET_CACHE.get("data")
+            if cached_catalog:
+                for catalog_item in cached_catalog.get("gifts",[]):
+                    if catalog_item.get("key")==key:
+                        catalog_item["valueStars"]=price
+                        if catalog_item.get("type")=="regular": catalog_item["priceStars"]=price
             with connect_db() as db:
                 db.execute("""INSERT INTO upgrader_price_overrides(gift_key,price_stars,updated_by) VALUES(?,?,?)
                     ON CONFLICT(gift_key) DO UPDATE SET price_stars=excluded.price_stars,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP""",(key,price,actor))
