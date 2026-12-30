@@ -70,7 +70,7 @@ async function loadState(){
   render();
  }catch(e){state=null;render();if(e.message)toast(e.message)}
 }
-function nav(next){page=next;render();$$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.nav===next))}
+function nav(next){page=next;render();$$$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.nav===next))}
 function head(title,subtitle){return '<div class="page-head"><div><h1>'+title+'</h1><p>'+subtitle+'</p></div><span class="market-live"><i></i> MARKET LIVE</span></div>'}
 function art(item,cls){const url=safeUrl(item&&(item.image||item.imageUrl));return url?'<img class="'+(cls||"gift-art-img")+'" src="'+esc(url)+'" alt="" loading="lazy" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'"><span class="art-fallback" style="display:none">🎁</span>':'<span class="art-fallback">🎁</span>'}
 function selectedCard(label,item,empty,action){
