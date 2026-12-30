@@ -6401,7 +6401,11 @@ async def upgrader_api(request):
         if source not in UPGRADER_GIFTS or target not in UPGRADER_GIFTS:
             return web.json_response({"error":"Такого предмета нет в каталоге."}, status=400)
         if not upgrader_target_allowed(source, target):
-            if is_upgrader_nft(source) and is_upgrader_nft(target):
+            source_value = int(UPGRADER_GIFTS[source][2])
+            target_value = int(UPGRADER_GIFTS[target][2])
+            if is_upgrader_nft(target) and upgrader_chance_for_values(source_value, target_value) < 0.01:
+                msg = "Для этой NFT нужен шанс не ниже 1%. Увеличь ставку или выбери NFT дешевле."
+            elif is_upgrader_nft(source) and is_upgrader_nft(target):
                 msg = "Для NFT цель должна быть дороже минимум на 100 ⭐."
             else:
                 msg = "Цель должна быть дороже предмета, который ты ставишь."
