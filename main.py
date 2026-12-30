@@ -5777,7 +5777,8 @@ async def upgrader_catalog_api(request):
                 continue
             emoji = str(sticker.get("emoji") or "🎁")
             key = "tg_" + gift_id
-            name = f"{emoji} Подарок Telegram"
+            gift_names = {"🧸":"Мишка","🏆":"Кубок","❤️":"Сердце","🌹":"Роза","🎂":"Торт","🍾":"Шампанское","💐":"Букет","🚀":"Ракета","💍":"Кольцо","💎":"Алмаз"}
+            name = f"{gift_names.get(emoji, \"Подарок\")} Telegram"
             UPGRADER_GIFTS[key] = (emoji, name, stars, 0.0)
             regular.append({"key":key,"giftId":gift_id,"name":name,"emoji":emoji,
                 "image":f"/api/upgrader/gift-image/{gift_id}" if file_id else "",
