@@ -6254,7 +6254,14 @@ async def upgrader_api(request):
         with connect_db() as db:
             custom = db.execute("SELECT nickname FROM upgrader_profiles WHERE user_id=?", (uid,)).fetchone()
         display_name = custom[0] if custom else user.get("first_name","Игрок")
-        return web.json_response({"user":{"id":uid,"name":display_name},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]})
+        logger.info(
+            "Upgrader state: user_id=%s username=%s db=%s star_balance=%s",
+            uid, user.get("username", ""), DB_NAME, balance,
+        )
+        return web.json_response(
+            {"user":{"id":uid,"name":display_name,"username":user.get("username","")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]},
+            headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0"},
+        )
     if request.path.endswith("/wheel"):
         try:
             body = await request.json()
@@ -6910,7 +6917,17 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/upgrader/upgrade", upgrader_api)
     app.router.add_post("/api/upgrader/wheel", upgrader_api)
     app.router.add_post("/api/upgrader/market/buy", upgrader_api)
-    app.router.add_static("/upgrader/assets/", UPGRADER_WEB_DIR, show_index=False)
+    async def upgrader_static_asset(request):
+        filename = request.match_info["filename"]
+        if filename not in {"app.js", "style.css", "sukuna-cat.svg"}:
+            raise web.HTTPNotFound()
+        response = web.FileResponse(os.path.join(UPGRADER_WEB_DIR, filename))
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        return response
+
+    app.router.add_get("/upgrader/assets/{filename}", upgrader_static_asset)
     app.router.add_get("/", roulette_index)
     app.router.add_get("/index.html", roulette_index)
     app.router.add_get("/roulette", roulette_index)
