@@ -2241,7 +2241,7 @@ async def start_command(message: Message):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(
                 text="🎁 Открыть апгрейдер",
-                web_app=WebAppInfo(url=base_url + "/upgrader?build=reborn-2"),
+                web_app=WebAppInfo(url=base_url + "/upgrader?build=den-cache-fix-20261230-1"),
             )
         ]])
         await message.answer(
