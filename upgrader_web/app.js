@@ -32,6 +32,6 @@ if($("#addAdminBtn"))$("#addAdminBtn").onclick=()=>act({action:"add_admin",userI
 $$("[data-remove]").forEach(b=>b.onclick=()=>act({action:"remove_admin",userId:b.dataset.remove}))}
 async function loadCatalog(){const d=await api("/api/upgrader/catalog");catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);if(!catalog.length)throw Error("Каталог Telegram пока недоступен.")}
 async function refresh(){state=await api("/api/upgrader/state");render()}
-async function init(){try{try{adminState=await api("/api/upgrader/admin/state");adminMode=true;$(".admin-tab").hidden=false;page="admin";adminPage();return}catch(_e){}await loadCatalog();await refresh()}catch(e){$("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';console.error(e)}}
+async function init(){try{try{adminState=await api("/api/upgrader/admin/state");adminMode=true;$(".admin-tab").hidden=false;page="admin";await loadCatalog().catch(()=>{});adminPage();return}catch(_e){}await loadCatalog();await refresh()}catch(e){$("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';console.error(e)}}
 $$(".tab").forEach(b=>b.onclick=()=>{page=b.dataset.page;render()});init();
 })();
