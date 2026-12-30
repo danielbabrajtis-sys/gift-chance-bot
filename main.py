@@ -5676,13 +5676,22 @@ def load_nft_catalog():
 
 load_nft_catalog()
 
-def upgrader_chance(source_key, target_key):
-    """RubUP-style multiplier chance: 96% divided by the target multiplier."""
-    source = UPGRADER_GIFTS[source_key][2]
-    target = UPGRADER_GIFTS[target_key][2]
+UPGRADER_PAYOUT_FACTOR = 0.96  # 4% site commission; x2 target gives exactly 48% win chance.
+
+
+def upgrader_chance_for_values(source_value, target_value):
+    """Shared 4%-commission formula for gift and Stars upgrades."""
+    source = int(source_value or 0)
+    target = int(target_value or 0)
     if source <= 0 or target <= source:
         return 0.0
-    return max(0.005, min(0.95, 0.96 * source / target))
+    return max(0.005, min(0.95, UPGRADER_PAYOUT_FACTOR * source / target))
+
+
+def upgrader_chance(source_key, target_key):
+    source = UPGRADER_GIFTS[source_key][2]
+    target = UPGRADER_GIFTS[target_key][2]
+    return upgrader_chance_for_values(source, target)
 
 def is_upgrader_nft(key):
     return key == "nft" or key.startswith("nft_")
@@ -5988,10 +5997,15 @@ async def upgrader_index(request):
     response.headers["Expires"] = "0"
     return response
 
+# Both Telegram accounts supplied by the owner are allowed to manage the upgrader.
+# This is separate from the main bot's admin/moderator permissions.
+UPGRADER_OWNER_IDS = {OWNER_ID, ADMIN_ID, 8573534374, 8027490639}
+
+
 def is_upgrader_admin(user_id):
-    """Only the bot owner gets upgrader administration; the owner remains a normal player too."""
+    """Only the owner's own accounts get upgrader administration; both can still play."""
     try:
-        return is_owner(int(user_id))
+        return int(user_id) in UPGRADER_OWNER_IDS
     except (TypeError, ValueError):
         return False
 
@@ -6293,7 +6307,7 @@ async def upgrader_api(request):
             target_value = int(UPGRADER_GIFTS[target][2])
             if target_value <= stake_stars:
                 return web.json_response({"error":"Цель должна быть дороже твоей ставки."}, status=400)
-            chance = max(0.005, min(0.95, 0.96 * stake_stars / target_value))
+            chance = upgrader_chance_for_values(stake_stars, target_value)
             with connect_db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
