@@ -266,6 +266,6 @@ document.addEventListener("input",e=>{
 $("#view").addEventListener("click",e=>{const collection=e.target.closest("[data-collection]");if(collection)openCollection(collection.dataset.collection)});
 $("#profileButton").addEventListener("click",()=>nav("profile"));
 $("#balanceButton").addEventListener("click",()=>nav("profile"));
-if(tg){tg.ready();tg.expand();if(tg.setHeaderColor)tg.setHeaderColor("#11131a");if(tg.setBackgroundColor)tg.setBackgroundColor("#0c0f15")}
+if(tg){tg.ready();tg.expand();if(tg.setHeaderColor)tg.setHeaderColor("#171a2d");if(tg.setBackgroundColor)tg.setBackgroundColor("#171a2d")}
 render();
 (async()=>{await loadCatalog();await loadState()})();
