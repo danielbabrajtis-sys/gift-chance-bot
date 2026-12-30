@@ -6308,8 +6308,8 @@ async def upgrader_api(request):
             db.commit()
         return web.json_response({"ok":True,"key":key,"quantity":quantity,"price":price,"starBalance":new_balance})
     if request.path.endswith("/upgrade"):
-        if not gifts_enabled():
-            return web.json_response({"error":"Выдача подарков временно отключена."}, status=403)
+        # The standalone upgrader has its own switch and must not depend on
+        # the main bot's gift-drop setting.
         if upgrader_setting("enabled","1") != "1":
             return web.json_response({"error":"Апгрейдер временно отключён."}, status=403)
         try: body = await request.json(); source = str(body.get("source") or ""); target = str(body.get("target") or ""); stake_stars = int(body.get("stakeStars") or 0)
