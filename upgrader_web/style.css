@@ -17,3 +17,28 @@
 .source-pick{position:relative;min-height:160px}.source-preview{display:flex;flex-direction:column;align-items:center;gap:7px}.source-preview img{width:66px;height:66px;object-fit:contain}.source-preview b{font-size:12px;color:var(--gold)}.source-preview small{color:var(--muted);font-size:9px}
 .plus{position:absolute;right:7px;top:7px;width:25px;height:25px;border:0;border-radius:50%;background:#7d2133;color:white;font-size:20px;line-height:24px;text-align:center;cursor:pointer}
 .error-note{margin-top:8px;color:#ff8792}
+
+/* Inventory and simplified upgrade controls */
+.dock{grid-template-columns:repeat(4,minmax(0,1fr))}
+.dock .tab{font-size:11px;padding:12px 3px}
+.duel{grid-template-columns:minmax(0,1fr) 38px minmax(0,1fr);gap:5px}
+.center-plus{width:34px;height:34px;border:1px solid #d84a5c;border-radius:50%;background:linear-gradient(145deg,#dc3347,#681526);color:#fff;font-size:25px;line-height:28px;box-shadow:0 0 18px #d52d4544;cursor:pointer}
+.source-pick{border:1px solid var(--line);background:#1b1115;color:var(--text);border-radius:13px;padding:12px 5px}
+.source-pick .source-preview{min-height:110px;justify-content:center}
+.pick{cursor:pointer}
+.roulette-pointer{position:absolute;z-index:6;left:50%;top:24px;width:4px;height:104px;margin-left:-2px;border-radius:5px;background:linear-gradient(180deg,#fff 0%,#ffd36b 70%,#e33c4c 100%);box-shadow:0 0 9px #fff9;transform-origin:50% 104px;transform:rotate(0deg);pointer-events:none}
+.roulette-pointer:before{content:"";position:absolute;top:-8px;left:-5px;width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:12px solid #fff;filter:drop-shadow(0 1px 3px #000)}
+.inventory-summary{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:11px}
+.inventory-summary b{color:#fff;font-size:15px}
+.inventory-item{display:flex;align-items:center;gap:10px;padding:11px;margin:8px 0;border:1px solid var(--line);border-radius:12px;background:#1a1115;min-width:0}
+.inventory-art{width:48px;height:48px;display:grid;place-items:center;flex:0 0 48px}
+.inventory-art img{width:46px;height:46px;object-fit:contain}
+.inventory-art .gift-placeholder{height:46px;font-size:30px}
+.inventory-art .nft-mark{width:42px;height:42px;font-size:10px}
+.inventory-info{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1}
+.inventory-info b{font-size:11px;overflow-wrap:anywhere}
+.inventory-info small{color:var(--gold);font-size:10px}
+.inventory-actions{display:flex;flex-direction:column;gap:5px}
+.inventory-actions .small-action{font-size:9px;padding:6px 7px;white-space:nowrap}
+.nft-mark{width:68px;height:68px;display:grid;place-items:center;border:1px solid #75516c;border-radius:12px;background:linear-gradient(145deg,#39213b,#17101d);color:#e6c6ff;font-size:13px;font-weight:900;letter-spacing:1px;margin:auto}
+@media(max-width:370px){.inventory-item{gap:6px;padding:8px}.inventory-actions .small-action{font-size:8px;padding:5px}.duel{grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr)}}
