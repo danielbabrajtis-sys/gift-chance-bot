@@ -106,15 +106,15 @@ function openCatalog(){
  const multMarkup='<div class="filter-row target-multipliers"><button class="filter active" data-mult="all">Любой x</button><button class="filter" data-mult="1.5">x1.5</button><button class="filter" data-mult="2">x2</button><button class="filter" data-mult="3">x3</button></div>';
  const renderTargets=list=>list.length?'<div class="grid" id="catalogGrid">'+list.map(x=>giftCard(x,false,base)).join("")+'</div>':'<div class="empty">Нет подходящих целей с таким множителем</div>';
  modal("ВЫБОР ЦЕЛИ",kindMarkup+multMarkup+'<input class="field" id="searchGift" placeholder="Поиск подарка или NFT"><div id="targetResults">'+renderTargets(allowed)+'</div>');
- const bindTargets=()=>{$("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{const chosen=item(btn.dataset.key);if(chosen&&isNft(chosen))warmImage(chosen);selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()})};
+ const bindTargets=()=>{$$("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{const chosen=item(btn.dataset.key);if(chosen&&isNft(chosen))warmImage(chosen);selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()})};
  const show=()=>{
   let list=allowed.filter(x=>targetKind==="all"||(targetKind==="nft"?isNft(x):targetKind==="regular"?(!isNft(x)&&x.type!=="stars"):x.type===targetKind));
   if(targetMultiplier!=="all"){const m=Number(targetMultiplier);list=list.filter(x=>{const ratio=targetValue(x)/base;return ratio>=m*.90&&ratio<=m*1.10})}
   const q=($("#searchGift")?.value||"").toLowerCase();list=list.filter(x=>String(x.name||"").toLowerCase().includes(q));
   $("#targetResults").innerHTML=renderTargets(list);bindTargets();
  };
- $(".target-kinds .filter").forEach(btn=>btn.onclick=()=>{targetKind=btn.dataset.kind;$(".target-kinds .active")?.classList.remove("active");btn.classList.add("active");show()});
- $(".target-multipliers .filter").forEach(btn=>btn.onclick=()=>{targetMultiplier=btn.dataset.mult;$(".target-multipliers .active")?.classList.remove("active");btn.classList.add("active");show()});
+ $$(".target-kinds .filter").forEach(btn=>btn.onclick=()=>{targetKind=btn.dataset.kind;$(".target-kinds .active")?.classList.remove("active");btn.classList.add("active");show()});
+ $$(".target-multipliers .filter").forEach(btn=>btn.onclick=()=>{targetMultiplier=btn.dataset.mult;$(".target-multipliers .active")?.classList.remove("active");btn.classList.add("active");show()});
  $("#searchGift").oninput=show;bindTargets();
 }
 async function spinPointer(serverAngle){
@@ -155,7 +155,7 @@ function marketPage(){
  const nftCards=nfts.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>Флор: '+(x.marketPrice?money(x.marketPrice)+" "+esc(x.marketCurrency||""):"нет лотов")+'</small><em>≈ '+money(x.valueStars)+' ⭐'+(x.marketName?" · "+esc(x.marketName):"")+'</em></div>').join("");
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
  $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Рыночные цены · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
- $("#marketSearch").oninput=()=>{const q=$("#marketSearch").value.toLowerCase();$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(q));$('#marketNfts .market-card').forEach(card=>card.hidden=!card.dataset.marketName.toLowerCase().includes(q))};
+ $("#marketSearch").oninput=()=>{const q=$("#marketSearch").value.toLowerCase();$$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(q));$$('#marketNfts .market-card').forEach(card=>card.hidden=!card.dataset.marketName.toLowerCase().includes(q))};
  $("#marketRegular .gift").forEach(btn=>btn.onclick=()=>buy(btn.dataset.key));
 }
 async function buy(key){
