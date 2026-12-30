@@ -2252,7 +2252,7 @@ async def start_command(message: Message):
     rows = []
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
-    roulette_url = ((base_url + "/upgrader?build=sukuna-20261227") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
+    roulette_url = ((base_url + "/upgrader?build=arena-20261230-3") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if roulette_url.startswith("https://"):
         rows.append([InlineKeyboardButton(text=("🎁 Открыть апгрейдер" if is_upgrader else "🎡 Открыть рулетку"), web_app=WebAppInfo(url=roulette_url))])
     rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
@@ -5855,7 +5855,11 @@ async def upgrader_catalog_detail_api(request):
         return web.json_response({"error": "Не удалось загрузить модели этой коллекции."}, status=502)
 
 async def upgrader_index(request):
-    return web.FileResponse(os.path.join(UPGRADER_WEB_DIR, "index.html"))
+    response = web.FileResponse(os.path.join(UPGRADER_WEB_DIR, "index.html"))
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
 
 async def upgrader_api(request):
     user = verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data", ""))
@@ -6518,7 +6522,7 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/upgrader/upgrade", upgrader_api)
     app.router.add_post("/api/upgrader/wheel", upgrader_api)
     app.router.add_post("/api/upgrader/market/buy", upgrader_api)
-    app.router.add_static("/upgrader/assets/", UPGRADER_WEB_DIR, show_index=False)
+    app.router.add_static("/upgrader/assets/", UPGRADER_WEB_DIR, show_index=False, max_age=0)
     app.router.add_get("/", roulette_index)
     app.router.add_get("/index.html", roulette_index)
     app.router.add_get("/roulette", roulette_index)
