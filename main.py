@@ -5482,9 +5482,9 @@ async def last_comment_game_handler(message: Message):
         player = user.mention_html()
         caption = (
             "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\n\n"
-            f"👤 {player}\n"
-            "✨ Ты выиграл NFT за активность в чате!\n"
-            "🎲 Шанс выпадения — <b>0,5%</b>.\n\n"
+            f"👤 {player}\\n"
+            "✨ Ты выиграл NFT за активность в чате!\\n"
+            "🎲 Шанс выпадения — <b>0,5%</b>.\\n\\n"
             "⏳ Ожидай выдачу в течение <b>12 часов</b>."
         )
         image_file_id = None
@@ -5562,7 +5562,7 @@ async def last_comment_game_handler(message: Message):
         await message.answer("⚠️ Приз назначен, но на балансе бота сейчас недостаточно звёзд. Администратор проверит выдачу.")
     if pending_reward:
         await message.answer(
-            f"🎉 <b>Поздравляем!</b>\n\n{user.mention_html()}, ты выиграл "
+            f"🎉 <b>Поздравляем!</b>\\n\\n{user.mention_html()}, ты выиграл "
             f"<b>{pending_reward[1]} ⭐</b> за активность в чате! Приз записан, администратор выдаст звёзды вручную.",
             parse_mode=ParseMode.HTML
         )
@@ -6372,7 +6372,7 @@ async def add_upgrader_stars_command(message: Message):
                    (target_id, amount, f"admin_grant:{actor.id}", new_balance, utc_timestamp_string()))
     log_action(f"Выдано {amount} тестовых звёзд апгрейдера", actor_id=actor.id, target_id=target_id)
     who = f"@{escape(saved_username)}" if saved_username else str(target_id)
-    await message.answer(f"✅ Выдано <b>{amount:,}</b> ⭐ пользователю {who}.\nБаланс апгрейдера: <b>{new_balance:,}</b> ⭐", parse_mode=ParseMode.HTML)
+    await message.answer(f"✅ Выдано <b>{amount:,}</b> ⭐ пользователю {who}.\\nБаланс апгрейдера: <b>{new_balance:,}</b> ⭐", parse_mode=ParseMode.HTML)
 
 
 async def upgrader_api(request):
