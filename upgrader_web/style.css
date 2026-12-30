@@ -95,3 +95,15 @@
 .boot-progress i{display:block;width:0;height:100%;border-radius:9px;background:linear-gradient(90deg,#a51e32,#ff6473);transition:width .18s ease}
 #bootProgressText{color:#ffd36b;font-size:10px}
 @media(max-width:370px){.quick-multiplier{padding:9px 2px 7px}.quick-multiplier b{font-size:14px}.quick-multiplier small{font-size:7px}}
+
+.custom-multiplier{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:10px;align-items:center}
+.custom-multiplier .field{margin:0;min-width:0}
+.custom-multiplier .small-action{min-height:42px;padding:0 12px;white-space:nowrap}
+.profile-hero{text-align:center;padding:20px 14px}
+.profile-hero .gold{font-size:30px;margin:9px 0 2px}
+.profile-hero small{color:var(--muted,#aa9298)}
+.profile-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+.profile-stat{padding:14px 12px;border:1px solid #39232b;border-radius:13px;background:linear-gradient(145deg,#21151a,#120d10);min-width:0}
+.profile-stat small{display:block;color:#a99499;font-size:9px;font-weight:900;letter-spacing:.65px;margin-bottom:8px}
+.profile-stat b{display:block;color:#ffe0a0;font-size:15px;overflow-wrap:anywhere}
+@media(max-width:350px){.custom-multiplier{grid-template-columns:1fr}.profile-stat b{font-size:13px}}
