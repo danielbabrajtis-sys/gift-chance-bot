@@ -7274,6 +7274,17 @@ async def main():
                     )
                 except Exception:
                     logger.exception("Не удалось установить меню NFT-рулетки в группе для %s", manager_id)
+            # The upgrader owner accounts also need their private admin command menu
+            # inside the game group; never publish these commands to all members.
+            for owner_id in UPGRADER_OWNER_IDS:
+                try:
+                    await bot.set_my_commands(
+                        owner_admin_commands,
+                        scope=BotCommandScopeChatMember(chat_id=GAME_CHAT_ID, user_id=owner_id),
+                    )
+                    logger.info("Меню команд апгрейдера установлено в игровом чате для владельца %s", owner_id)
+                except Exception:
+                    logger.exception("Не удалось установить меню апгрейдера в группе для владельца %s", owner_id)
         moderator_commands = public_commands + [
             BotCommand(command="admin", description="Панель модератора"),
             BotCommand(command="cases", description="Список жалоб на участников"),
