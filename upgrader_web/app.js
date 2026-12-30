@@ -2,7 +2,7 @@
 const tg=window.Telegram?.WebApp||null;
 if(tg){tg.ready();tg.expand()}
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-let page="upgrade",state=null,catalog=[],selectedSource="",selectedTarget="",busy=false,stake=1,sourceMode="stars";
+let page="upgrade",state=null,catalog=[],selectedSource="",selectedTarget="",busy=false,stake=1,sourceMode="";
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=n=>Number(n||0).toLocaleString("ru-RU");
 const headers=()=>({"Content-Type":"application/json","X-Telegram-Init-Data":tg?.initData||""});
@@ -17,7 +17,7 @@ function giftCard(x,selected=false,baseValue=0){
 function heading(t,p){return '<div class="heading"><h1>'+t+'</h1><p>'+p+'</p></div>'}
 function starsTargets(){return [1.2,1.4,1.5,2,2.5].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.round(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
 const item=k=>catalog.find(x=>x.key===k)||starsTargets().find(x=>x.key===k)||state?.gifts?.find(x=>x.key===k)||state?.inventory?.find(x=>x.key===k);
-function sourceValue(){return sourceMode==="stars"?Number(stake):Number(item(selectedSource)?.valueStars||item(selectedSource)?.value||0)}
+function sourceValue(){return sourceMode==="stars"?Number(stake):sourceMode==="gift"?Number(item(selectedSource)?.valueStars||item(selectedSource)?.value||0):0}
 function targetValue(x){return Number(x?.valueStars||x?.value||0)}
 function chanceFor(x){const a=sourceValue(),b=targetValue(x);return a>0&&b>a?Math.max(.005,Math.min(.95,.96*a/b)):0}
 function render(){
@@ -37,6 +37,7 @@ function updateOdds(){
  if(play)play.disabled=!b||!chance||busy||!canPlay();
 }
 function canPlay(){
+ if(!sourceMode)return false;
  if(sourceMode==="stars"){const bal=Number(state?.starBalance||0);return Number.isInteger(stake)&&stake>=1&&stake<=bal&&bal>0}
  return !!item(selectedSource)&&(state.inventory||[]).some(x=>x.key===selectedSource&&x.quantity>0);
 }
@@ -44,15 +45,16 @@ function upgradePage(){
  const source=item(selectedSource),target=item(selectedTarget),balance=Number(state?.starBalance||0);
  const sourceCard=sourceMode==="stars"
   ?'<div class="source-preview"><b>⭐ '+money(stake)+' звёзд</b><small>Доступно: '+money(balance)+' ⭐</small><input class="field" id="stakeAmount" type="number" min="1" max="'+Math.max(1,balance)+'" step="1" value="'+esc(stake)+'" placeholder="Сумма ставки"></div>'
-  :'<div class="source-preview">'+(source?art(source):'<div class="gift-placeholder">🎁</div>')+'<b>'+(source?esc(source.name):"Подарок не выбран")+'</b><small>'+(source?money(source.valueStars||source.value)+" ⭐":"Выбери предмет из инвентаря")+'</small></div>';
+  :sourceMode==="gift"?'<div class="source-preview">'+(source?art(source):'<div class="gift-placeholder">🎁</div>')+'<b>'+(source?esc(source.name):"Подарок не выбран")+'</b><small>'+(source?money(source.valueStars||source.value)+" ⭐":"Выбери предмет из инвентаря")+'</small></div>'
+  :'<div class="source-preview"><b>＋ Выбрать ставку</b><small>Звёздами или подарком из инвентаря</small></div>';
  $("#view").innerHTML=heading("АПГРЕЙД","Выбери ставку и цель. Шанс зависит от стоимости предмета.")
  +'<section class="panel"><div class="duel"><div class="pick source-pick"><small>ТВОЯ СТАВКА</small>'+(sourceCard)+'<button type="button" class="plus" id="sourcePick" aria-label="Выбрать ставку">＋</button></div><div class="arrow">➜</div><button class="pick" id="targetPick"><small>ЦЕЛЬ АПГРЕЙДА</small>'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Выбрать цель")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Подарки и NFT")+'</small></button></div>'
  +'<div class="chance-wrap"><div class="roulette-wrap"><div class="roulette-pointer"></div><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?Math.round(chanceFor(target)*1000)/10+"%":"—")+'</b><small>ШАНС ПОБЕДЫ</small></div></div></div><div class="chance-legend"><span><i class="green-dot"></i> ПОБЕДА <b id="chanceWin">'+(target?Math.round(chanceFor(target)*1000)/10+"%":"—")+'</b></span><span><i class="gray-dot"></i> ПРОИГРЫШ <b id="chanceLoss">'+(target?(100-chanceFor(target)*100).toFixed(1)+"%":"—")+'</b></span></div><div class="sub" id="chanceMultiple">'+(target&&sourceValue()>0?"Множитель цели: x"+(targetValue(target)/sourceValue()).toFixed(2)+" · комиссия 4%":"Комиссия сайта — 4%.")+'</div></div>'
  +'<button class="action" id="doUpgrade" '+(!target||!chanceFor(target)||!canPlay()||busy?"disabled":"")+'>'+(sourceMode==="stars"?"УЛУЧШИТЬ ЗА ⭐":"УЛУЧШИТЬ ПОДАРОК")+'</button>'
  +(sourceMode==="stars"&&stake>balance?'<div class="sub error-note">Недостаточно звёзд. Доступно: '+money(balance)+' ⭐. Минимальная ставка — 1 ⭐.</div>':sourceMode==="stars"&&balance<1?'<div class="sub error-note">Баланс пуст. Сначала пополни игровые звёзды.</div>':"")+'</section>';
- if($("#stakeAmount"))$("#stakeAmount").oninput=()=>{const v=Number($("#stakeAmount").value);stake=Number.isFinite(v)?Math.floor(v):0;const box=$("#sourcePick .source-preview b");if(box)box.textContent="⭐ "+money(stake)+" звёзд";const old=$("#rouletteWheel");if(old)old.style.setProperty("--win",(target?chanceFor(target)*360:0)+"deg");updateOdds()};
+ if($("#stakeAmount"))$("#stakeAmount").oninput=()=>{const v=Number($("#stakeAmount").value);stake=Number.isFinite(v)?Math.floor(v):0;const box=$("#sourcePick .source-preview b");if(box)box.textContent="⭐ "+money(stake)+" звёзд";const old=$("#rouletteWheel");if(old){const chance=target?chanceFor(target):0;old.style.setProperty("--win",(chance*360)+"deg");old.style.setProperty("--start",(180-chance*180)+"deg")}updateOdds()};
  $("#sourcePick").onclick=openStakePicker;
- $("#targetPick").onclick=openCatalog;
+ $("#targetPick").onclick=()=>{if(!sourceMode){toast("Сначала нажми ＋ и выбери ставку.");return}openCatalog()};
  $("#doUpgrade").onclick=doUpgrade;
 }
 function modal(title,content){
