@@ -5555,8 +5555,8 @@ async def upgrader_catalog_api(request):
     """Combine official Telegram Star gifts with collectible NFT market listings."""
     now = time.time()
     cached = _UPGRADER_MARKET_CACHE.get("data")
-    if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < 86400:
-        return web.json_response(cached, headers={"Cache-Control": "public, max-age=300"})
+    if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < 300:
+        return web.json_response(cached, headers={"Cache-Control": "public, max-age=60"})
     regular, collectibles = [], []
     telegram_updated = datetime.now(timezone.utc).isoformat()
     timeout = aiohttp.ClientTimeout(total=20)
@@ -5700,7 +5700,7 @@ async def upgrader_catalog_api(request):
         "source":"Telegram + StarPrice","sourceUrl":"https://starprice.net/gifts",
         "regularCount":len(regular),"nftCount":len(collectibles)}
     _UPGRADER_MARKET_CACHE.update({"at":now,"data":data})
-    return web.json_response(data,headers={"Cache-Control":"public, max-age=300"})
+    return web.json_response(data,headers={"Cache-Control":"public, max-age=60"})
 
 async def upgrader_gift_image_api(request):
     gift_id=request.match_info.get("gift_id","")
@@ -6389,14 +6389,42 @@ async def upgrader_api(request):
             db.execute("INSERT INTO upgrader_attempts(user_id,source_key,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)",(uid,source,target,chance,int(won),utc_timestamp_string()))
             db.commit()
         return web.json_response({"won":won,"chance":(0 if losses_only else chance),"lossesOnly":losses_only,"source":source,"target":target,"result":("Поздравляем! Предмет улучшен." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — предмет потерян."))})
+    if request.path.endswith("/inventory/sell"):
+        try:
+            body = await request.json()
+            key = str(body.get("key") or "")
+        except Exception:
+            return web.json_response({"error":"Некорректный запрос."}, status=400)
+        if key not in UPGRADER_GIFTS:
+            await upgrader_catalog_api(request)
+        if key not in UPGRADER_GIFTS:
+            return web.json_response({"error":"Предмет не найден в каталоге."}, status=404)
+        if is_upgrader_nft(key):
+            return web.json_response({"error":"NFT можно только отправить на выдачу."}, status=400)
+        amount = int(UPGRADER_GIFTS[key][2])
+        if amount <= 0:
+            return web.json_response({"error":"Для этого предмета пока нет цены продажи."}, status=400)
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT quantity FROM upgrader_inventory WHERE user_id=? AND gift_key=?",(uid,key)).fetchone()
+            if not row or int(row[0]) < 1:
+                db.rollback()
+                return web.json_response({"error":"Этого подарка уже нет в инвентаре."}, status=400)
+            db.execute("UPDATE upgrader_inventory SET quantity=quantity-1 WHERE user_id=? AND gift_key=? AND quantity>0",(uid,key))
+            db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=balance+excluded.balance,updated_at=excluded.updated_at",(uid,amount,utc_timestamp_string()))
+            balance = int(db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?",(uid,)).fetchone()[0])
+            db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",(uid,amount,"inventory_sale:"+key,balance,utc_timestamp_string()))
+            db.commit()
+        return web.json_response({"ok":True,"key":key,"amount":amount,"starBalance":balance})
     if request.path.endswith("/claim"):
         with connect_db() as db:
             inv = db.execute("SELECT gift_key,quantity FROM upgrader_inventory WHERE user_id=? AND quantity>0",(uid,)).fetchall()
-            if not inv: return web.json_response({"error":"Инвентарь пуст."},status=400)
-            for key, qty in inv:
+            nfts = [(key,qty) for key,qty in inv if is_upgrader_nft(key)]
+            if not nfts: return web.json_response({"error":"В инвентаре нет NFT для выдачи."},status=400)
+            for key, qty in nfts:
                 db.execute("INSERT INTO upgrader_claims(user_id,gift_key,quantity,status,created_at) VALUES(?,?,?,'pending',?)",(uid,key,qty,utc_timestamp_string()))
                 db.execute("UPDATE upgrader_inventory SET quantity=0 WHERE user_id=? AND gift_key=?",(uid,key))
-        return web.json_response({"ok":True,"message":"Заявка отправлена владельцу на ручную проверку."})
+        return web.json_response({"ok":True,"message":"Заявка на выдачу NFT отправлена владельцу."})
     return web.json_response({"error":"Неизвестный запрос."},status=404)
 
 async def admin_roulette_index(request):
