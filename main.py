@@ -2269,7 +2269,7 @@ async def start_command(message: Message):
     rows = []
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
-    roulette_url = ((base_url + "/upgrader?build=arena-20261230-4") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
+    roulette_url = ((base_url + "/upgrader?build=arena-20261230-5") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if roulette_url.startswith("https://"):
         rows.append([InlineKeyboardButton(text=("🎁 Открыть апгрейдер" if is_upgrader else "🎡 Открыть рулетку"), web_app=WebAppInfo(url=roulette_url))])
     rows.append([InlineKeyboardButton(text="ℹ️ Возможности бота", callback_data="upcoming_update")])
@@ -2775,7 +2775,7 @@ async def gift_command(message: Message):
     base_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
     is_upgrader = (message.text or "").split()[0].split("@")[0].lower() == "/upgrader"
     # Separate versioned URL for the gift upgrader; keep the classic roulette unchanged.
-    roulette_url = ((base_url + "/upgrader?build=arena-20261230-4") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
+    roulette_url = ((base_url + "/upgrader?build=arena-20261230-5") if is_upgrader else (base_url + "/roulette-v9?build=20261224-2")) if base_url.startswith("https://") else ""
     if not roulette_url.startswith("https://"):
         await message.answer(
             "🎡 Рулетка пока не подключена. Попробуй немного позже.",
@@ -5729,34 +5729,6 @@ def verify_webapp_init_data(init_data):
         return user if user["id"] > 0 else None
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         logger.exception("Mini App auth rejected: malformed initData")
-        return None
-
-def verify_webapp_init_data(init_data):
-    if not isinstance(init_data, str) or not init_data or not BOT_TOKEN:
-        return None
-    try:
-        pairs = urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True)
-        if len(pairs) != len({key for key, _value in pairs}):
-            return None
-        data = dict(pairs)
-        received_hash = data.pop("hash", None)
-        if not received_hash or not re.fullmatch(r"[0-9a-fA-F]{64}", received_hash):
-            return None
-        check_string = "\n".join(f"{key}={value}" for key, value in sorted(data.items()))
-        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
-        calculated = hmac.new(secret, check_string.encode("utf-8"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(calculated, received_hash):
-            return None
-        auth_date = int(data["auth_date"])
-        now = int(time.time())
-        if auth_date > now + 60 or now - auth_date > 86400:
-            return None
-        user = json.loads(data["user"])
-        if not isinstance(user, dict) or isinstance(user.get("id"), bool):
-            return None
-        user["id"] = int(user["id"])
-        return user if user["id"] > 0 else None
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return None
 
 _UPGRADER_MARKET_CACHE = {"at": 0, "data": None}
