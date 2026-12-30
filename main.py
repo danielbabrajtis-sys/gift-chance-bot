@@ -5989,9 +5989,36 @@ async def upgrader_index(request):
     return response
 
 def is_upgrader_admin(user_id):
-    if is_owner(user_id): return True
+    """All bot administrators and explicitly appointed upgrader admins use the admin area."""
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return False
+    if is_admin(uid):
+        return True
     with connect_db() as db:
-        return db.execute("SELECT 1 FROM upgrader_admins WHERE user_id=?", (int(user_id),)).fetchone() is not None
+        return db.execute("SELECT 1 FROM upgrader_admins WHERE user_id=?", (uid,)).fetchone() is not None
+
+
+def resolve_upgrader_admin_target(raw_target):
+    """Resolve @username only from users already known to the bot; numeric IDs are accepted."""
+    value = str(raw_target or "").strip()
+    if value.startswith("@"):
+        username = value[1:].strip().lower()
+        if not re.fullmatch(r"[a-z0-9_]{5,32}", username):
+            raise ValueError
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT user_id, username FROM users WHERE lower(username)=? LIMIT 1",
+                (username,),
+            ).fetchone()
+        if not row:
+            raise ValueError
+        return int(row[0]), row[1]
+    target = int(value or 0)
+    if target <= 0:
+        raise ValueError
+    return target, None
 
 async def upgrader_admin_api(request):
     user=verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data",""))
@@ -6007,8 +6034,9 @@ async def upgrader_admin_api(request):
     try:
         body=await request.json(); action=str(body.get("action") or "")
         if action=="grant_stars":
-            target=int(body.get("userId") or 0); amount=int(body.get("amount") or 0)
-            if target<=0 or not 1<=amount<=10000000: raise ValueError
+            target, _target_username = resolve_upgrader_admin_target(body.get("userId"))
+            amount=int(body.get("amount") or 0)
+            if not 1<=amount<=10000000: raise ValueError
             with connect_db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)",(target,))
@@ -6017,6 +6045,47 @@ async def upgrader_admin_api(request):
                 db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",(target,amount,f"upgrader_admin:{actor}",balance,utc_timestamp_string()))
                 db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)",(actor,action,target,str(amount)))
             return web.json_response({"ok":True,"balance":balance})
+        if action=="grant_gift":
+            target, _target_username = resolve_upgrader_admin_target(body.get("userId"))
+            key = str(body.get("key") or "")
+            quantity = int(body.get("quantity") or 1)
+            if key not in UPGRADER_GIFTS or is_upgrader_nft(key) or not 1 <= quantity <= 100:
+                raise ValueError
+            with connect_db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    """INSERT INTO upgrader_inventory(user_id,gift_key,quantity)
+                       VALUES(?,?,?) ON CONFLICT(user_id,gift_key)
+                       DO UPDATE SET quantity=quantity+excluded.quantity""",
+                    (target, key, quantity),
+                )
+                db.execute(
+                    "INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)",
+                    (actor, action, target, f"{key}:{quantity}"),
+                )
+            return web.json_response({"ok":True,"targetId":target,"key":key,"quantity":quantity})
+        if action=="test_spin":
+            source = str(body.get("source") or "")
+            target = str(body.get("target") or "")
+            if (
+                source not in UPGRADER_GIFTS or target not in UPGRADER_GIFTS
+                or is_upgrader_nft(source) or is_upgrader_nft(target)
+                or not upgrader_target_allowed(source, target)
+            ):
+                raise ValueError
+            chance = upgrader_chance(source, target)
+            won = random.SystemRandom().random() < chance
+            with connect_db() as db:
+                db.execute(
+                    "INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)",
+                    (actor, action, f"{source}->{target}:{int(won)}:{chance:.8f}"),
+                )
+            return web.json_response({
+                "ok":True,"won":won,"chance":chance,
+                "source":UPGRADER_GIFTS[source][1],
+                "target":UPGRADER_GIFTS[target][1],
+                "message":"ТЕСТОВАЯ ПОБЕДА" if won else "ТЕСТОВЫЙ ПРОИГРЫШ",
+            })
         if action=="set_nickname":
             target=int(body.get("userId") or 0); nickname=str(body.get("nickname") or "").strip()
             if target<=0 or not 2<=len(nickname)<=32 or any(ord(ch)<32 for ch in nickname): raise ValueError
