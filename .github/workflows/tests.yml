@@ -24,3 +24,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Check roulette JavaScript syntax
         run: node --check roulette_web/app.js
+      - name: Check Python syntax
+        run: python -m py_compile main.py
+      - name: Check upgrader JavaScript syntax
+        run: node --check upgrader_web/app.js
