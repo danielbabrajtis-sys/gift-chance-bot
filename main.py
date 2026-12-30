@@ -5864,7 +5864,7 @@ async def upgrader_catalog_api(request):
                     key="nft_market_"+slug
                     UPGRADER_GIFTS[key]=("💎",gift_name,value,0.0)
                     collectibles.append({"key":key,"slug":slug,"name":gift_name,
-                        "image":row.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp","imageFallback":(f"https://fragment.com/file/gifts/{urllib.parse.quote(slug, safe='')}/thumb.webp" if slug else ""),"valueStars":value,"type":"nft",
+                        "image":row.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp","imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp","valueStars":value,"type":"nft",
                         "canBuy":False,"marketPrice":floor.get("price"),"currency":floor.get("currency"),
                         "market":floor.get("market"),"updatedAt":floor.get("updated_at") or row.get("updated_at"),
                         "url":row.get("url")})
