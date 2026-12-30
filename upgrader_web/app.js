@@ -75,7 +75,7 @@ function upgradePage(){
  $("#sourcePick").onclick=openStakePicker;
  $("#centerPlus").onclick=openStakePicker;
  $("#targetPick").onclick=()=>{if(!sourceMode){toast("Сначала выбери ставку");return}openCatalog()};
- $(".quick-multiplier").forEach(btn=>btn.onclick=()=>chooseMultiplier(Number(btn.dataset.multiplier)));
+ $$(".quick-multiplier").forEach(btn=>btn.onclick=()=>chooseMultiplier(Number(btn.dataset.multiplier)));
  $("#applyCustomMultiplier").onclick=chooseCustomMultiplier;
  $("#customMultiplier").onkeydown=e=>{if(e.key==="Enter")chooseCustomMultiplier()};
  $("#doUpgrade").onclick=doUpgrade;
