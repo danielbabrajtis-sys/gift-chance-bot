@@ -119,7 +119,41 @@ function profilePage(){
 }
 function historyList(items){if(!items.length)return '<div class="inline-empty">История пока пуста.</div>';return '<div class="history-list">'+items.map(x=>'<div class="history-row"><span class="history-status '+(x.won?"win":"lose")+'">'+(x.won?"✓":"×")+'</span><div><b>'+esc(x.type==="stars"?x.source:giftName(x.source))+' → '+esc(giftName(x.target))+'</b><small>'+esc(x.date||"")+' · '+pct(Number(x.chance||0)*100)+'%</small></div><strong class="'+(x.won?"positive":"negative")+'">'+(x.won?"Успех":"Мимо")+'</strong></div>').join("")+'</div>'}
 function inventoryList(items){if(!items.length)return '<div class="inline-empty">Пока нет подарков.</div>';return '<div class="inventory-list">'+items.map(x=>{const g=giftByKey(x.key)||x;return '<div class="inventory-row">'+art(g,"inventory-img")+'<div><b>'+esc(x.name||g.name||x.key)+'</b><small>★ '+fmt(x.value||giftValue(x.key))+'</small></div><strong>×'+fmt(x.quantity)+'</strong></div>'}).join("")+'</div>'}
-function render(){ $("#view").innerHTML=page==="upgrade"?upgradePage():profilePage();$$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.nav===page));}
+function render(){ $("#view").innerHTML=page==="upgrade"?upgradePage():page==="profile"?profilePage():page==="wheel"?wheelPage():marketPage();$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.nav===page));}
+
+function wheelPage(){
+ if(!state)return '<section class="empty-state"><h2>Открой приложение через Telegram</h2></section>';
+ return head("РУЛЕТКА","Поставь игровые ⭐ и испытай удачу")+
+ '<section class="upgrade-shell"><div class="roulette-stage" id="rouletteStage"><div class="roulette-labels"><span class="lose-label">ПРОИГРЫШ</span><span class="win-label">ПОБЕДА</span></div><div class="roulette-disc" id="rouletteDisc" style="--chance:50"><div class="roulette-needle" id="rouletteNeedle"><i></i></div><div class="roulette-hub">★</div></div><div class="roulette-caption">50% ПОБЕДА · 50% ПРОИГРЫШ</div></div><div class="stars-input-wrap"><span>★</span><input id="wheelStake" type="number" min="1" max="1000000" value="100" inputmode="numeric"></div><p class="fair-note">Баланс: ★ '+fmt(balance())+' · Победа удваивает ставку</p><button class="upgrade-button" data-action="wheel-spin" '+(busy?"disabled":"")+'>'+(busy?"РУЛЕТКА ВРАЩАЕТСЯ…":"КРУТИТЬ")+'</button></section>';
+}
+function marketPage(){
+ if(!state)return '<section class="empty-state"><h2>Открой приложение через Telegram</h2></section>';
+ const items=state.market||[];
+ return head("МАРКЕТ","Покупай подарки за игровые ⭐")+'<section class="profile-panel"><div class="section-title"><b>ТВОЙ БАЛАНС</b><b>★ '+fmt(balance())+'</b></div><div class="catalog-grid">'+items.map(g=>'<article class="catalog-item">'+art(g)+'<b>'+esc(g.name)+'</b><small>★ '+fmt(g.value)+'</small><button class="upgrade-button" data-market-key="'+esc(g.key)+'">КУПИТЬ</button></article>').join("")+'</div></section>';
+}
+async function runWalletWheel(){
+ if(busy)return;
+ const stake=Number($("#wheelStake")?.value||0);
+ if(!Number.isInteger(stake)||stake<1||stake>1000000)return toast("Ставка от 1 до 1 000 000 ⭐.");
+ busy=true;render();
+ try{
+  const r=await fetch("/api/upgrader/wheel",{method:"POST",headers:apiHeaders(),body:JSON.stringify({stake})}),d=await r.json();
+  if(!r.ok)throw new Error(d.error||"Не удалось запустить рулетку.");
+  await animateWheel(50,!!d.won);await loadState();
+  showModal(d.won?"ПОБЕДА!":"НЕ ПОВЕЗЛО",d.won?"Ты выиграл "+fmt(stake)+" ⭐. Баланс: "+fmt(d.balance)+" ⭐.":"Ставка потеряна. Баланс: "+fmt(d.balance)+" ⭐.");
+ }catch(e){toast(e.message||"Ошибка рулетки.")}
+ finally{busy=false;render()}
+}
+async function buyMarketGift(key){
+ if(busy)return;
+ const item=(state?.market||[]).find(x=>x.key===key);if(!item)return;
+ if(!confirm("Купить "+item.name+" за "+fmt(item.value)+" ⭐?"))return;
+ try{
+  const r=await fetch("/api/upgrader/market/buy",{method:"POST",headers:apiHeaders(),body:JSON.stringify({key,quantity:1})}),d=await r.json();
+  if(!r.ok)throw new Error(d.error||"Покупка не удалась.");
+  await loadState();showModal("ПОКУПКА УСПЕШНА","Подарок добавлен в инвентарь.");
+ }catch(e){toast(e.message||"Ошибка покупки.")}
+}
 function openPicker(which){picker=which;pickerQuery="";marketDetail=null;detailLoading=false;renderPicker()}
 function renderPicker(){
  const root=$("#modalRoot");if(!picker){root.innerHTML="";return}
@@ -196,10 +230,12 @@ document.addEventListener("click",async e=>{
  const mul=e.target.closest("[data-multiplier]");if(mul){chooseMultiplier(mul.dataset.multiplier);return}
  const act=e.target.closest("[data-action]");if(act){
   if(act.dataset.action==="upgrade")runUpgrade();
+  if(act.dataset.action==="wheel-spin")runWalletWheel();
   if(act.dataset.action==="claim")claimInventory();
   if(act.dataset.action==="close-picker"){picker=null;marketDetail=null;$("#modalRoot").innerHTML="";return}
   if(act.dataset.action==="catalog-back"){marketDetail=null;renderPicker();return}
  }
+ const marketBuy=e.target.closest("[data-market-key]");if(marketBuy){buyMarketGift(marketBuy.dataset.marketKey);return;}
  const item=e.target.closest(".catalog-item[data-collection]");if(item)openCollection(item.dataset.collection);
 });
 function navTo(n){nav(n)}
