@@ -1,6 +1,7 @@
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+if (tg) { tg.ready(); tg.expand(); }
 let page="games", profileTab="overview", state=null, marketCatalog=[], marketModels=[], marketDetails={}, marketDetailPromises={}, selectedSource="", selectedTarget="", mode="gift", stakeStarsAmount=100, busy=false, picker=null, pickerQuery="", marketDetail=null, detailLoading=false, spinResult=null;
 const fmt=n=>Number(n||0).toLocaleString("ru-RU");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -15,7 +16,7 @@ const giftValue=key=>{const g=giftByKey(key);return Number(g?(g.valueStars||g.va
 const giftImage=key=>{const g=giftByKey(key);return safeUrl(g&&(g.image||g.imageUrl))};
 const pct=(n)=>Number(n||0).toFixed(2).replace(".",",");
 function toast(message){const n=document.createElement("div");n.className="toast";n.textContent=message;document.body.append(n);setTimeout(()=>n.remove(),2800)}
-function apiHeaders(){return {"Content-Type":"application/json","X-Telegram-Init-Data":tg&&tg.initData?tg.initData:""}}
+function apiHeaders(){const initData=tg&&typeof tg.initData==="string"?tg.initData:"";if(!initData)console.error("Telegram WebApp initData is empty; launch context is missing.");return {"Content-Type":"application/json","X-Telegram-Init-Data":initData}}
 async function loadCatalog(){
  try{
   const r=await fetch("/api/upgrader/catalog",{cache:"no-store"});
