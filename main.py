@@ -5830,6 +5830,53 @@ def resolve_upgrader_admin_target(raw_target):
         raise ValueError
     return target, None
 
+def grant_upgrader_stars_once(username, amount, grant_key):
+    """Apply a specifically requested one-time wallet grant, idempotently."""
+    with connect_db() as db:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS upgrader_oneoff_grants (
+                grant_key TEXT PRIMARY KEY,
+                target_id INTEGER NOT NULL,
+                amount INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )"""
+        )
+        row = db.execute(
+            "SELECT user_id, username FROM users WHERE lower(replace(username,'@',''))=? LIMIT 1",
+            (str(username).strip().lstrip("@").lower(),),
+        ).fetchone()
+        if not row:
+            logger.warning("One-off upgrader grant %s not applied: username @%s is not in users table", grant_key, username)
+            return False
+        target_id = int(row[0])
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM upgrader_oneoff_grants WHERE grant_key=?", (grant_key,)).fetchone():
+            logger.info("One-off upgrader grant %s was already applied", grant_key)
+            return True
+        now = utc_timestamp_string()
+        db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)", (target_id,))
+        db.execute(
+            "UPDATE upgrader_wallets SET balance=balance+?,updated_at=? WHERE user_id=?",
+            (int(amount), now, target_id),
+        )
+        balance = int(db.execute(
+            "SELECT balance FROM upgrader_wallets WHERE user_id=?", (target_id,)
+        ).fetchone()[0])
+        db.execute(
+            "INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",
+            (target_id, int(amount), f"upgrader_admin_oneoff:{grant_key}", balance, now),
+        )
+        db.execute(
+            "INSERT INTO upgrader_oneoff_grants(grant_key,target_id,amount,created_at) VALUES(?,?,?,?)",
+            (grant_key, target_id, int(amount), now),
+        )
+        db.execute(
+            "INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)",
+            (0, "grant_stars_oneoff", target_id, f"{grant_key}:{int(amount)}"),
+        )
+        logger.info("One-off upgrader grant %s applied: user_id=%s amount=%s balance=%s", grant_key, target_id, amount, balance)
+        return True
+
 async def upgrader_admin_api(request):
     user=verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data",""))
     if not user: return web.json_response({"error":"Открой мини-приложение через Telegram-бота."},status=401)
@@ -7147,6 +7194,8 @@ async def main():
     global GAME_CHAT_ID
     migrate_database_to_persistent_storage()
     init_db()
+    # One-time wallet grant explicitly requested by the owner; protected against duplicate deploys.
+    grant_upgrader_stars_once("den_history", 10000, "den-history-10000-20261230")
     # Разовое продление активного еженедельного рейтинга до 29.12.2026 15:00 по Вильнюсу.
     # Не сбрасывает участников и не сокращает срок, если он уже установлен позже.
     target_weekly_end = datetime(2026, 12, 29, 15, 0, tzinfo=VILNIUS_TZ).astimezone(timezone.utc)
