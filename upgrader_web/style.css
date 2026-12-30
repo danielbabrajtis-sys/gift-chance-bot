@@ -69,3 +69,29 @@
 .market-card[hidden]{display:none}
 @media(min-width:480px){.market-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:370px){.roulette-wrap{transform:scale(.92);transform-origin:top center;margin-bottom:-8px}}
+
+
+/* RubUP-inspired quick multiplier and startup preload UI */
+.quick-multipliers{margin:17px 0 4px;padding:12px 10px 10px;border:1px solid #39232b;border-radius:13px;background:linear-gradient(145deg,#1d1418,#120d10)}
+.quick-title{margin:0 2px 9px;color:#bda8ad;font-size:9px;font-weight:900;letter-spacing:1.2px;text-align:center}
+.quick-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.quick-multiplier{min-width:0;padding:10px 3px 8px;border:1px solid #56313b;border-radius:10px;background:#21151a;color:#fff;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;transition:background .16s,border-color .16s,transform .16s}
+.quick-multiplier b{font-size:16px;line-height:1;color:#ffe0a0}
+.quick-multiplier small{font-size:8px;color:#a99499;white-space:nowrap}
+.quick-multiplier.active{border-color:#e34b60;background:linear-gradient(145deg,#702034,#35131d);box-shadow:0 0 0 1px #e34b6040,0 5px 16px #b72b4430}
+.quick-multiplier:disabled{opacity:.35;cursor:not-allowed}
+.pick-label{color:#aa9298;font-size:8px;font-weight:900;letter-spacing:1px}
+.target-pick{position:relative}
+.target-pick .target-ratio{font-size:9px;font-style:normal;color:#ffd36b;font-weight:900}
+.source-pick .source-preview{gap:6px}
+.source-pick .field{max-width:100%;padding:8px;font-size:12px}
+.boot-screen{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 20%,#42131f 0,#170d12 48%,#090709 100%);opacity:1;visibility:visible;transition:opacity .2s ease,visibility .2s ease}
+.boot-screen.boot-ready{opacity:0;visibility:hidden;pointer-events:none}
+.boot-card{width:min(100%,360px);padding:27px 22px;border:1px solid #64303d;border-radius:20px;background:linear-gradient(150deg,#24151b,#120d10);box-shadow:0 18px 60px #000b;text-align:center}
+.boot-mark{width:54px;height:54px;margin:0 auto 15px;border:1px solid #fa5362;border-radius:16px;display:grid;place-items:center;background:linear-gradient(145deg,#dc3347,#510d1a);font-size:28px;box-shadow:0 0 24px #d52d4540}
+.boot-card h2{margin:0 0 7px;font-size:17px;letter-spacing:1.4px}
+.boot-card p{margin:0;color:#b69da3;font-size:11px;line-height:1.5}
+.boot-progress{height:7px;margin:20px 0 9px;border-radius:9px;overflow:hidden;background:#39232b}
+.boot-progress i{display:block;width:0;height:100%;border-radius:9px;background:linear-gradient(90deg,#a51e32,#ff6473);transition:width .18s ease}
+#bootProgressText{color:#ffd36b;font-size:10px}
+@media(max-width:370px){.quick-multiplier{padding:9px 2px 7px}.quick-multiplier b{font-size:14px}.quick-multiplier small{font-size:7px}}
