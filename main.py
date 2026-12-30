@@ -5481,10 +5481,10 @@ async def last_comment_game_handler(message: Message):
     if pending_nft:
         player = user.mention_html()
         caption = (
-            "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\\n\\n"
-            f"👤 {player}\\n"
-            "✨ Ты выиграл NFT за активность в чате!\\n"
-            "🎲 Шанс выпадения — <b>0,5%</b>.\\n\\n"
+            "🎉 <b>ПОЗДРАВЛЯЕМ С ПОБЕДОЙ!</b>\n\n"
+            f"👤 {player}\n"
+            "✨ Ты выиграл NFT за активность в чате!\n"
+            "🎲 Шанс выпадения — <b>0,5%</b>.\n\n"
             "⏳ Ожидай выдачу в течение <b>12 часов</b>."
         )
         image_file_id = None
@@ -5562,7 +5562,7 @@ async def last_comment_game_handler(message: Message):
         await message.answer("⚠️ Приз назначен, но на балансе бота сейчас недостаточно звёзд. Администратор проверит выдачу.")
     if pending_reward:
         await message.answer(
-            f"🎉 <b>Поздравляем!</b>\\n\\n{user.mention_html()}, ты выиграл "
+            f"🎉 <b>Поздравляем!</b>\n\n{user.mention_html()}, ты выиграл "
             f"<b>{pending_reward[1]} ⭐</b> за активность в чате! Приз записан, администратор выдаст звёзды вручную.",
             parse_mode=ParseMode.HTML
         )
@@ -6160,13 +6160,13 @@ async def upgrader_admin_help_command(message: Message):
         await message.answer(_upgrader_command_denied())
         return
     await message.answer(
-        "<b>🛠 Команды управления апгрейдером</b>\\n\\n"
-        "/upstars ID|@username сумма — выдать игровые звёзды\\n"
-        "/upgift ID|@username ключ [количество] — выдать подарок\\n"
-        "/upgifts — список ключей подарков\\n"
-        "/uppromo КОД сумма лимит — создать промокод\\n"
-        "/uppromos — список промокодов и активаций\\n"
-        "/upprice ключ цена — изменить цену предмета\\n"
+        "<b>🛠 Команды управления апгрейдером</b>\n\n"
+        "/upstars ID|@username сумма — выдать игровые звёзды\n"
+        "/upgift ID|@username ключ [количество] — выдать подарок\n"
+        "/upgifts — список ключей подарков\n"
+        "/uppromo КОД сумма лимит — создать промокод\n"
+        "/uppromos — список промокодов и активаций\n"
+        "/upprice ключ цена — изменить цену предмета\n"
         "/upadmin — показать эту справку",
         parse_mode=ParseMode.HTML,
     )
@@ -6194,7 +6194,7 @@ async def upgrader_grant_stars_command(message: Message):
             db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (target, amount, f"upgrader_admin:{message.from_user.id}", balance, utc_timestamp_string()))
             db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)", (message.from_user.id, "grant_stars_command", target, str(amount)))
         who = "@" + username if username else str(target)
-        await message.answer(f"✅ Выдано <b>{amount:,} ⭐</b> пользователю <code>{who}</code>.\\nБаланс апгрейдера: <b>{balance:,} ⭐</b>", parse_mode=ParseMode.HTML)
+        await message.answer(f"✅ Выдано <b>{amount:,} ⭐</b> пользователю <code>{who}</code>.\nБаланс апгрейдера: <b>{balance:,} ⭐</b>", parse_mode=ParseMode.HTML)
     except (ValueError, TypeError):
         await message.answer("Не удалось найти пользователя или сумму. Username должен быть известен боту; можно указать Telegram ID.")
 
@@ -6231,8 +6231,8 @@ async def upgrader_gifts_list_command(message: Message):
         return
     rows = [(key, data[1], int(data[2])) for key, data in UPGRADER_GIFTS.items() if not is_upgrader_nft(key) and key != "nft"]
     rows.sort(key=lambda item: item[0])
-    body = "\\n".join(f"<code>{key}</code> — {escape(name)} · {price:,} ⭐" for key, name, price in rows)
-    await message.answer("<b>🎁 Подарки для /upgift</b>\\n" + (body or "Список пока пуст."), parse_mode=ParseMode.HTML)
+    body = "\n".join(f"<code>{key}</code> — {escape(name)} · {price:,} ⭐" for key, name, price in rows)
+    await message.answer("<b>🎁 Подарки для /upgift</b>\n" + (body or "Список пока пуст."), parse_mode=ParseMode.HTML)
 
 
 @router.message(Command("uppromo"))
@@ -6270,7 +6270,7 @@ async def upgrader_list_promos_command(message: Message):
         await message.answer("Промокодов пока нет.")
         return
     text_rows = [f"<code>{escape(row[0])}</code> — {int(row[1]):,} ⭐ · {int(row[3])}/{int(row[2])} активаций · {'включён' if row[4] else 'выключен'}" for row in rows]
-    await message.answer("<b>🎟 Промокоды апгрейдера</b>\\n" + "\\n".join(text_rows), parse_mode=ParseMode.HTML)
+    await message.answer("<b>🎟 Промокоды апгрейдера</b>\n" + "\n".join(text_rows), parse_mode=ParseMode.HTML)
 
 
 @router.message(Command("upprice"))
@@ -6372,7 +6372,7 @@ async def add_upgrader_stars_command(message: Message):
                    (target_id, amount, f"admin_grant:{actor.id}", new_balance, utc_timestamp_string()))
     log_action(f"Выдано {amount} тестовых звёзд апгрейдера", actor_id=actor.id, target_id=target_id)
     who = f"@{escape(saved_username)}" if saved_username else str(target_id)
-    await message.answer(f"✅ Выдано <b>{amount:,}</b> ⭐ пользователю {who}.\\nБаланс апгрейдера: <b>{new_balance:,}</b> ⭐", parse_mode=ParseMode.HTML)
+    await message.answer(f"✅ Выдано <b>{amount:,}</b> ⭐ пользователю {who}.\nБаланс апгрейдера: <b>{new_balance:,}</b> ⭐", parse_mode=ParseMode.HTML)
 
 
 async def upgrader_api(request):
