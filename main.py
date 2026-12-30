@@ -6522,7 +6522,7 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/upgrader/upgrade", upgrader_api)
     app.router.add_post("/api/upgrader/wheel", upgrader_api)
     app.router.add_post("/api/upgrader/market/buy", upgrader_api)
-    app.router.add_static("/upgrader/assets/", UPGRADER_WEB_DIR, show_index=False, max_age=0)
+    app.router.add_static("/upgrader/assets/", UPGRADER_WEB_DIR, show_index=False)
     app.router.add_get("/", roulette_index)
     app.router.add_get("/index.html", roulette_index)
     app.router.add_get("/roulette", roulette_index)
