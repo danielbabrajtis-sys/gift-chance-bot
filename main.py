@@ -473,6 +473,16 @@ def init_db():
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_inventory (user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, gift_key))")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_wallets (user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_wallet_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL, reason TEXT NOT NULL, balance_after INTEGER NOT NULL, created_at TEXT NOT NULL)")
+        db.execute("""CREATE TABLE IF NOT EXISTS upgrader_admins (user_id INTEGER PRIMARY KEY, granted_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS upgrader_profiles (user_id INTEGER PRIMARY KEY, nickname TEXT NOT NULL, updated_by INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS upgrader_promos (code TEXT PRIMARY KEY, amount INTEGER NOT NULL, max_uses INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS upgrader_promo_uses (code TEXT NOT NULL, user_id INTEGER NOT NULL, used_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(code,user_id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS upgrader_price_overrides (gift_key TEXT PRIMARY KEY, price_stars INTEGER NOT NULL, updated_by INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS upgrader_price_history (gift_key TEXT NOT NULL, day_key TEXT NOT NULL, price_stars INTEGER NOT NULL, currency TEXT NOT NULL, market_price REAL, captured_at TEXT NOT NULL, PRIMARY KEY(gift_key,day_key))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS upgrader_admin_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL, action TEXT NOT NULL, target_id INTEGER, details TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        for _admin_id in {OWNER_ID, ADMIN_ID}:
+            if _admin_id:
+                db.execute("INSERT OR IGNORE INTO upgrader_admins(user_id,granted_by) VALUES(?,?)", (_admin_id, _admin_id))
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_star_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, stake INTEGER NOT NULL, target_key TEXT NOT NULL, chance REAL NOT NULL, won INTEGER NOT NULL, created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, source_key TEXT NOT NULL, target_key TEXT NOT NULL, chance REAL NOT NULL, won INTEGER NOT NULL, created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL)")
@@ -5732,96 +5742,181 @@ def verify_webapp_init_data(init_data):
         return None
 
 _UPGRADER_MARKET_CACHE = {"at": 0, "data": None}
+_TELEGRAM_GIFT_FILE_IDS = {}
 
 async def upgrader_catalog_api(request):
-    """Read-only collectible gift catalogue and market floors; no prices are fabricated."""
+    """Combine official Telegram Star gifts with collectible NFT market listings."""
     now = time.time()
     cached = _UPGRADER_MARKET_CACHE.get("data")
-    if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < 300:
-        return web.json_response(cached, headers={"Cache-Control": "public, max-age=60"})
-    url = "https://starprice.net/api/v1/gifts"
+    if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < 86400:
+        return web.json_response(cached, headers={"Cache-Control": "public, max-age=300"})
+    regular, collectibles = [], []
+    telegram_updated = datetime.now(timezone.utc).isoformat()
+    timeout = aiohttp.ClientTimeout(total=20)
     try:
-        timeout = aiohttp.ClientTimeout(total=12)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(url, headers={"Accept": "application/json", "User-Agent": "SukunaUpgrader/1.0"}) as response:
+            async with session.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getAvailableGifts", headers={"Accept":"application/json"}) as response:
                 if response.status != 200:
-                    raise RuntimeError(f"Market provider returned HTTP {response.status}")
+                    raise RuntimeError(f"Telegram getAvailableGifts HTTP {response.status}")
+                telegram_data = await response.json(content_type=None)
+        if not telegram_data.get("ok"):
+            raise RuntimeError("Telegram did not return available gifts")
+        for row in telegram_data.get("result", {}).get("gifts", []):
+            if not isinstance(row, dict):
+                continue
+            gift_id = str(row.get("id") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", gift_id):
+                continue
+            sticker = row.get("sticker") if isinstance(row.get("sticker"), dict) else {}
+            thumb = sticker.get("thumbnail") if isinstance(sticker.get("thumbnail"), dict) else {}
+            file_id = thumb.get("file_id") or sticker.get("file_id")
+            if file_id:
+                _TELEGRAM_GIFT_FILE_IDS[gift_id] = file_id
+            stars = int(row.get("star_count") or 0)
+            if stars <= 0:
+                continue
+            emoji = str(sticker.get("emoji") or "🎁")
+            key = "tg_" + gift_id
+            gift_names = {"🧸":"Мишка","🏆":"Кубок","❤️":"Сердце","🌹":"Роза","🎂":"Торт","🍾":"Шампанское","💐":"Букет","🚀":"Ракета","💍":"Кольцо","💎":"Алмаз"}
+            name = gift_names.get(emoji, "Подарок") + " Telegram"
+            UPGRADER_GIFTS[key] = (emoji, name, stars, 0.0)
+            regular.append({"key":key,"giftId":gift_id,"name":name,"emoji":emoji,
+                "image":f"/api/upgrader/gift-image/{gift_id}" if file_id else "",
+                "valueStars":stars,"priceStars":stars,"currency":"STARS",
+                "type":"regular","canBuy":True,
+                "upgradeStarCount":int(row.get("upgrade_star_count") or 0),
+                "totalCount":row.get("total_count"),"remainingCount":row.get("remaining_count"),
+                "updatedAt":telegram_updated})
+    except Exception as exc:
+        logger.warning("Не удалось получить официальные Telegram gifts: %s", exc)
+        if cached:
+            regular = [item for item in cached.get("gifts", []) if item.get("type") == "regular"]
+
+    collectibles, nft_updated = [], None
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get("https://starprice.net/api/v1/gifts", headers={"Accept":"application/json","User-Agent":"GiftChanceUpgrader/2.0"}) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"StarPrice HTTP {response.status}")
                 raw = await response.json(content_type=None)
         rows = raw if isinstance(raw, list) else raw.get("gifts", raw.get("collections", []))
-        gifts = []
+        nft_updated = raw.get("updated_at") if isinstance(raw, dict) else None
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            floor = row.get("floor")
-            if isinstance(floor, dict):
-                price = floor.get("price")
-                currency = floor.get("currency")
-                market = floor.get("market")
-                updated = floor.get("updated_at") or row.get("updated_at")
-            else:
-                price = currency = market = updated = None
             rates = row.get("rates") if isinstance(row.get("rates"), dict) else {}
-            offers = row.get("offers") if isinstance(row.get("offers"), list) else []
-            def market_star_value(offer_rows, fallback_floor):
-                candidates = []
-                for offer in offer_rows:
-                    if not isinstance(offer, dict):
-                        continue
+            star_rub, ton_rub = rates.get("star_rub"), rates.get("ton_rub")
+            def market_star_value(offers, floor):
+                values = []
+                for offer in offers if isinstance(offers, list) else []:
+                    if not isinstance(offer, dict): continue
                     rub = offer.get("rub")
-                    star_rub = rates.get("star_rub")
-                    if isinstance(rub, (int, float)) and rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
-                        candidates.append(float(rub) / float(star_rub))
-                    elif str(offer.get("currency", "")).upper() == "STARS" and isinstance(offer.get("price"), (int, float)) and offer.get("price") > 0:
-                        candidates.append(float(offer["price"]))
-                if candidates:
-                    return max(1, int(round(min(candidates))))
-                if isinstance(fallback_floor, dict):
-                    rub = fallback_floor.get("rub")
-                    star_rub = rates.get("star_rub")
-                    if isinstance(rub, (int, float)) and rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
-                        return max(1, int(round(float(rub) / float(star_rub))))
-                    if str(fallback_floor.get("currency", "")).upper() == "STARS" and isinstance(fallback_floor.get("price"), (int, float)):
-                        return max(1, int(round(fallback_floor["price"])))
-                return 0
-            value_stars = market_star_value(offers, floor)
-            models = []
-            for model in row.get("models", []) if isinstance(row.get("models"), list) else []:
-                if not isinstance(model, dict):
-                    continue
-                mf = model.get("floor") if isinstance(model.get("floor"), dict) else {}
-                model_value = market_star_value(model.get("offers", []) if isinstance(model.get("offers"), list) else [], mf)
-                model_slug = str(model.get("slug") or "")
-                model_key = "market_" + str(row.get("slug") or "") + "_" + model_slug
-                if model_slug and model_value > 0:
-                    UPGRADER_GIFTS[model_key] = ("✨", str(row.get("name") or "Telegram Gift") + " · " + str(model.get("name") or model_slug), model_value, 0.0)
-                models.append({
-                    "slug": model.get("slug"), "key": model_key if model_value > 0 else None,
-                    "name": model.get("name"), "kind": model.get("kind"), "rarity": model.get("rarity_pct"),
-                    "image": model.get("image") or row.get("image"),
-                    "price": mf.get("price"), "currency": mf.get("currency"),
-                    "market": mf.get("market"), "valueStars": model_value,
-                    "updatedAt": mf.get("updated_at") or row.get("updated_at")
-                })
-            gift_slug = str(row.get("slug") or "")
-            gift_key = "market_" + gift_slug
-            if gift_slug and value_stars > 0:
-                UPGRADER_GIFTS[gift_key] = ("✨", str(row.get("name") or gift_slug), value_stars, 0.0)
-            gifts.append({
-                "slug": gift_slug, "key": gift_key if value_stars > 0 else None,
-                "name": row.get("name"), "image": row.get("image"), "modelsCount": row.get("models_count"),
-                "issued": row.get("issued"), "price": price, "currency": currency,
-                "market": market, "valueStars": value_stars, "offers": offers,
-                "updatedAt": updated, "models": models, "url": row.get("url")
-            })
-        data = {"gifts": gifts, "updatedAt": raw.get("updated_at") if isinstance(raw, dict) else None,
-                "source": "StarPrice", "sourceUrl": "https://starprice.net/gifts"}
-        _UPGRADER_MARKET_CACHE.update({"at": now, "data": data})
-        return web.json_response(data, headers={"Cache-Control": "public, max-age=60"})
+                    currency = str(offer.get("currency", "")).upper()
+                    price = offer.get("price")
+                    if isinstance(rub,(int,float)) and rub>0 and isinstance(star_rub,(int,float)) and star_rub>0:
+                        values.append(float(rub)/float(star_rub))
+                    elif currency=="STARS" and isinstance(price,(int,float)) and price>0:
+                        values.append(float(price))
+                    elif currency=="TON" and isinstance(price,(int,float)) and price>0 and isinstance(ton_rub,(int,float)) and isinstance(star_rub,(int,float)) and star_rub>0:
+                        values.append(float(price)*float(ton_rub)/float(star_rub))
+                if not values and isinstance(floor,dict):
+                    rub=floor.get("rub"); price=floor.get("price"); currency=str(floor.get("currency","")).upper()
+                    if isinstance(rub,(int,float)) and rub>0 and isinstance(star_rub,(int,float)) and star_rub>0:
+                        values.append(float(rub)/float(star_rub))
+                    elif currency=="STARS" and isinstance(price,(int,float)) and price>0: values.append(float(price))
+                    elif currency=="TON" and isinstance(price,(int,float)) and price>0 and isinstance(ton_rub,(int,float)) and isinstance(star_rub,(int,float)) and star_rub>0:
+                        values.append(float(price)*float(ton_rub)/float(star_rub))
+                return max(1,int(round(min(values)))) if values else 0
+            slug, gift_name = str(row.get("slug") or ""), str(row.get("name") or row.get("slug") or "Telegram collectible")
+            models = row.get("models") if isinstance(row.get("models"),list) else []
+            priced_models = 0
+            for model in models:
+                if not isinstance(model,dict): continue
+                mf=model.get("floor") if isinstance(model.get("floor"),dict) else {}
+                value=market_star_value(model.get("offers",[]),mf)
+                model_slug=str(model.get("slug") or "")
+                if not model_slug: continue
+                key="nft_market_"+slug+"_"+model_slug
+                model_name=str(model.get("name") or model_slug)
+                image=model.get("image") or row.get("image") or ""
+                UPGRADER_GIFTS[key]=("💎",gift_name+" · "+model_name,value,0.0)
+                collectibles.append({"key":key,"slug":slug,"modelSlug":model_slug,
+                    "name":gift_name+" · "+model_name,"image":image,"valueStars":value,
+                    "type":"nft","canBuy":False,"marketPrice":mf.get("price"),
+                    "currency":mf.get("currency"),"market":mf.get("market"),
+                    "updatedAt":mf.get("updated_at") or row.get("updated_at"),"url":row.get("url")})
+                if value > 0: priced_models += 1
+            if not priced_models:
+                floor=row.get("floor") if isinstance(row.get("floor"),dict) else {}
+                value=market_star_value(row.get("offers",[]),floor)
+                if slug and value>0:
+                    key="nft_market_"+slug
+                    UPGRADER_GIFTS[key]=("💎",gift_name,value,0.0)
+                    collectibles.append({"key":key,"slug":slug,"name":gift_name,
+                        "image":row.get("image") or "","valueStars":value,"type":"nft",
+                        "canBuy":False,"marketPrice":floor.get("price"),"currency":floor.get("currency"),
+                        "market":floor.get("market"),"updatedAt":floor.get("updated_at") or row.get("updated_at"),
+                        "url":row.get("url")})
     except Exception as exc:
-        logger.warning("Не удалось обновить каталог Telegram NFT: %s", exc)
+        logger.warning("Не удалось получить рыночные Telegram NFT: %s", exc)
         if cached:
-            return web.json_response({**cached, "stale": True}, headers={"Cache-Control": "no-store"})
-        return web.json_response({"error": "Каталог рыночных NFT временно недоступен.", "gifts": []}, status=503)
+            collectibles=[item for item in cached.get("gifts",[]) if item.get("type")=="nft"]
+
+    gifts=regular+collectibles
+    try:
+        with connect_db() as db:
+            overrides=db.execute("SELECT gift_key,price_stars FROM upgrader_price_overrides").fetchall()
+            for key,price in overrides:
+                if key in UPGRADER_GIFTS:
+                    old=UPGRADER_GIFTS[key]; UPGRADER_GIFTS[key]=(old[0],old[1],int(price),old[3])
+                    for item in gifts:
+                        if item.get("key")==key:
+                            item["valueStars"]=int(price)
+                            if item.get("type")=="regular": item["priceStars"]=int(price)
+            day=datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            captured=datetime.now(timezone.utc).isoformat()
+            for item in gifts:
+                if int(item.get("valueStars") or 0)>0:
+                    db.execute("""INSERT INTO upgrader_price_history
+                        (gift_key,day_key,price_stars,currency,market_price,captured_at)
+                        VALUES(?,?,?,?,?,?) ON CONFLICT(gift_key,day_key) DO UPDATE SET
+                        price_stars=excluded.price_stars,currency=excluded.currency,
+                        market_price=excluded.market_price,captured_at=excluded.captured_at""",
+                        (item["key"],day,int(item["valueStars"]),str(item.get("currency") or "STARS"),
+                         float(item["marketPrice"]) if isinstance(item.get("marketPrice"),(int,float)) else None,captured))
+    except Exception:
+        logger.exception("Не удалось сохранить историю цен каталога")
+    data={"gifts":gifts,"updatedAt":datetime.now(timezone.utc).isoformat(),
+        "telegramUpdatedAt":telegram_updated,"nftUpdatedAt":nft_updated,
+        "source":"Telegram + StarPrice","sourceUrl":"https://starprice.net/gifts",
+        "regularCount":len(regular),"nftCount":len(collectibles)}
+    _UPGRADER_MARKET_CACHE.update({"at":now,"data":data})
+    return web.json_response(data,headers={"Cache-Control":"public, max-age=300"})
+
+async def upgrader_gift_image_api(request):
+    gift_id=request.match_info.get("gift_id","")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",gift_id): return web.Response(status=404)
+    file_id=_TELEGRAM_GIFT_FILE_IDS.get(gift_id)
+    if not file_id:
+        await upgrader_catalog_api(request)
+        file_id=_TELEGRAM_GIFT_FILE_IDS.get(gift_id)
+    if not file_id: return web.Response(status=404)
+    timeout=aiohttp.ClientTimeout(total=15)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getFile",params={"file_id":file_id}) as response:
+                meta=await response.json(content_type=None)
+            if not meta.get("ok") or not meta.get("result",{}).get("file_path"): return web.Response(status=502)
+            file_path=meta["result"]["file_path"]
+            async with session.get(f"https://api.telegram.org/file/bot{BOT_TOKEN}/{file_path}") as response:
+                if response.status!=200: return web.Response(status=502)
+                body=await response.read()
+                content_type=response.headers.get("Content-Type","image/webp").split(";")[0]
+        return web.Response(body=body,content_type=content_type,headers={"Cache-Control":"public, max-age=86400"})
+    except Exception:
+        logger.exception("Не удалось отдать изображение Telegram gift %s",gift_id)
+        return web.Response(status=502)
+
 
 async def upgrader_catalog_detail_api(request):
     slug = request.match_info.get("slug", "")
@@ -5859,7 +5954,7 @@ async def upgrader_catalog_detail_api(request):
         gift = data.get("gift") if isinstance(data.get("gift"), dict) else {}
         collection_floor = data.get("floor") if isinstance(data.get("floor"), dict) else {}
         collection_value = to_market_stars(data.get("offers"), collection_floor)
-        collection_key = "market_" + str(gift.get("slug") or slug)
+        collection_key = "nft_market_" + str(gift.get("slug") or slug)
         if collection_value > 0:
             UPGRADER_GIFTS[collection_key] = ("✨", str(gift.get("name") or slug), collection_value, 0.0)
         for model in data.get("models", []) if isinstance(data.get("models"), list) else []:
@@ -5892,6 +5987,106 @@ async def upgrader_index(request):
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
     return response
+
+def is_upgrader_admin(user_id):
+    if is_owner(user_id): return True
+    with connect_db() as db:
+        return db.execute("SELECT 1 FROM upgrader_admins WHERE user_id=?", (int(user_id),)).fetchone() is not None
+
+async def upgrader_admin_api(request):
+    user=verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data",""))
+    if not user: return web.json_response({"error":"Открой мини-приложение через Telegram-бота."},status=401)
+    actor=int(user["id"])
+    if not is_upgrader_admin(actor): return web.json_response({"error":"Нет доступа к панели управления апгрейдером."},status=403)
+    if request.method=="GET":
+        with connect_db() as db:
+            admins=db.execute("SELECT user_id,granted_by,created_at FROM upgrader_admins ORDER BY created_at").fetchall()
+            promos=db.execute("SELECT code,amount,max_uses,uses,active,created_at FROM upgrader_promos ORDER BY created_at DESC LIMIT 50").fetchall()
+            history=db.execute("SELECT gift_key,day_key,price_stars,currency,market_price,captured_at FROM upgrader_price_history ORDER BY captured_at DESC LIMIT 30").fetchall()
+        return web.json_response({"admin":True,"isOwner":is_owner(actor),"admins":[dict(x) for x in admins],"promos":[dict(x) for x in promos],"priceHistory":[dict(x) for x in history]})
+    try:
+        body=await request.json(); action=str(body.get("action") or "")
+        if action=="grant_stars":
+            target=int(body.get("userId") or 0); amount=int(body.get("amount") or 0)
+            if target<=0 or not 1<=amount<=10000000: raise ValueError
+            with connect_db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)",(target,))
+                db.execute("UPDATE upgrader_wallets SET balance=balance+?,updated_at=? WHERE user_id=?",(amount,utc_timestamp_string(),target))
+                balance=int(db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?",(target,)).fetchone()[0])
+                db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",(target,amount,f"upgrader_admin:{actor}",balance,utc_timestamp_string()))
+                db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)",(actor,action,target,str(amount)))
+            return web.json_response({"ok":True,"balance":balance})
+        if action=="set_nickname":
+            target=int(body.get("userId") or 0); nickname=str(body.get("nickname") or "").strip()
+            if target<=0 or not 2<=len(nickname)<=32 or any(ord(ch)<32 for ch in nickname): raise ValueError
+            with connect_db() as db:
+                db.execute("""INSERT INTO upgrader_profiles(user_id,nickname,updated_by) VALUES(?,?,?)
+                    ON CONFLICT(user_id) DO UPDATE SET nickname=excluded.nickname,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP""",(target,nickname,actor))
+                db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)",(actor,action,target,nickname))
+            return web.json_response({"ok":True})
+        if action=="create_promo":
+            code=str(body.get("code") or "").strip().upper(); amount=int(body.get("amount") or 0); limit=int(body.get("maxUses") or 0)
+            if not re.fullmatch(r"[A-Z0-9_-]{3,24}",code) or not 1<=amount<=10000000 or not 1<=limit<=1000000: raise ValueError
+            with connect_db() as db:
+                db.execute("INSERT INTO upgrader_promos(code,amount,max_uses,created_by) VALUES(?,?,?,?)",(code,amount,limit,actor))
+                db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)",(actor,action,f"{code}:{amount}:{limit}"))
+            return web.json_response({"ok":True,"code":code})
+        if action=="set_price":
+            key=str(body.get("key") or ""); price=int(body.get("priceStars") or 0)
+            if key not in UPGRADER_GIFTS or not 1<=price<=100000000: raise ValueError
+            old_item=UPGRADER_GIFTS[key]
+            UPGRADER_GIFTS[key]=(old_item[0],old_item[1],price,old_item[3])
+            cached_catalog=_UPGRADER_MARKET_CACHE.get("data")
+            if cached_catalog:
+                for catalog_item in cached_catalog.get("gifts",[]):
+                    if catalog_item.get("key")==key:
+                        catalog_item["valueStars"]=price
+                        if catalog_item.get("type")=="regular": catalog_item["priceStars"]=price
+            with connect_db() as db:
+                db.execute("""INSERT INTO upgrader_price_overrides(gift_key,price_stars,updated_by) VALUES(?,?,?)
+                    ON CONFLICT(gift_key) DO UPDATE SET price_stars=excluded.price_stars,updated_by=excluded.updated_by,updated_at=CURRENT_TIMESTAMP""",(key,price,actor))
+                db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)",(actor,action,f"{key}:{price}"))
+            return web.json_response({"ok":True})
+        if action in ("add_admin","remove_admin"):
+            if not is_owner(actor): return web.json_response({"error":"Назначать администраторов может только владелец."},status=403)
+            target=int(body.get("userId") or 0)
+            if target<=0 or target==OWNER_ID: raise ValueError
+            with connect_db() as db:
+                if action=="add_admin": db.execute("INSERT OR IGNORE INTO upgrader_admins(user_id,granted_by) VALUES(?,?)",(target,actor))
+                else: db.execute("DELETE FROM upgrader_admins WHERE user_id=? AND user_id<>?",(target,OWNER_ID))
+                db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,target_id) VALUES(?,?,?)",(actor,action,target))
+            return web.json_response({"ok":True})
+        raise ValueError
+    except sqlite3.IntegrityError:
+        return web.json_response({"error":"Такой промокод уже существует."},status=409)
+    except (ValueError,TypeError,json.JSONDecodeError):
+        return web.json_response({"error":"Проверь ID, сумму, никнейм или промокод."},status=400)
+
+async def upgrader_promo_redeem_api(request):
+    user=verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data",""))
+    if not user: return web.json_response({"error":"Открой мини-приложение через Telegram-бота."},status=401)
+    uid=int(user["id"])
+    if is_upgrader_admin(uid): return web.json_response({"error":"Администраторская учётная запись не участвует в играх."},status=403)
+    try:
+        body=await request.json(); code=str(body.get("code") or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9_-]{3,24}",code): raise ValueError
+    except (ValueError,TypeError,json.JSONDecodeError):
+        return web.json_response({"error":"Укажи корректный промокод."},status=400)
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        promo=db.execute("SELECT amount,max_uses,uses,active FROM upgrader_promos WHERE code=?",(code,)).fetchone()
+        if not promo or not promo[3] or promo[2]>=promo[1]:
+            db.rollback(); return web.json_response({"error":"Промокод не найден или лимит активаций исчерпан."},status=404)
+        try: db.execute("INSERT INTO upgrader_promo_uses(code,user_id) VALUES(?,?)",(code,uid))
+        except sqlite3.IntegrityError:
+            db.rollback(); return web.json_response({"error":"Ты уже активировал этот промокод."},status=409)
+        db.execute("UPDATE upgrader_promos SET uses=uses+1 WHERE code=?",(code,))
+        db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)",(uid,))
+        db.execute("UPDATE upgrader_wallets SET balance=balance+?,updated_at=? WHERE user_id=?",(promo[0],utc_timestamp_string(),uid))
+        balance=int(db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?",(uid,)).fetchone()[0])
+        db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",(uid,promo[0],"promo:"+code,balance,utc_timestamp_string()))
+    return web.json_response({"ok":True,"amount":promo[0],"balance":balance})
 
 @router.message(Command("addstars", "upgrader_addstars"))
 async def add_upgrader_stars_command(message: Message):
@@ -5946,6 +6141,8 @@ async def upgrader_api(request):
     if not user:
         return web.json_response({"error":"Открой мини-приложение через Telegram-бота."}, status=401)
     uid = int(user["id"])
+    if is_upgrader_admin(uid):
+        return web.json_response({"error":"Администраторская учётная запись предназначена только для панели управления."}, status=403)
     if request.path.endswith("/state"):
         with connect_db() as db:
             inv = db.execute("SELECT gift_key,quantity FROM upgrader_inventory WHERE user_id=? AND quantity>0", (uid,)).fetchall()
@@ -5970,7 +6167,10 @@ async def upgrader_api(request):
         history = history[:20]
         claim_list = [{"id":i,"key":k,"quantity":q,"status":s,"date":d} for i,k,q,s,d in claims]
         gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
-        return web.json_response({"user":{"id":uid,"name":user.get("first_name","Игрок")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]})
+        with connect_db() as db:
+            custom = db.execute("SELECT nickname FROM upgrader_profiles WHERE user_id=?", (uid,)).fetchone()
+        display_name = custom[0] if custom else user.get("first_name","Игрок")
+        return web.json_response({"user":{"id":uid,"name":display_name},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]})
     if request.path.endswith("/wheel"):
         try:
             body = await request.json()
@@ -6599,6 +6799,10 @@ async def start_upgrader_web_server():
     app.router.add_get("/api/upgrader/state", upgrader_api)
     app.router.add_get("/api/upgrader/catalog", upgrader_catalog_api)
     app.router.add_get("/api/upgrader/catalog/{slug}", upgrader_catalog_detail_api)
+    app.router.add_get("/api/upgrader/gift-image/{gift_id}", upgrader_gift_image_api)
+    app.router.add_get("/api/upgrader/admin/state", upgrader_admin_api)
+    app.router.add_post("/api/upgrader/admin/action", upgrader_admin_api)
+    app.router.add_post("/api/upgrader/promo/redeem", upgrader_promo_redeem_api)
     app.router.add_post("/api/upgrader/upgrade", upgrader_api)
     app.router.add_post("/api/upgrader/wheel", upgrader_api)
     app.router.add_post("/api/upgrader/market/buy", upgrader_api)

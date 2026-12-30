@@ -247,7 +247,7 @@ class GiftLogicTests(unittest.TestCase):
         self.assertIn("20%", message.replies[-1])
 
     def test_primary_mini_app_root_serves_roulette_instead_of_upgrader(self):
-        response = asyncio.run(main.upgrader_index(SimpleNamespace()))
+        response = asyncio.run(main.roulette_index(SimpleNamespace()))
         self.assertEqual(Path(response._path).parent.name, "roulette_web")
         self.assertEqual(Path(response._path).name, "index.html")
 
@@ -265,7 +265,7 @@ class GiftLogicTests(unittest.TestCase):
             headers={"X-Telegram-Init-Data": "valid"},
             path="/api/roulette/spin",
             method="POST",
-            json=AsyncMock(return_value={"green_cells": [0, 9]}),
+            json=AsyncMock(return_value={"green_cells": [0]}),
         )
         fake_random = SimpleNamespace(random=lambda: 0.9, choice=lambda values: values[0])
         with patch.object(main, "verify_webapp_init_data", return_value={"id": 103, "first_name": "Test"}), \
@@ -274,15 +274,15 @@ class GiftLogicTests(unittest.TestCase):
             response = asyncio.run(main.roulette_api(request))
         payload = json.loads(response.text)
         self.assertFalse(payload["won"])
-        self.assertNotIn(payload["cell"], [0, 9])
+        self.assertNotIn(payload["cell"], [0])
         self.assertEqual(payload["tickets"], 0)
         self.assertEqual(main.get_ticket_count(103), 0)
         with main.connect_db() as db:
             row = db.execute(
                 "SELECT selected_cells,result_cell FROM roulette_attempts WHERE user_id=103"
             ).fetchone()
-        self.assertEqual(json.loads(row[0]), [0, 9])
-        self.assertNotIn(row[1], [0, 9])
+        self.assertEqual(json.loads(row[0]), [0])
+        self.assertNotIn(row[1], [0])
 
     def test_roulette_spin_records_server_selected_win(self):
         self.add_tickets(104, 1)
@@ -290,7 +290,7 @@ class GiftLogicTests(unittest.TestCase):
             headers={"X-Telegram-Init-Data": "valid"},
             path="/api/roulette/spin",
             method="POST",
-            json=AsyncMock(return_value={"green_cells": [2, 7]}),
+            json=AsyncMock(return_value={"green_cells": [2]}),
         )
         selected = ("teddy", "🧸 Мишка", 80.0, 0)
         fake_random = SimpleNamespace(
@@ -306,7 +306,7 @@ class GiftLogicTests(unittest.TestCase):
         payload = json.loads(response.text)
         self.assertTrue(payload["won"])
         self.assertEqual(payload["giftKey"], "teddy")
-        self.assertIn(payload["cell"], [2, 7])
+        self.assertIn(payload["cell"], [2])
         self.assertEqual(payload["tickets"], 0)
         publisher.assert_not_awaited()
         announce_request = SimpleNamespace(
