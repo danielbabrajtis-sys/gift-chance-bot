@@ -647,3 +647,49 @@ header{
 @media(max-width:370px){
  .roulette-wrap{transform:scale(.92)!important;transform-origin:top center!important;margin-bottom:-8px!important}
 }
+
+
+/* SUKUNA FINGER — centered rotating pointer */
+.roulette-wrap{
+  position:relative!important;
+  isolation:isolate;
+}
+.roulette-pointer{
+  position:absolute!important;
+  z-index:8!important;
+  left:50%!important;
+  top:50%!important;
+  width:116px!important;
+  height:116px!important;
+  margin:0 0 0 -58px!important;
+  padding:0!important;
+  inset:auto auto auto 50%!important;
+  transform:rotate(0deg)!important;
+  transform-origin:50% 50%!important;
+  border:0!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  filter:drop-shadow(0 3px 9px #000b) drop-shadow(0 0 9px #f34c63aa)!important;
+  pointer-events:none!important;
+  will-change:transform;
+}
+.roulette-pointer:before,
+.roulette-pointer:after{
+  content:none!important;
+  display:none!important;
+}
+.roulette-pointer img{
+  display:block!important;
+  width:100%!important;
+  height:100%!important;
+  object-fit:contain!important;
+  object-position:center!important;
+}
+@media(max-width:370px){
+  .roulette-pointer{
+    width:104px!important;
+    height:104px!important;
+    margin-left:-52px!important;
+  }
+}
