@@ -142,10 +142,14 @@ async function spinPointer(serverAngle){
  rotor.style.transition="none";
  rotor.style.transform="rotate(0deg)";
  void rotor.offsetWidth;
- const stop=720+finalAngle;
+ const stop=1440+finalAngle;
  const anim=rotor.animate(
-  [{transform:"rotate(0deg)"},{transform:"rotate("+stop+"deg)"}],
-  {duration:4300,easing:"cubic-bezier(.10,.72,.08,1)",fill:"forwards"}
+  [
+   {transform:"rotate(0deg)",offset:0,easing:"linear"},
+   {transform:"rotate(1440deg)",offset:0.54,easing:"cubic-bezier(.12,.72,.12,1)"},
+   {transform:"rotate("+stop+"deg)",offset:1}
+  ],
+  {duration:6400,fill:"forwards"}
  );
  await anim.finished;
  rotor.style.transform="rotate("+finalAngle+"deg)";
