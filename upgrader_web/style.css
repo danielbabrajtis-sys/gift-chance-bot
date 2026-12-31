@@ -639,9 +639,9 @@ header{
  filter:drop-shadow(0 0 8px #f34c63aa)!important;
  pointer-events:none!important;will-change:transform;
 }
-.roulette-pointer svg{
+.roulette-pointer img{
  display:block!important;width:100%!important;height:100%!important;
- overflow:visible!important;
+ object-fit:contain!important;overflow:visible!important;
 }
 .chance-dial .dial-center{z-index:4!important}
 @media(max-width:370px){
