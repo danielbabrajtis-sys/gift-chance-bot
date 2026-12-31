@@ -661,10 +661,9 @@ header{
   top:50%!important;
   width:116px!important;
   height:116px!important;
-  margin:0 0 0 -58px!important;
+  margin:-58px 0 0 -58px!important;
   padding:0!important;
-  inset:auto auto auto 50%!important;
-  transform:rotate(0deg)!important;
+  transform:none!important;
   transform-origin:50% 50%!important;
   border:0!important;
   border-radius:0!important;
@@ -685,11 +684,13 @@ header{
   height:100%!important;
   object-fit:contain!important;
   object-position:center!important;
+  transform-origin:50% 50%!important;
+  will-change:transform;
 }
 @media(max-width:370px){
   .roulette-pointer{
     width:104px!important;
     height:104px!important;
-    margin-left:-52px!important;
+    margin:-52px 0 0 -52px!important;
   }
 }
