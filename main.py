@@ -5511,7 +5511,7 @@ def upgrader_target_allowed(source_key, target_key):
         return False
     source_value = UPGRADER_GIFTS[source_key][2]
     target_value = UPGRADER_GIFTS[target_key][2]
-    if target_value <= source_value:
+    if target_value < source_value * 1.2:
         return False
     # NFT targets must have at least a 1% displayed win probability.
     if is_upgrader_nft(target_key) and upgrader_chance_for_values(source_value, target_value) < 0.01:
@@ -6359,9 +6359,8 @@ async def upgrader_api(request):
                     target_multiplier = round(float(body.get("targetMultiplier") or 0), 2)
                 except (TypeError, ValueError):
                     target_multiplier = 0.0
-                allowed_multipliers = {1.5, 2.0, 3.0}
-                if target_multiplier not in allowed_multipliers:
-                    return web.json_response({"error":"Выбери один из доступных множителей звёзд."}, status=400)
+                if not 1.2 <= target_multiplier <= 1000:
+                    return web.json_response({"error":"Минимальный множитель — ×1,2."}, status=400)
                 target_value = int(round(stake_stars * target_multiplier))
                 target_key = "stars_" + str(target_value)
                 target_name = f"Звёзды ×{target_multiplier:g} ({format_stars(target_value)} ⭐)"
@@ -6371,8 +6370,8 @@ async def upgrader_api(request):
                 target_value = int(UPGRADER_GIFTS[target][2])
                 target_key = target
                 target_name = UPGRADER_GIFTS[target][1]
-            if target_value <= stake_stars:
-                return web.json_response({"error":"Цель должна быть дороже твоей ставки."}, status=400)
+            if target_value < stake_stars * 1.2:
+                return web.json_response({"error":"Минимальная цель — ×1,2 от ставки."}, status=400)
             chance = upgrader_chance_for_values(stake_stars, target_value)
             if not target_is_stars and is_upgrader_nft(target_key) and chance < 0.01:
                 return web.json_response({"error":"Для этой NFT нужен шанс не ниже 1%. Увеличь ставку или выбери NFT дешевле."}, status=400)
