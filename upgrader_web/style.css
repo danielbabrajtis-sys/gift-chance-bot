@@ -658,3 +658,22 @@ header{
  .inventory-actions .small-action{font-size:11px;padding:9px 13px}.profile-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media (min-width: 1400px){.app{max-width:1320px}.grid,.market-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.panel{max-width:1080px}}
+
+
+/* Full-viewport desktop layout */
+@media (min-width: 900px){
+ html,body{width:100%;min-height:100%;margin:0}
+ body{min-height:100vh;min-height:100dvh}
+ .app{width:100%;max-width:none;min-height:100vh;min-height:100dvh;margin:0;padding:0 clamp(22px,3vw,64px) 28px;box-sizing:border-box}
+ header{width:100%;max-width:none;box-sizing:border-box}
+ #view,.view{width:100%;max-width:none;box-sizing:border-box;padding-left:0;padding-right:0}
+ .panel{width:100%;max-width:none;box-sizing:border-box}
+ .duel{width:100%}
+ .dock{width:min(100%,1400px);max-width:none;box-sizing:border-box}
+ .modal-sheet{width:min(1100px,94vw);max-width:none}
+ .modal-sheet .grid{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .gift{cursor:pointer;min-height:150px}
+ .market-card{cursor:default}
+}
+.gift{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.gift:active{transform:scale(.98)}
