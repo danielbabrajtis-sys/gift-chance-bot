@@ -14,14 +14,14 @@ function warmImage(x){const url=image(x);if(!url)return Promise.resolve(null);if
 async function preloadNftImages(onProgress=()=>{}){const urls=[...new Set(catalog.filter(isNft).map(image).filter(Boolean))];let index=0,done=0;onProgress(0,urls.length);const worker=async()=>{while(index<urls.length){const url=urls[index++];await warmImage({image:url});done++;onProgress(done,urls.length)}};await Promise.all(Array.from({length:Math.min(6,urls.length)},worker));onProgress(urls.length,urls.length)}
 function isNft(x){return String(x?.key||"").startsWith("nft_")||x?.key==="nft"||x?.type==="nft"}
 function art(x,showImage=true){
- const fallback=isNft(x)?'<div class="nft-mark">NFT</div>':'<div class="gift-placeholder">'+(x?.emoji||"🎁")+'</div>';
+ const fallback='<div class="gift-art-placeholder" aria-hidden="true"></div>';
  if(!showImage||!image(x))return fallback;
- const hiddenFallback=fallback.replace('class="nft-mark"','class="nft-mark" hidden').replace('class="gift-placeholder"','class="gift-placeholder" hidden');
- return '<img src="'+esc(image(x))+'" data-fallback="'+esc(x?.imageFallback||"")+'" loading="lazy" decoding="async" alt="" onerror="if(this.dataset.fallback){const f=this.dataset.fallback;this.dataset.fallback=\'\';this.src=f}else{this.style.display=\'none\';this.nextElementSibling.hidden=false}">'+hiddenFallback;
+ return '<img src="'+esc(image(x))+'" data-fallback="'+esc(x?.imageFallback||"")+'" loading="lazy" decoding="async" alt="" onerror="if(this.dataset.fallback){const f=this.dataset.fallback;this.dataset.fallback=\'\';this.src=f}else{this.style.display=\'none\';this.nextElementSibling.hidden=false}">'+fallback.replace('gift-art-placeholder"','gift-art-placeholder" hidden');
 }
 function giftCard(x,selected=false,baseValue=0){
  const value=Number(x.valueStars||x.value||0),multiple=baseValue>0&&value>baseValue?"x"+(value/baseValue).toFixed(2):"";
- return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'">'+art(x,true)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small><em>'+(multiple||(isNft(x)?"NFT":x.type==="stars"?"Звёзды":"Подарок"))+'</em></button>';
+ const detail=multiple||(isNft(x)?"":x.type==="stars"?"Звёзды":"Подарок");
+ return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'">'+art(x,true)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small>'+(detail?'<em>'+detail+'</em>':"")+'</button>';
 }
 function heading(t){return '<div class="heading"><h1>'+t+'</h1></div>'}
 function starsTargets(){return [1.2,1.5,2,3].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.ceil(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
@@ -64,7 +64,7 @@ function upgradePage(){
  $("#view").innerHTML=heading("АПГРЕЙД")
  +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick"><span class="pick-label">ВАША СТАВКА</span>'+sourceCard+'</div><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick target-pick" id="targetPick"><span class="pick-label">ЖЕЛАЕМАЯ ЦЕЛЬ</span>'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Выбрать подарок")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Каталог подарков") +'</small>'+(target?'<em class="target-ratio">×'+(targetValue(target)/Math.max(1,sourceValue())).toFixed(2)+'</em>':"")+'</button></div>'
  +'<div class="quick-multipliers"><div class="quick-title">БЫСТРЫЙ ВЫБОР МНОЖИТЕЛЯ</div><div class="quick-row">'+[1.2,1.5,2,3].map(m=>'<button class="quick-multiplier '+(target&&Math.abs(targetValue(target)/Math.max(1,sourceValue())-m)<=m*.10?"active":"") +'" data-multiplier="'+m+'" '+(!multiplierCandidate(m)?"disabled":"")+'><b>×'+m+'</b><small>'+(multiplierCandidate(m)?"Подобрать цель":"Нет цели") +'</small></button>').join("")+'</div><div class="custom-multiplier"><input class="field" id="customMultiplier" type="number" min="1.2" max="1000" step="0.01" placeholder="Например, 2.75"><button class="small-action" id="applyCustomMultiplier">ПРИМЕНИТЬ ×</button></div></div>'
- +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?chanceLabel(chanceFor(target)):"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer-wrapper" id="roulettePointer" aria-hidden="true"><img class="roulette-finger-img" src="/upgrader/assets/sukuna-finger.png" alt=""></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?chanceLabel(chanceFor(target)):"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?chanceLabel(1-chanceFor(target)):"—")+'</b></span></div></div>'
+ +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?chanceLabel(chanceFor(target)):"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer-wrapper" id="roulettePointer" aria-hidden="true"><span class="roulette-pointer-head"></span></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?chanceLabel(chanceFor(target)):"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?chanceLabel(1-chanceFor(target)):"—")+'</b></span></div></div>'
  +'<button class="action" id="doUpgrade" '+(!target||!chanceFor(target)||!canPlay()||busy?"disabled":"")+'>'+(sourceMode==="stars"?"АПГРЕЙД ЗА ⭐":"АПГРЕЙД")+'</button>'
  +(sourceMode==="stars"&&stake>balance?'<div class="sub error-note">Недостаточно ⭐</div>':"")+'</section>';
  if($("#stakeAmount")){
@@ -138,27 +138,18 @@ function openCatalog(){
 async function spinPointer(serverAngle){
  const rotor=$("#roulettePointer");if(!rotor)return;
  const targetAngle=Number.isFinite(Number(serverAngle))?((Number(serverAngle)%360)+360)%360:180;
+ rotor.getAnimations().forEach(animation=>animation.cancel());
  rotor.style.transition="none";
  rotor.style.transform="rotate(0deg)";
  void rotor.offsetWidth;
- const stop=3240+targetAngle;
+ const stop=1800+targetAngle;
  const anim=rotor.animate(
-  [
-   {transform:"rotate(0deg)",offset:0,easing:"linear"},
-   {transform:"rotate(2520deg)",offset:0.36,easing:"cubic-bezier(.12,.72,.12,1)"},
-   {transform:"rotate(2880deg)",offset:0.60,easing:"cubic-bezier(.08,.68,.12,1)"},
-   {transform:"rotate("+stop+"deg)",offset:1}
-  ],
-  {duration:7600,fill:"forwards"}
+  [{transform:"rotate(0deg)"},{transform:"rotate("+stop+"deg)"}],
+  {duration:5600,easing:"cubic-bezier(.12,.72,.16,1)",fill:"forwards"}
  );
  await anim.finished;
  rotor.style.transform="rotate("+targetAngle+"deg)";
  anim.cancel();
- await new Promise(r=>setTimeout(r,700));
- rotor.style.transition="transform .65s cubic-bezier(.2,.7,.2,1)";
- rotor.style.transform="rotate(0deg)";
- await new Promise(r=>setTimeout(r,660));
- rotor.style.transition="";
 }
 async function doUpgrade(){
  if(busy||!canPlay())return;
