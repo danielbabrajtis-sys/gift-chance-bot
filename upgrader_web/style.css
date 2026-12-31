@@ -755,3 +755,47 @@ header{
 }
 .roulette-pointer img{display:none!important}
 .chance-dial .dial-center{z-index:6!important}
+
+
+/* FINAL VISIBLE ARROW: child elements, anchored at wheel center */
+.roulette-wrap{position:relative!important;isolation:isolate!important}
+#roulettePointer{
+ position:absolute!important;
+ z-index:5!important;
+ left:50%!important;top:50%!important;
+ right:auto!important;bottom:auto!important;inset:auto!important;
+ width:20px!important;height:126px!important;
+ margin:0 0 0 -10px!important;padding:0!important;
+ transform:rotate(0deg);
+ transform-origin:50% 100%!important;
+ overflow:visible!important;
+ display:block!important;
+ background:transparent!important;
+ border:0!important;box-shadow:none!important;border-radius:0!important;
+ filter:drop-shadow(0 2px 3px #000d)!important;
+ pointer-events:none!important;will-change:transform;
+}
+#roulettePointer .roulette-arrow-tip{
+ position:absolute!important;display:block!important;
+ left:50%!important;top:0!important;
+ width:0!important;height:0!important;
+ transform:translateX(-50%)!important;
+ border-left:9px solid transparent!important;
+ border-right:9px solid transparent!important;
+ border-bottom:0!important;
+ border-top:18px solid #ff3f62!important;
+ filter:drop-shadow(0 0 3px #fff)!important;
+}
+#roulettePointer .roulette-arrow-shaft{
+ position:absolute!important;display:block!important;
+ left:50%!important;top:15px!important;bottom:0!important;
+ width:5px!important;height:auto!important;
+ transform:translateX(-50%)!important;
+ border:1px solid #ffd5dd!important;border-radius:5px!important;
+ background:linear-gradient(90deg,#9c1733,#ff5574,#9c1733)!important;
+ box-shadow:0 0 7px #ff456b!important;
+}
+#roulettePointer:before,#roulettePointer:after{display:none!important;content:none!important}
+#roulettePointer img{display:none!important}
+.chance-dial{z-index:1!important}
+.chance-dial .dial-center{z-index:6!important}
