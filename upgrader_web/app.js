@@ -170,7 +170,7 @@ async function doUpgrade(){
    else toast(d.result||"Поздравляем с выигрышем!");
   }else{
    sourceMode=previousMode;selectedSource=previousSource;stake=previousStake;
-   if(previousMode==="gift"){selectedSources=selectedSources.filter(k=>(state.inventory||[]).some(x=>x.key===k&&Number(x.quantity)>0));selectedSource=selectedSources[0]||"";if(!selectedSources.length){sourceMode="";selectedSource=""}}
+   if(previousMode==="gift"){const available=Object.fromEntries((state.inventory||[]).map(x=>[x.key,Number(x.quantity||0)]));const kept=[];for(const k of selectedSources){if((available[k]||0)>0){kept.push(k);available[k]--}}selectedSources=kept;selectedUnitIds=[];selectedSource=selectedSources[0]||"";if(!selectedSources.length){sourceMode="";selectedSource=""}}
    toast(d.won?(d.result||"Апгрейд успешен."):(d.result||"Не повезло"));
   }
  }catch(e){toast(e.message)}
