@@ -563,280 +563,54 @@ header{
 }
 
 
-/* Precision fix: fixed pointer over a rotating chance wheel */
-.chance-wrap{display:flex;flex-direction:column;align-items:center}
+
+/* SUKUNA FINGER POINTER — full-dial rotation around the exact wheel center */
 .roulette-wrap{
  position:relative!important;
- width:280px!important;height:280px!important;
- margin:8px auto 12px!important;padding:14px 0 0!important;
- overflow:visible!important;filter:drop-shadow(0 14px 22px #000b);
+ width:284px!important;
+ height:292px!important;
+ margin:5px auto 13px!important;
+ padding-top:16px!important;
+ overflow:visible!important;
+ filter:drop-shadow(0 14px 25px #000b);
 }
 .chance-dial{
  position:relative!important;
- width:252px!important;height:252px!important;
- margin:0 auto!important;border-radius:50%!important;
- transform:rotate(0deg);
+ width:260px!important;
+ height:260px!important;
+ margin:0 auto!important;
+ border-radius:50%!important;
+ z-index:auto!important;
+ transform:none!important;
+}
+.roulette-pointer-wrapper{
+ position:absolute!important;
+ inset:16px 12px 16px 12px!important;
+ width:260px!important;
+ height:260px!important;
+ z-index:10!important;
+ pointer-events:none!important;
  transform-origin:50% 50%!important;
  will-change:transform;
 }
-.roulette-pointer{
- position:absolute!important;z-index:10!important;
- top:5px!important;left:50%!important;
- width:0!important;height:0!important;
- margin:0!important;padding:0!important;
- border-left:13px solid transparent!important;
- border-right:13px solid transparent!important;
- border-top:0!important;
- border-bottom:0!important;
- transform:translateX(-50%)!important;
- transform-origin:50% 50%!important;
- background:none!important;
- border-radius:0!important;
- box-shadow:none!important;
- filter:drop-shadow(0 2px 4px #000b) drop-shadow(0 0 7px #ff6978)!important;
- pointer-events:none!important;
-}
-.roulette-pointer:before{
- content:""!important;display:block!important;
- position:absolute!important;top:0!important;left:-13px!important;
- width:0!important;height:0!important;
- border-left:13px solid transparent!important;
- border-right:13px solid transparent!important;
- border-top:0!important;
- border-bottom:23px solid #fff0e5!important;
- filter:drop-shadow(0 0 5px #ff7883)!important;
-}
-.roulette-pointer:after{
- content:""!important;position:absolute!important;
- left:-3px!important;top:17px!important;
- width:6px!important;height:23px!important;
- border-radius:0 0 4px 4px!important;
- background:linear-gradient(180deg,#fff0e5,#f4a2a0 75%,#c33a4b)!important;
- box-shadow:0 0 8px #ff6477!important;
-}
-.dial-center{z-index:4!important}
-.chance-legend{display:flex;justify-content:center;flex-wrap:wrap}
-@media(max-width:370px){
- .roulette-wrap{transform:scale(.94)!important;transform-origin:top center!important;margin-bottom:-4px!important}
-}
-
-
-/* Rotating cursed finger pointer — wheel remains stationary */
-.roulette-wrap{
- position:relative!important;width:280px!important;height:280px!important;
- margin:8px auto 12px!important;padding:14px 0 0!important;overflow:visible!important;
-}
-.chance-dial{
- position:relative!important;width:252px!important;height:252px!important;
- margin:0 auto!important;transform:none!important;will-change:auto!important;
-}
-.roulette-pointer{
- position:absolute!important;z-index:8!important;
- inset:0!important;left:0!important;top:0!important;
- width:280px!important;height:280px!important;margin:0!important;
- transform:rotate(0deg);transform-origin:50% 50%!important;
- border:0!important;background:none!important;border-radius:0!important;
- filter:drop-shadow(0 0 8px #f34c63aa)!important;
- pointer-events:none!important;will-change:transform;
-}
-.roulette-pointer img{
- display:block!important;width:100%!important;height:100%!important;
- object-fit:contain!important;overflow:visible!important;
-}
-.chance-dial .dial-center{z-index:4!important}
-@media(max-width:370px){
- .roulette-wrap{transform:scale(.92)!important;transform-origin:top center!important;margin-bottom:-8px!important}
-}
-
-
-/* SUKUNA FINGER — rotating pointer with a fixed center hub */
-.roulette-wrap{
-  position:relative!important;
-  isolation:isolate;
-}
-.roulette-pointer{
-  position:absolute!important;
-  z-index:3!important;
-  left:0!important;
-  top:0!important;
-  width:280px!important;
-  height:280px!important;
-  margin:0!important;
-  padding:0!important;
-  transform:rotate(0deg);
-  transform-origin:50% 50%!important;
-  border:0!important;
-  border-radius:0!important;
-  background:transparent!important;
-  box-shadow:none!important;
-  filter:drop-shadow(0 3px 9px #000b) drop-shadow(0 0 9px #f34c63aa)!important;
-  pointer-events:none!important;
-  will-change:transform;
-}
-.roulette-pointer:before,
-.roulette-pointer:after{
-  content:none!important;
-  display:none!important;
-}
-.roulette-pointer img{
-  position:absolute!important;
-  display:block!important;
-  left:50%!important;
-  top:50%!important;
-  bottom:auto!important;
-  width:112px!important;
-  height:150px!important;
-  margin:0!important;
-  object-fit:contain!important;
-  object-position:center bottom!important;
-  transform:translate(-50%,-100%)!important;
-  transform-origin:50% 100%!important;
-  will-change:auto;
-}
-/* The small CHANCE hub stays above the rotating finger */
-.chance-dial .dial-center{
-  position:absolute!important;
-  z-index:6!important;
-}
-@media(max-width:370px){
-  .roulette-pointer{width:280px!important;height:280px!important}
-  .roulette-pointer img{width:106px!important;height:142px!important}
-}
-
-
-/* SIMPLE MINI ROULETTE ARROW — rotates around the wheel hub */
-.roulette-pointer{
-  position:absolute!important;
-  z-index:5!important;
-  left:50%!important;
-  top:50%!important;
-  width:18px!important;
-  height:126px!important;
-  margin:0 0 0 -9px!important;
-  padding:0!important;
-  transform:rotate(0deg);
-  transform-origin:50% 100%!important;
-  border:0!important;
-  border-radius:0!important;
-  background:transparent!important;
-  box-shadow:none!important;
-  filter:drop-shadow(0 2px 4px #000b)!important;
-  pointer-events:none!important;
-  will-change:transform;
-}
-.roulette-pointer:before{
-  content:""!important;
-  display:block!important;
-  position:absolute!important;
-  left:50%!important;
-  top:0!important;
-  width:0!important;
-  height:0!important;
-  transform:translateX(-50%)!important;
-  border-left:8px solid transparent!important;
-  border-right:8px solid transparent!important;
-  border-top:0!important;
-  border-bottom:15px solid #f4e9ec!important;
-  filter:drop-shadow(0 0 2px #ff5574)!important;
-}
-.roulette-pointer:after{
-  content:""!important;
-  display:block!important;
-  position:absolute!important;
-  left:50%!important;
-  top:13px!important;
-  bottom:0!important;
-  width:3px!important;
-  transform:translateX(-50%)!important;
-  border:0!important;
-  border-radius:3px!important;
-  background:linear-gradient(180deg,#fff1f4,#d8c6c9 70%,#8d737b)!important;
-  box-shadow:0 0 5px #f4dce4aa!important;
-}
-.roulette-pointer img{display:none!important}
-.chance-dial .dial-center{z-index:6!important}
-
-
-/* FINAL VISIBLE ARROW: child elements, anchored at wheel center */
-.roulette-wrap{position:relative!important;isolation:isolate!important}
-#roulettePointer{
+.roulette-finger-img{
  position:absolute!important;
- z-index:5!important;
- left:50%!important;top:50%!important;
- right:auto!important;bottom:auto!important;inset:auto!important;
- width:20px!important;height:126px!important;
- margin:0 0 0 -10px!important;padding:0!important;
- transform:rotate(0deg);
- transform-origin:50% 100%!important;
- overflow:visible!important;
- display:block!important;
- background:transparent!important;
- border:0!important;box-shadow:none!important;border-radius:0!important;
- filter:drop-shadow(0 2px 3px #000d)!important;
- pointer-events:none!important;will-change:transform;
-}
-#roulettePointer .roulette-arrow-tip{
- position:absolute!important;display:block!important;
- left:50%!important;top:0!important;
- width:0!important;height:0!important;
- transform:translateX(-50%)!important;
- border-left:9px solid transparent!important;
- border-right:9px solid transparent!important;
- border-bottom:0!important;
- border-top:18px solid #ff3f62!important;
- filter:drop-shadow(0 0 3px #fff)!important;
-}
-#roulettePointer .roulette-arrow-shaft{
- position:absolute!important;display:block!important;
- left:50%!important;top:15px!important;bottom:0!important;
- width:5px!important;height:auto!important;
- transform:translateX(-50%)!important;
- border:1px solid #ffd5dd!important;border-radius:5px!important;
- background:linear-gradient(90deg,#9c1733,#ff5574,#9c1733)!important;
- box-shadow:0 0 7px #ff456b!important;
-}
-#roulettePointer:before,#roulettePointer:after{display:none!important;content:none!important}
-#roulettePointer img{display:none!important}
-.chance-dial{z-index:1!important}
-.chance-dial .dial-center{z-index:6!important}
-
-
-/* FINAL POSITION: compact pointer spins inside the dial, just above CHANCE */
-#roulettePointer{
- position:absolute!important;
- z-index:5!important;
+ bottom:50%!important;
  left:50%!important;
- top:calc(50% - 18px)!important;
- right:auto!important;bottom:auto!important;inset:auto!important;
- width:12px!important;height:48px!important;
- margin:0 0 0 -6px!important;padding:0!important;
- transform:rotate(0deg);
- transform-origin:50% 100%!important;
- display:block!important;overflow:visible!important;
- background:transparent!important;border:0!important;
- box-shadow:none!important;border-radius:0!important;
- filter:drop-shadow(0 1px 3px #000e)!important;
- pointer-events:none!important;will-change:transform;
-}
-#roulettePointer .roulette-arrow-tip{
- position:absolute!important;display:block!important;
- left:50%!important;top:0!important;
- width:0!important;height:0!important;
  transform:translateX(-50%)!important;
- border-left:6px solid transparent!important;
- border-right:6px solid transparent!important;
- border-top:0!important;
- border-bottom:12px solid #ff4568!important;
- filter:drop-shadow(0 0 2px #fff8)!important;
+ height:44%!important;
+ width:auto!important;
+ max-width:none!important;
+ object-fit:contain!important;
+ filter:drop-shadow(0 0 8px rgba(255,40,70,.8))!important;
 }
-#roulettePointer .roulette-arrow-shaft{
- position:absolute!important;display:block!important;
- left:50%!important;top:10px!important;bottom:0!important;
- width:3px!important;height:auto!important;
- transform:translateX(-50%)!important;
- border:0!important;border-radius:3px!important;
- background:linear-gradient(90deg,#a91635,#ff6682,#a91635)!important;
- box-shadow:0 0 5px #ff456b!important;
+.chance-dial .dial-center{
+ position:absolute!important;
+ top:50%!important;
+ left:50%!important;
+ transform:translate(-50%,-50%)!important;
+ z-index:20!important;
 }
-#roulettePointer:before,#roulettePointer:after{display:none!important;content:none!important}
-#roulettePointer img{display:none!important}
+@media(max-width:390px){
+ .roulette-wrap{transform:scale(.92)!important;transform-origin:top center!important;margin-bottom:-10px!important}
+}
