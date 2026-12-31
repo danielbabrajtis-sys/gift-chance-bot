@@ -137,7 +137,7 @@ function openCatalog(){
 }
 async function spinPointer(serverAngle){
  const pointer=$("#roulettePointer");if(!pointer)return;
- const rotor=pointer;
+ const rotor=pointer.querySelector("img")||pointer;
  const finalAngle=Number.isFinite(Number(serverAngle))?((Number(serverAngle)%360)+360)%360:180;
  rotor.style.transition="none";
  rotor.style.transform="rotate(0deg)";
