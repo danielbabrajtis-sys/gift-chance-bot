@@ -174,6 +174,7 @@ async function doUpgrade(){
   }else{
    sourceMode=previousMode;selectedSource=previousSource;stake=previousStake;
    if(previousMode==="gift"){const available=Object.fromEntries((state.inventory||[]).map(x=>[x.key,Number(x.quantity||0)]));const kept=[];for(const k of selectedSources){if((available[k]||0)>0){kept.push(k);available[k]--}}selectedSources=kept;selectedUnitIds=[];selectedSource=selectedSources[0]||"";if(!selectedSources.length){sourceMode="";selectedSource=""}}
+   if(d.won)selectedTarget="";
    toast(d.won?(d.result||"Апгрейд успешен."):(d.result||"Не повезло"));
   }
  }catch(e){toast(e.message)}
@@ -214,7 +215,7 @@ function openMarketBuy(key){
  const draw=()=>modal("ПОКУПКА ПОДАРКА",'<div class="market-buy-item">'+art(g,true)+'<b>'+esc(g.name)+'</b><small>'+money(g.valueStars)+' ⭐ за штуку</small></div><div class="quantity-picker"><button type="button" class="small-action" id="qtyMinus" '+(quantity<=1?'disabled':'')+'>−</button><b id="buyQuantity">'+quantity+'</b><button type="button" class="small-action" id="qtyPlus" '+(quantity>=5?'disabled':'')+'>+</button></div><div class="section-title">ИТОГО: '+money(Number(g.valueStars)*quantity)+' ⭐</div><button type="button" class="action" id="buyConfirm">КУПИТЬ '+quantity+'</button>');
  $("#qtyMinus").onclick=()=>{quantity=Math.max(1,quantity-1);draw()};
  $("#qtyPlus").onclick=()=>{quantity=Math.min(5,quantity+1);draw()};
- $("#buyConfirm").onclick=async()=>{const btn=$("#buyConfirm");btn.disabled=true;try{await api("/api/upgrader/market/buy",{key:key,quantity:quantity});$("#modal").innerHTML="";toast("Куплено: "+quantity+" × "+g.name+" · −"+money(result.price)+" ⭐");await refresh()}catch(e){toast(e.message);btn.disabled=false}};
+ $("#buyConfirm").onclick=async()=>{const btn=$("#buyConfirm");btn.disabled=true;try{const result=await api("/api/upgrader/market/buy",{key:key,quantity:quantity});$("#modal").innerHTML="";toast("Куплено: "+quantity+" × "+g.name+" · −"+money(result.price)+" ⭐");await refresh()}catch(e){toast(e.message);btn.disabled=false}};
 }function casePage(){
  const availableAt=Number(state?.freeCaseAvailableAt||0),now=Math.floor(Date.now()/1000),remaining=Math.max(0,availableAt-now);
  const ready=remaining<=0&&!caseOpening;
