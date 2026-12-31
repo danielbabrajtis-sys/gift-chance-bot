@@ -21,7 +21,7 @@ function art(x,showImage=true){
 function giftCard(x,selected=false,baseValue=0){
  const value=Number(x.valueStars||x.value||0),multiple=baseValue>0&&value>baseValue?"x"+(value/baseValue).toFixed(2):"";
  const detail=multiple||(isNft(x)?"":x.type==="stars"?"Звёзды":"Подарок");
- return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'"'+(x.unitId?' data-unit-id="'+esc(x.unitId)+'"':"")+'>'+art(x,true)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small>'+(detail?'<em>'+detail+'</em>':"")+'</button>';
+ return '<button type="button" class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'"'+(x.unitId?' data-unit-id="'+esc(x.unitId)+'"':"")+'>'+art(x,true)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small>'+(detail?'<em>'+detail+'</em>':"")+'</button>';
 }
 function heading(t){return '<div class="heading"><h1>'+t+'</h1></div>'}
 function starsTargets(){return [1.2,1.5,2,3].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.ceil(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
@@ -95,7 +95,7 @@ function openStakePicker(){
  const inventory=inv.length?'<div class="section-title">ВЫБЕРИ ДО 5 ПОДАРКОВ</div><div class="grid">'+inv.map(x=>giftCard(x,selectedUnitIds.includes(x.unitId))).join("")+'</div>':'<div class="empty">Инвентарь пуст</div>';
  modal("СТАВКА",'<button class="action" id="chooseStars">⭐ ИГРАТЬ ЗА ЗВЁЗДЫ</button>'+inventory+'<div class="sub">Выбрано: '+selectedSources.length+' / 5 · '+money(sourceValue())+' ⭐</div><button class="action" id="confirmSources" '+(!selectedSources.length?'disabled':'')+'>ПОДТВЕРДИТЬ</button>');
  $("#chooseStars").onclick=()=>{sourceMode="stars";selectedSource="";selectedSources=[];selectedUnitIds=[];$("#modal").innerHTML="";render()};
- $("#modal .gift").forEach(btn=>btn.onclick=()=>{const id=btn.dataset.unitId;if(selectedUnitIds.includes(id))selectedUnitIds=selectedUnitIds.filter(x=>x!==id);else if(selectedUnitIds.length<5)selectedUnitIds.push(id);else toast("Максимум 5 подарков");selectedSources=selectedUnitIds.map(unitId=>inv.find(x=>x.unitId===unitId)?.key).filter(Boolean);openStakePicker()});
+ $$("#modal .gift").forEach(btn=>btn.onclick=()=>{const id=btn.dataset.unitId;if(selectedUnitIds.includes(id))selectedUnitIds=selectedUnitIds.filter(x=>x!==id);else if(selectedUnitIds.length<5)selectedUnitIds.push(id);else toast("Максимум 5 подарков");selectedSources=selectedUnitIds.map(unitId=>inv.find(x=>x.unitId===unitId)?.key).filter(Boolean);openStakePicker()});
  $("#confirmSources").onclick=()=>{sourceMode="gift";selectedSource=selectedSources[0]||"";$("#modal").innerHTML="";render()};
 }
 function targetAllowed(x,base,source){
