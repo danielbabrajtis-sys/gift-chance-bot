@@ -564,7 +564,7 @@ header{
 
 
 
-/* SUKUNA FINGER POINTER — full-dial rotation around the exact wheel center */
+/* CLEAN ROTATING POINTER — centered on the wheel, one continuous spin */
 .roulette-wrap{
  position:relative!important;
  width:284px!important;
@@ -580,29 +580,31 @@ header{
  height:260px!important;
  margin:0 auto!important;
  border-radius:50%!important;
- z-index:auto!important;
+ z-index:1!important;
  transform:none!important;
 }
 .roulette-pointer-wrapper{
  position:absolute!important;
- inset:16px 12px 16px 12px!important;
+ top:16px!important;
+ left:12px!important;
  width:260px!important;
  height:260px!important;
- z-index:10!important;
+ z-index:12!important;
  pointer-events:none!important;
  transform-origin:50% 50%!important;
  will-change:transform;
 }
-.roulette-finger-img{
+.roulette-pointer-head{
  position:absolute!important;
- bottom:50%!important;
+ top:2px!important;
  left:50%!important;
+ width:0!important;
+ height:0!important;
  transform:translateX(-50%)!important;
- height:44%!important;
- width:auto!important;
- max-width:none!important;
- object-fit:contain!important;
- filter:drop-shadow(0 0 8px rgba(255,40,70,.8))!important;
+ border-left:10px solid transparent!important;
+ border-right:10px solid transparent!important;
+ border-top:22px solid #ffe4b5!important;
+ filter:drop-shadow(0 0 5px #ff5b70) drop-shadow(0 2px 3px #000)!important;
 }
 .chance-dial .dial-center{
  position:absolute!important;
@@ -611,6 +613,13 @@ header{
  transform:translate(-50%,-50%)!important;
  z-index:20!important;
 }
+.gift-art-placeholder{
+ width:72px;height:72px;display:block;margin:0 auto;
+ border-radius:15px;
+ background:radial-gradient(circle at 50% 35%,#ffffff12,transparent 65%),linear-gradient(145deg,#2c2026,#171116);
+ border:1px solid #ffffff12;
+}
+.gift-art-placeholder[hidden]{display:none!important}
 @media(max-width:390px){
  .roulette-wrap{transform:scale(.92)!important;transform-origin:top center!important;margin-bottom:-10px!important}
 }
