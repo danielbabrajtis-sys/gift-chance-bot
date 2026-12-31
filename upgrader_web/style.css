@@ -649,14 +649,14 @@ header{
 }
 
 
-/* SUKUNA FINGER — fixed at 12 o'clock, orbiting from the wheel center */
+/* SUKUNA FINGER — rotating pointer with a fixed center hub */
 .roulette-wrap{
   position:relative!important;
   isolation:isolate;
 }
 .roulette-pointer{
   position:absolute!important;
-  z-index:8!important;
+  z-index:3!important;
   left:0!important;
   top:0!important;
   width:280px!important;
@@ -692,6 +692,11 @@ header{
   transform:translate(-50%,-100%)!important;
   transform-origin:50% 100%!important;
   will-change:auto;
+}
+/* The small CHANCE hub stays above the rotating finger */
+.chance-dial .dial-center{
+  position:absolute!important;
+  z-index:6!important;
 }
 @media(max-width:370px){
   .roulette-pointer{width:280px!important;height:280px!important}
