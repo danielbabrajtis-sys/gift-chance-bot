@@ -702,3 +702,56 @@ header{
   .roulette-pointer{width:280px!important;height:280px!important}
   .roulette-pointer img{width:106px!important;height:142px!important}
 }
+
+
+/* SIMPLE MINI ROULETTE ARROW — rotates around the wheel hub */
+.roulette-pointer{
+  position:absolute!important;
+  z-index:5!important;
+  left:50%!important;
+  top:50%!important;
+  width:18px!important;
+  height:126px!important;
+  margin:0 0 0 -9px!important;
+  padding:0!important;
+  transform:rotate(0deg);
+  transform-origin:50% 100%!important;
+  border:0!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  filter:drop-shadow(0 2px 4px #000b)!important;
+  pointer-events:none!important;
+  will-change:transform;
+}
+.roulette-pointer:before{
+  content:""!important;
+  display:block!important;
+  position:absolute!important;
+  left:50%!important;
+  top:0!important;
+  width:0!important;
+  height:0!important;
+  transform:translateX(-50%)!important;
+  border-left:8px solid transparent!important;
+  border-right:8px solid transparent!important;
+  border-top:0!important;
+  border-bottom:15px solid #f4e9ec!important;
+  filter:drop-shadow(0 0 2px #ff5574)!important;
+}
+.roulette-pointer:after{
+  content:""!important;
+  display:block!important;
+  position:absolute!important;
+  left:50%!important;
+  top:13px!important;
+  bottom:0!important;
+  width:3px!important;
+  transform:translateX(-50%)!important;
+  border:0!important;
+  border-radius:3px!important;
+  background:linear-gradient(180deg,#fff1f4,#d8c6c9 70%,#8d737b)!important;
+  box-shadow:0 0 5px #f4dce4aa!important;
+}
+.roulette-pointer img{display:none!important}
+.chance-dial .dial-center{z-index:6!important}
