@@ -6317,13 +6317,27 @@ async def upgrader_api(request):
     if request.path.endswith("/market/buy"):
         try:
             body = await request.json()
-            key = str(body.get("key") or "")
-            quantity = int(body.get("quantity") or 1)
-        except Exception:
-            return web.json_response({"error":"Некорректная покупка."}, status=400)
-        if key not in UPGRADER_GIFTS or key == "nft" or key.startswith("nft_") or quantity < 1 or quantity > 100:
-            return web.json_response({"error":"Такой товар недоступен."}, status=400)
-        price = int(UPGRADER_GIFTS[key][2]) * quantity
+            raw_items = body.get("items")
+            if raw_items is None:
+                raw_items = [{"key": body.get("key"), "quantity": body.get("quantity", 1)}]
+            if not isinstance(raw_items, list) or not 1 <= len(raw_items) <= 100:
+                raise ValueError
+            basket = {}
+            for entry in raw_items:
+                if not isinstance(entry, dict):
+                    raise ValueError
+                key = str(entry.get("key") or "")
+                quantity = int(entry.get("quantity") or 1)
+                if key not in UPGRADER_GIFTS or is_upgrader_nft(key) or not 1 <= quantity <= 100:
+                    raise ValueError
+                basket[key] = basket.get(key, 0) + quantity
+            if not basket or any(q > 100 for q in basket.values()):
+                raise ValueError
+        except (ValueError, TypeError):
+            return web.json_response({"error":"Некорректная корзина или товар недоступен."}, status=400)
+        price = sum(int(UPGRADER_GIFTS[key][2]) * quantity for key, quantity in basket.items())
+        if price <= 0:
+            return web.json_response({"error":"Цена товара пока недоступна."}, status=400)
         with connect_db() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
@@ -6333,10 +6347,11 @@ async def upgrader_api(request):
                 return web.json_response({"error":"Недостаточно игровых ⭐."}, status=400)
             new_balance = balance - price
             db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=excluded.balance,updated_at=excluded.updated_at", (uid,new_balance,utc_timestamp_string()))
-            db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (uid,-price,"market_purchase:"+key,new_balance,utc_timestamp_string()))
-            db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,?) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+excluded.quantity", (uid,key,quantity))
+            db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)", (uid,-price,"market_purchase:"+",".join(sorted(basket)),new_balance,utc_timestamp_string()))
+            for key, quantity in basket.items():
+                db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,?) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+excluded.quantity", (uid,key,quantity))
             db.commit()
-        return web.json_response({"ok":True,"key":key,"quantity":quantity,"price":price,"starBalance":new_balance})
+        return web.json_response({"ok":True,"items":[{"key":k,"quantity":q} for k,q in basket.items()],"price":price,"starBalance":new_balance})
     if request.path.endswith("/upgrade"):
         # The standalone upgrader has its own switch and must not depend on
         # the main bot's gift-drop setting.
@@ -6397,6 +6412,41 @@ async def upgrader_api(request):
                 db.execute("INSERT INTO upgrader_star_attempts(user_id,stake,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)", (uid,stake_stars,target_key,chance,int(won),utc_timestamp_string()))
                 db.commit()
             return web.json_response({"won":won,"chance":(0 if losses_only else chance),"lossesOnly":losses_only,"source":f"Ставка {format_stars(stake_stars)} ⭐","target":target_name,"targetValue":target_value,"starBalance":new_balance,"wheelAngle":wheel_angle,"result":(("Выигрыш: "+format_stars(target_value)+" ⭐ начислены на баланс.") if won and target_is_stars else ("Поздравляем! Предмет добавлен в инвентарь." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — игровые звёзды потеряны.")) )})
+        raw_sources = body.get("sourceKeys")
+        if isinstance(raw_sources, list):
+            source_keys = [str(x) for x in raw_sources]
+            if not 1 <= len(source_keys) <= 5 or any(not x for x in source_keys) or len(set(source_keys)) != len(source_keys):
+                return web.json_response({"error":"Можно выбрать от 1 до 5 разных подарков."}, status=400)
+            if target not in UPGRADER_GIFTS or any(k not in UPGRADER_GIFTS for k in source_keys):
+                await upgrader_catalog_api(request)
+            if target not in UPGRADER_GIFTS or any(k not in UPGRADER_GIFTS for k in source_keys):
+                return web.json_response({"error":"Подарок не найден в каталоге."}, status=400)
+            source_total = sum(int(UPGRADER_GIFTS[k][2]) for k in source_keys)
+            target_value = int(UPGRADER_GIFTS[target][2])
+            if source_total <= 0 or target_value < source_total * 1.2:
+                return web.json_response({"error":"Цель должна быть дороже общей ставки минимум в 1,2 раза."}, status=400)
+            if any(not upgrader_target_allowed(k, target) for k in source_keys):
+                return web.json_response({"error":"Выбери цель, подходящую для всех подарков."}, status=400)
+            chance = upgrader_chance_for_values(source_total, target_value)
+            if is_upgrader_nft(target) and chance < 0.01:
+                return web.json_response({"error":"Для этой NFT нужен шанс не ниже 1%."}, status=400)
+            with connect_db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                for key in source_keys:
+                    row = db.execute("SELECT quantity FROM upgrader_inventory WHERE user_id=? AND gift_key=?", (uid,key)).fetchone()
+                    if not row or int(row[0]) < 1:
+                        db.rollback()
+                        return web.json_response({"error":"Один из подарков уже отсутствует в инвентаре."}, status=409)
+                losses_only = upgrader_setting("losses_only","0") == "1"
+                won = random.SystemRandom().random() < chance and not losses_only
+                wheel_angle = upgrader_wheel_angle(chance, won)
+                for key in source_keys:
+                    db.execute("UPDATE upgrader_inventory SET quantity=quantity-1 WHERE user_id=? AND gift_key=? AND quantity>0", (uid,key))
+                if won:
+                    db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,1) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+1", (uid,target))
+                db.execute("INSERT INTO upgrader_attempts(user_id,source_key,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)", (uid,"bundle:"+",".join(source_keys),target,chance,int(won),utc_timestamp_string()))
+                db.commit()
+            return web.json_response({"won":won,"chance":0 if losses_only else chance,"wheelAngle":wheel_angle,"lossesOnly":losses_only,"sourceKeys":source_keys,"source":"Объединённая ставка · "+str(len(source_keys))+" подарков","target":target,"result":"Поздравляем! Предмет добавлен в инвентарь." if won else ("Специальный режим: победы отключены." if losses_only else "Не повезло — подарки потеряны.")})
         if source not in UPGRADER_GIFTS or target not in UPGRADER_GIFTS:
             return web.json_response({"error":"Такого предмета нет в каталоге."}, status=400)
         if not upgrader_target_allowed(source, target):
