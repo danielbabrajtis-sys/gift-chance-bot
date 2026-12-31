@@ -408,6 +408,19 @@ class GiftLogicTests(unittest.TestCase):
         self.assertAlmostEqual(main.upgrader_chance_for_values(100, 150), 0.64)
         self.assertEqual(main.upgrader_chance_for_values(1, 1), 0.0)
 
+    def test_upgrader_targets_require_minimum_x1_2_multiplier(self):
+        original = main.UPGRADER_GIFTS
+        try:
+            main.UPGRADER_GIFTS = {
+                "source": ("🎁", "Source", 100, 0),
+                "below_min": ("🎁", "Below minimum", 119, 0),
+                "at_min": ("🎁", "At minimum", 120, 0),
+            }
+            self.assertFalse(main.upgrader_target_allowed("source", "below_min"))
+            self.assertTrue(main.upgrader_target_allowed("source", "at_min"))
+        finally:
+            main.UPGRADER_GIFTS = original
+
     def test_upgrader_nft_targets_require_at_least_one_percent_chance(self):
         self.assertGreaterEqual(main.upgrader_chance_for_values(100, 9600), 0.01)
         self.assertLess(main.upgrader_chance_for_values(100, 9601), 0.01)
