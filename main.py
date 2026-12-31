@@ -6023,7 +6023,9 @@ async def upgrader_admin_help_command(message: Message):
         "/upstars ID|@username сумма — выдать игровые звёзды\n"
         "/upgift ID|@username ключ [количество] — выдать подарок\n"
         "/upgifts — список ключей подарков\n"
-        "/uppromo КОД сумма лимит — создать промокод\n"
+        "/uppromo КОД сумма лимит — создать промокод\n"        "/upclaims — список заявок на выдачу NFT\n"
+        "/upclaim_done ID — отметить NFT выданной\n"
+        "/upclaim_reject ID — отклонить заявку и вернуть NFT\n"
         "/uppromos — список промокодов и активаций\n"
         "/upprice ключ цена — изменить цену предмета\n"
         "/upadmin — показать эту справку",
@@ -6092,6 +6094,82 @@ async def upgrader_gifts_list_command(message: Message):
     rows.sort(key=lambda item: item[0])
     body = "\n".join(f"<code>{key}</code> — {escape(name)} · {price:,} ⭐" for key, name, price in rows)
     await message.answer("<b>🎁 Подарки для /upgift</b>\n" + (body or "Список пока пуст."), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("upclaims"))
+async def upgrader_claims_list_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    with connect_db() as db:
+        rows = db.execute(
+            "SELECT id,user_id,gift_key,quantity,created_at FROM upgrader_claims "
+            "WHERE status='pending' ORDER BY id ASC LIMIT 50"
+        ).fetchall()
+    if not rows:
+        await message.answer("📭 Ожидающих заявок на выдачу NFT нет.")
+        return
+    lines = []
+    for claim_id, user_id, key, quantity, created_at in rows:
+        name = UPGRADER_GIFTS.get(key, ("🎁", key, 0, 0))[1]
+        lines.append(
+            f"№<code>{claim_id}</code> · <code>{user_id}</code> · "
+            f"{escape(name)} ×{int(quantity)} · {escape(str(created_at))}\n"
+            f"Выдать: <code>/upclaim_done {claim_id}</code> · "
+            f"Отклонить: <code>/upclaim_reject {claim_id}</code>"
+        )
+    await message.answer("<b>📦 Заявки на выдачу NFT</b>\n\n" + "\n\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("upclaim_done"))
+async def upgrader_claim_done_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Формат: /upclaim_done ID")
+        return
+    claim_id = int(parts[1])
+    with connect_db() as db:
+        cur = db.execute(
+            "UPDATE upgrader_claims SET status='completed' WHERE id=? AND status='pending'",
+            (claim_id,),
+        )
+    if cur.rowcount:
+        await message.answer(f"✅ Заявка №{claim_id} отмечена как выданная.")
+    else:
+        await message.answer("Заявка не найдена или уже обработана.")
+
+
+@router.message(Command("upclaim_reject"))
+async def upgrader_claim_reject_command(message: Message):
+    if not _upgrader_command_owner(message):
+        await message.answer(_upgrader_command_denied())
+        return
+    parts = (message.text or "").split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.answer("Формат: /upclaim_reject ID")
+        return
+    claim_id = int(parts[1])
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT user_id,gift_key,quantity FROM upgrader_claims WHERE id=? AND status='pending'",
+            (claim_id,),
+        ).fetchone()
+        if not row:
+            db.rollback()
+            await message.answer("Заявка не найдена или уже обработана.")
+            return
+        user_id, key, quantity = int(row[0]), str(row[1]), int(row[2])
+        db.execute(
+            "INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,?) "
+            "ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+excluded.quantity",
+            (user_id, key, quantity),
+        )
+        db.execute("UPDATE upgrader_claims SET status='rejected' WHERE id=? AND status='pending'", (claim_id,))
+    await message.answer(f"↩️ Заявка №{claim_id} отклонена. {escape(UPGRADER_GIFTS.get(key, ('🎁', key, 0, 0))[1])} возвращён в инвентарь игрока.")
 
 
 @router.message(Command("uppromo"))
@@ -7455,6 +7533,9 @@ async def main():
             BotCommand(command="upgifts", description="Список подарков апгрейдера"),
             BotCommand(command="uppromo", description="Создать промокод апгрейдера"),
             BotCommand(command="uppromos", description="Список промокодов апгрейдера"),
+            BotCommand(command="upclaims", description="Заявки на выдачу NFT"),
+            BotCommand(command="upclaim_done", description="Отметить NFT выданной"),
+            BotCommand(command="upclaim_reject", description="Отклонить и вернуть NFT"),
             BotCommand(command="upprice", description="Изменить цену подарка апгрейдера"),
         ]
         for owner_id in UPGRADER_OWNER_IDS:
