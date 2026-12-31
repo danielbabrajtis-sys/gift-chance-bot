@@ -649,7 +649,7 @@ header{
 }
 
 
-/* SUKUNA FINGER — radial pointer rotating around the wheel center */
+/* SUKUNA FINGER — fixed at 12 o'clock, orbiting from the wheel center */
 .roulette-wrap{
   position:relative!important;
   isolation:isolate;
@@ -682,19 +682,18 @@ header{
   position:absolute!important;
   display:block!important;
   left:50%!important;
-  top:8px!important;
+  top:50%!important;
+  bottom:auto!important;
   width:112px!important;
-  height:112px!important;
+  height:150px!important;
   margin:0!important;
   object-fit:contain!important;
-  object-position:center!important;
-  transform:translateX(-50%)!important;
-  transform-origin:50% 50%!important;
+  object-position:center bottom!important;
+  transform:translate(-50%,-100%)!important;
+  transform-origin:50% 100%!important;
   will-change:auto;
 }
 @media(max-width:370px){
   .roulette-pointer{width:280px!important;height:280px!important}
-  .roulette-pointer img{
-    width:104px!important;height:104px!important;top:13px!important;
-  }
+  .roulette-pointer img{width:106px!important;height:142px!important}
 }
