@@ -6322,6 +6322,10 @@ async def upgrader_api(request):
                 raw_items = [{"key": body.get("key"), "quantity": body.get("quantity", 1)}]
             if not isinstance(raw_items, list) or not 1 <= len(raw_items) <= 100:
                 raise ValueError
+            # Refresh the in-memory catalog when purchase lands on a cold worker.
+            requested_keys = [str(entry.get("key") or "") for entry in raw_items if isinstance(entry, dict)]
+            if any(key and key not in UPGRADER_GIFTS for key in requested_keys):
+                await upgrader_catalog_api(request)
             basket = {}
             for entry in raw_items:
                 if not isinstance(entry, dict):
@@ -6334,7 +6338,7 @@ async def upgrader_api(request):
             if not basket or any(q > 100 for q in basket.values()):
                 raise ValueError
         except (ValueError, TypeError):
-            return web.json_response({"error":"Некорректная корзина или товар недоступен."}, status=400)
+            return web.json_response({"error":"Подарок недоступен для покупки. Обнови каталог и попробуй снова."}, status=400)
         price = sum(int(UPGRADER_GIFTS[key][2]) * quantity for key, quantity in basket.items())
         if price <= 0:
             return web.json_response({"error":"Цена товара пока недоступна."}, status=400)
