@@ -137,23 +137,24 @@ function openCatalog(){
 }
 async function spinPointer(serverAngle){
  const pointer=$("#roulettePointer");if(!pointer)return;
+ const rotor=pointer.querySelector("img")||pointer;
  const finalAngle=Number.isFinite(Number(serverAngle))?((Number(serverAngle)%360)+360)%360:180;
- pointer.style.transition="none";
- pointer.style.transform="rotate(0deg)";
- void pointer.offsetWidth;
+ rotor.style.transition="none";
+ rotor.style.transform="rotate(0deg)";
+ void rotor.offsetWidth;
  const stop=720+finalAngle;
- const anim=pointer.animate(
+ const anim=rotor.animate(
   [{transform:"rotate(0deg)"},{transform:"rotate("+stop+"deg)"}],
   {duration:4300,easing:"cubic-bezier(.10,.72,.08,1)",fill:"forwards"}
  );
  await anim.finished;
- pointer.style.transform="rotate("+finalAngle+"deg)";
+ rotor.style.transform="rotate("+finalAngle+"deg)";
  anim.cancel();
  await new Promise(r=>setTimeout(r,850));
- pointer.style.transition="transform .55s cubic-bezier(.2,.7,.2,1)";
- pointer.style.transform="rotate(0deg)";
+ rotor.style.transition="transform .55s cubic-bezier(.2,.7,.2,1)";
+ rotor.style.transform="rotate(0deg)";
  await new Promise(r=>setTimeout(r,570));
- pointer.style.transition="";
+ rotor.style.transition="";
 }
 async function doUpgrade(){
  if(busy||!canPlay())return;
