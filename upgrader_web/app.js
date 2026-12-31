@@ -64,7 +64,7 @@ function upgradePage(){
  $("#view").innerHTML=heading("АПГРЕЙД")
  +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick"><span class="pick-label">ВАША СТАВКА</span>'+sourceCard+'</div><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick target-pick" id="targetPick"><span class="pick-label">ЖЕЛАЕМАЯ ЦЕЛЬ</span>'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Выбрать подарок")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Каталог подарков") +'</small>'+(target?'<em class="target-ratio">×'+(targetValue(target)/Math.max(1,sourceValue())).toFixed(2)+'</em>':"")+'</button></div>'
  +'<div class="quick-multipliers"><div class="quick-title">БЫСТРЫЙ ВЫБОР МНОЖИТЕЛЯ</div><div class="quick-row">'+[1.2,1.5,2,3].map(m=>'<button class="quick-multiplier '+(target&&Math.abs(targetValue(target)/Math.max(1,sourceValue())-m)<=m*.10?"active":"") +'" data-multiplier="'+m+'" '+(!multiplierCandidate(m)?"disabled":"")+'><b>×'+m+'</b><small>'+(multiplierCandidate(m)?"Подобрать цель":"Нет цели") +'</small></button>').join("")+'</div><div class="custom-multiplier"><input class="field" id="customMultiplier" type="number" min="1.2" max="1000" step="0.01" placeholder="Например, 2.75"><button class="small-action" id="applyCustomMultiplier">ПРИМЕНИТЬ ×</button></div></div>'
- +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?chanceLabel(chanceFor(target)):"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer" id="roulettePointer" aria-hidden="true"><span class="roulette-arrow-tip"></span><span class="roulette-arrow-shaft"></span></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?chanceLabel(chanceFor(target)):"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?chanceLabel(1-chanceFor(target)):"—")+'</b></span></div></div>'
+ +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?chanceLabel(chanceFor(target)):"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer-wrapper" id="roulettePointer" aria-hidden="true"><img class="roulette-finger-img" src="/upgrader/assets/image95A24.png" alt=""></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?chanceLabel(chanceFor(target)):"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?chanceLabel(1-chanceFor(target)):"—")+'</b></span></div></div>'
  +'<button class="action" id="doUpgrade" '+(!target||!chanceFor(target)||!canPlay()||busy?"disabled":"")+'>'+(sourceMode==="stars"?"АПГРЕЙД ЗА ⭐":"АПГРЕЙД")+'</button>'
  +(sourceMode==="stars"&&stake>balance?'<div class="sub error-note">Недостаточно ⭐</div>':"")+'</section>';
  if($("#stakeAmount")){
@@ -136,13 +136,12 @@ function openCatalog(){
  $("#searchGift").oninput=show;bindTargets();
 }
 async function spinPointer(serverAngle){
- const pointer=$("#roulettePointer");if(!pointer)return;
- const rotor=pointer;
- const finalAngle=Number.isFinite(Number(serverAngle))?((Number(serverAngle)%360)+360)%360:180;
+ const rotor=$("#roulettePointer");if(!rotor)return;
+ const targetAngle=Number.isFinite(Number(serverAngle))?((Number(serverAngle)%360)+360)%360:180;
  rotor.style.transition="none";
  rotor.style.transform="rotate(0deg)";
  void rotor.offsetWidth;
- const stop=3240+finalAngle;
+ const stop=3240+targetAngle;
  const anim=rotor.animate(
   [
    {transform:"rotate(0deg)",offset:0,easing:"linear"},
@@ -153,7 +152,7 @@ async function spinPointer(serverAngle){
   {duration:7600,fill:"forwards"}
  );
  await anim.finished;
- rotor.style.transform="rotate("+finalAngle+"deg)";
+ rotor.style.transform="rotate("+targetAngle+"deg)";
  anim.cancel();
  await new Promise(r=>setTimeout(r,700));
  rotor.style.transition="transform .65s cubic-bezier(.2,.7,.2,1)";
