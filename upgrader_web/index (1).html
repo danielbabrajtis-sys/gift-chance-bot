@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#0d070a">
+  <title>Gift Chance — Upgrader Arena</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="smoke-bg"></div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="kanji-box">呪</div>
+        <div class="brand-text">
+          <strong>GIFT CHANCE</strong>
+          <span>UPGRADER ARENA</span>
+        </div>
+      </div>
+      <div class="balance-pill">★ <strong id="tickets">0</strong></div>
+    </header>
+
+    <div class="feed-bar" id="feed">🔥 Храм Сукуны ждёт твоего испытания…</div>
+
+    <main id="upgrade" class="page active">
+      <h1 class="page-title">АПГРЕЙД</h1>
+
+      <div class="arena-cards">
+        <div class="arena-card" id="sourceSlot">
+          <div class="corner tl"></div><div class="corner tr"></div>
+          <div class="corner bl"></div><div class="corner br"></div>
+          <small>ВАША СТАВКА</small>
+          <div class="card-body" id="sourceBody">
+            <div class="cards-icon">🃏</div>
+            <span class="gold-link">Выбрать ставку</span>
+          </div>
+        </div>
+
+        <button class="plus-orb" id="stakePlus" type="button" title="Режим ставки">＋</button>
+
+        <div class="arena-card" id="targetSlot">
+          <div class="corner tl"></div><div class="corner tr"></div>
+          <div class="corner bl"></div><div class="corner br"></div>
+          <small>ЖЕЛАЕМАЯ ЦЕЛЬ</small>
+          <div class="card-body" id="targetBody">
+            <div class="plus-sign">＋</div>
+            <strong class="white-link">Выбрать подарок</strong>
+            <span class="sub-link">Каталог подарков</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="stakePicker" class="mode-bar">
+        <button type="button" id="stakeStars" class="active">★ Ставка звёздами</button>
+        <button type="button" id="stakeGift">🎁 Ставка подарком</button>
+      </div>
+
+      <div class="mult-panel">
+        <div class="panel-label">БЫСТРЫЙ ВЫБОР МНОЖИТЕЛЯ</div>
+        <div class="mult-grid">
+          <button type="button" class="mult-btn active" data-mult="1.2">
+            <strong>×1.2</strong>
+            <small id="mLabel12">Выбрано</small>
+          </button>
+          <button type="button" class="mult-btn" data-mult="1.5">
+            <strong>×1.5</strong>
+            <small id="mLabel15">Нажать</small>
+          </button>
+          <button type="button" class="mult-btn" data-mult="2">
+            <strong>×2</strong>
+            <small id="mLabel2">Нажать</small>
+          </button>
+          <button type="button" class="mult-btn" data-mult="3">
+            <strong>×3</strong>
+            <small id="mLabel3">Нажать</small>
+          </button>
+        </div>
+        <div class="custom-mult-row">
+          <input id="stakeAmount" type="number" min="1" value="10" inputmode="numeric" placeholder="Ставка ★">
+          <input id="customMult" type="number" step="0.05" min="1.05" max="50" placeholder="Например, 2.75" inputmode="decimal">
+          <button type="button" id="applyMultBtn" class="apply-btn">ПРИМЕНИТЬ ×</button>
+        </div>
+      </div>
+
+      <div class="ritual-stage">
+        <div class="ritual-wheel" id="wheel">
+          <svg class="rune-ring" viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="150" cy="150" r="142" fill="none" stroke="rgba(235,75,98,0.28)" stroke-width="1.5"/>
+            <circle cx="150" cy="150" r="118" fill="none" stroke="rgba(235,75,98,0.45)" stroke-width="1.5"/>
+            <circle cx="150" cy="150" r="95" fill="none" stroke="rgba(235,75,98,0.25)" stroke-width="1" stroke-dasharray="4 4"/>
+            <g stroke="rgba(235,75,98,0.22)" stroke-width="1">
+              <line x1="150" y1="8" x2="150" y2="292"/>
+              <line x1="8" y1="150" x2="292" y2="150"/>
+              <line x1="49" y1="49" x2="251" y2="251"/>
+              <line x1="251" y1="49" x2="49" y2="251"/>
+              <line x1="80" y1="28" x2="220" y2="272"/>
+              <line x1="220" y1="28" x2="80" y2="272"/>
+              <line x1="28" y1="80" x2="272" y2="220"/>
+              <line x1="272" y1="80" x2="28" y2="220"/>
+            </g>
+            <text fill="rgba(245,105,125,0.65)" font-size="10" font-weight="700" letter-spacing="5">
+              <textPath href="#runeTextPath" startOffset="2%">呪 領域展開 伏魔御廚子 宿儺 呪力 壱 弐 参 肆 伍 陸 漆 捌 玖 拾 呪 領域展開</textPath>
+            </text>
+            <defs>
+              <path id="runeTextPath" d="M 150, 150 m -127, 0 a 127,127 0 1,1 254,0 a 127,127 0 1,1 -254,0"/>
+            </defs>
+          </svg>
+
+          <div class="sector-arc" id="sectorArc"></div>
+
+          <div class="finger-spinner" id="fingerSpinner">
+            <svg class="finger-svg" viewBox="0 0 140 280" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="fSkin" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stop-color="#5a3b44"/>
+                  <stop offset="35%" stop-color="#a67b85"/>
+                  <stop offset="68%" stop-color="#875d68"/>
+                  <stop offset="100%" stop-color="#452a32"/>
+                </linearGradient>
+                <linearGradient id="fNail" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stop-color="#0d0609"/>
+                  <stop offset="48%" stop-color="#38212a"/>
+                  <stop offset="100%" stop-color="#080305"/>
+                </linearGradient>
+                <radialGradient id="fAura" cx="50%" cy="55%" r="50%">
+                  <stop offset="0%" stop-color="#ff3355" stop-opacity="0.9"/>
+                  <stop offset="65%" stop-color="#c91432" stop-opacity="0.32"/>
+                  <stop offset="100%" stop-color="#ff3355" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+              <ellipse cx="70" cy="150" rx="64" ry="120" fill="url(#fAura)"/>
+              <ellipse cx="70" cy="245" rx="58" ry="18" fill="none" stroke="#ff4262" stroke-width="3" opacity="0.88"/>
+              <ellipse cx="70" cy="248" rx="43" ry="11" fill="none" stroke="#ff8297" stroke-width="2.2" opacity="0.92"/>
+              <path d="M40 266 C34 235, 37 185, 42 135 C45 102, 48 68, 56 42 C62 22, 78 22, 84 42 C92 68, 95 102, 98 135 C103 185, 106 235, 100 266 Q86 252 70 268 Q54 252 40 266 Z" fill="url(#fSkin)" stroke="#1e0d12" stroke-width="4"/>
+              <path d="M58 62 C58 28, 65 9, 70 4 C75 9, 82 28, 82 62 Q70 70 58 62 Z" fill="url(#fNail)" stroke="#0d0508" stroke-width="2.5"/>
+              <path d="M66 16 C68 28, 68 42, 66 54" stroke="#75505d" stroke-width="2" stroke-linecap="round" opacity="0.75"/>
+              <path d="M54 112 Q70 103 86 112 Q70 121 54 112 Z" fill="#240f15"/>
+              <path d="M56 112 Q70 106 84 112 Q70 118 56 112 Z" fill="#592835"/>
+              <line x1="65" y1="132" x2="76" y2="130" stroke="#1e0d12" stroke-width="2.5" stroke-linecap="round"/>
+              <line x1="70" y1="127" x2="71" y2="135" stroke="#1e0d12" stroke-width="2.5" stroke-linecap="round"/>
+              <path d="M50 164 Q70 154 90 164 Q70 175 50 164 Z" fill="#240f15"/>
+              <path d="M53 164 Q70 157 87 164 Q70 171 53 164 Z" fill="#592835"/>
+              <path d="M44 214 L62 224 M49 225 L57 213 M96 212 L78 223 M91 224 L83 212" stroke="#180a0e" stroke-width="3.2" stroke-linecap="round"/>
+              <path d="M28 190 C18 155, 108 145, 104 110 C100 88, 38 82, 42 54" fill="none" stroke="#ff4d6b" stroke-width="3.6" stroke-linecap="round" opacity="0.95"/>
+              <path d="M22 242 C14 210, 126 210, 118 242" fill="none" stroke="#ff3355" stroke-width="3.2" stroke-linecap="round" opacity="0.82"/>
+              <circle cx="34" cy="48" r="2.5" fill="#ff6b84"/>
+              <circle cx="106" cy="64" r="3" fill="#ff6b84"/>
+              <circle cx="30" cy="86" r="2" fill="#ff6b84"/>
+            </svg>
+          </div>
+
+          <div class="chance-hub">
+            <strong id="chance">50%</strong>
+            <span>ШАНС</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="upgradeResult" class="result-banner"></div>
+
+      <button type="button" id="doUpgrade" class="main-upgrade-btn">АПГРЕЙД</button>
+
+      <div id="catalogDrawer" class="drawer hidden">
+        <div class="drawer-head">
+          <strong id="drawerTitle">Каталог подарков</strong>
+          <button type="button" id="closeDrawer">✕</button>
+        </div>
+        <div class="cards-grid" id="drawerList"></div>
+      </div>
+    </main>
+
+    <section id="inventory" class="page">
+      <h1 class="page-title">ИНВЕНТАРЬ</h1>
+      <div class="cards-grid" id="inventoryList"></div>
+    </section>
+
+    <section id="market" class="page">
+      <h1 class="page-title">МАРКЕТ</h1>
+      <div class="cards-grid" id="marketList"></div>
+    </section>
+
+    <section id="profile" class="page">
+      <h1 class="page-title">ПРОФИЛЬ</h1>
+      <div class="profile-card">
+        <div class="p-row"><span>Игрок</span><strong id="profName">—</strong></div>
+        <div class="p-row"><span>Баланс звёзд</span><strong id="profTickets">0 ★</strong></div>
+        <div class="p-row"><span>Предметов в инвентаре</span><strong id="profItems">0</strong></div>
+        <div class="p-row"><span>Всего апгрейдов</span><strong id="profUpgrades">0</strong></div>
+        <div class="p-row"><span>Приглашено друзей</span><strong id="profRefs">0</strong></div>
+      </div>
+      <h2 class="sub-title">История апгрейдов</h2>
+      <div id="historyList" class="history-list"></div>
+    </section>
+  </div>
+
+  <nav class="bottom-nav">
+    <button type="button" class="nav-btn active" data-page="upgrade">Апгрейд</button>
+    <button type="button" class="nav-btn" data-page="inventory">Инвентарь</button>
+    <button type="button" class="nav-btn" data-page="market">Маркет</button>
+    <button type="button" class="nav-btn" data-page="profile">Профиль</button>
+  </nav>
+
+  <script src="app.js"></script>
+</body>
+</html>
