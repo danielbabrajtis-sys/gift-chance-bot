@@ -24,8 +24,8 @@ function giftCard(x,selected=false,baseValue=0){
  return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'">'+art(x,true)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small><em>'+(multiple||(isNft(x)?"NFT":x.type==="stars"?"Звёзды":"Подарок"))+'</em></button>';
 }
 function heading(t){return '<div class="heading"><h1>'+t+'</h1></div>'}
-function starsTargets(){return [1.2,1.5,2,3].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.round(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
-const item=k=>catalog.find(x=>x.key===k)||starsTargets().find(x=>x.key===k)||(sourceMode==="stars"&&String(k||"").startsWith("stars_")?(()=>{const mult=Number(String(k).slice(6));return Number.isFinite(mult)&&mult>=1.2?{key:k,name:"Звёзды ×"+mult,emoji:"⭐",valueStars:Math.round(Number(stake)*mult),type:"stars",targetMultiplier:mult}:null})():null)||state?.gifts?.find(x=>x.key===k)||state?.inventory?.find(x=>x.key===k);
+function starsTargets(){return [1.2,1.5,2,3].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.ceil(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
+const item=k=>catalog.find(x=>x.key===k)||starsTargets().find(x=>x.key===k)||(sourceMode==="stars"&&String(k||"").startsWith("stars_")?(()=>{const mult=Number(String(k).slice(6));return Number.isFinite(mult)&&mult>=1.2?{key:k,name:"Звёзды ×"+mult,emoji:"⭐",valueStars:Math.ceil(Number(stake)*mult),type:"stars",targetMultiplier:mult}:null})():null)||state?.gifts?.find(x=>x.key===k)||state?.inventory?.find(x=>x.key===k);
 function sourceValue(){return sourceMode==="stars"?Number(stake):sourceMode==="gift"?Number(item(selectedSource)?.valueStars||item(selectedSource)?.value||0):0}
 function targetValue(x){return Number(x?.valueStars||x?.value||0)}
 function multiplierCandidate(multiplier){const base=sourceValue();if(!base)return null;const source=sourceMode==="gift"?item(selectedSource):null;const pool=(sourceMode==="stars"?catalog.concat(starsTargets()):catalog).filter(x=>targetAllowed(x,base,source));return pool.filter(x=>{const ratio=targetValue(x)/base;return ratio>=multiplier*.90&&ratio<=multiplier*1.10}).sort((a,b)=>Math.abs(targetValue(a)/base-multiplier)-Math.abs(targetValue(b)/base-multiplier))[0]||null}
@@ -110,7 +110,7 @@ function chooseCustomMultiplier(){
  const base=sourceValue(),source=sourceMode==="gift"?item(selectedSource):null;
  const pool=(sourceMode==="stars"?catalog.concat(starsTargets()):catalog).filter(x=>targetAllowed(x,base,source));
  let target=pool.sort((a,b)=>Math.abs(targetValue(a)/base-mult)-Math.abs(targetValue(b)/base-mult))[0];
- if(sourceMode==="stars"&&mult>=1.2&&mult<=1000){const value=Math.round(base*mult);target={key:"stars_"+mult.toFixed(2),name:"Звёзды ×"+mult.toFixed(2),emoji:"⭐",valueStars:value,type:"stars",targetMultiplier:mult}}
+ if(sourceMode==="stars"&&mult>=1.2&&mult<=1000){const value=Math.ceil(base*mult);target={key:"stars_"+mult.toFixed(2),name:"Звёзды ×"+mult.toFixed(2),emoji:"⭐",valueStars:value,type:"stars",targetMultiplier:mult}}
  if(!target){toast("Нет доступной цели для такого множителя");return}
  selectedTarget=target.key;render();
 }
