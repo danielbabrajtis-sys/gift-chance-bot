@@ -2,7 +2,7 @@
 const tg=window.Telegram?.WebApp||null;
 if(tg){tg.ready();tg.expand()}
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-let page="upgrade",state=null,catalog=[],catalogUpdatedAt="",selectedSource="",selectedSources=[],selectedTarget="",busy=false,stake=1,sourceMode="",targetKind="all",targetMultiplier="all",marketCart={};
+let page="upgrade",state=null,catalog=[],catalogUpdatedAt="",selectedSource="",selectedSources=[],selectedUnitIds=[],selectedTarget="",busy=false,stake=1,sourceMode="",targetKind="all",targetMultiplier="all",marketCart={};
 const preloadedImages=new Map();
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=n=>Number(n||0).toLocaleString("ru-RU");
@@ -21,7 +21,7 @@ function art(x,showImage=true){
 function giftCard(x,selected=false,baseValue=0){
  const value=Number(x.valueStars||x.value||0),multiple=baseValue>0&&value>baseValue?"x"+(value/baseValue).toFixed(2):"";
  const detail=multiple||(isNft(x)?"":x.type==="stars"?"Звёзды":"Подарок");
- return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'">'+art(x,true)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small>'+(detail?'<em>'+detail+'</em>':"")+'</button>';
+ return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'"'+(x.unitId?' data-unit-id="'+esc(x.unitId)+'"':"")+'>'+art(x,true)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small>'+(detail?'<em>'+detail+'</em>':"")+'</button>';
 }
 function heading(t){return '<div class="heading"><h1>'+t+'</h1></div>'}
 function starsTargets(){return [1.2,1.5,2,3].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.ceil(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
@@ -87,15 +87,15 @@ function modal(title,content){
 }
 function inventoryUnits(){
  const units=[];
- for(const x of state?.inventory||[])for(let i=0;i<Number(x.quantity||0);i++)units.push({...item(x.key),...x,unit:i+1});
+ for(const x of state?.inventory||[])for(let i=0;i<Number(x.quantity||0);i++)units.push({...item(x.key),...x,unit:i+1,unitId:x.key+"::"+i});
  return units;
 }
 function openStakePicker(){
  const inv=inventoryUnits();
- const inventory=inv.length?'<div class="section-title">ВЫБЕРИ ДО 5 ПОДАРКОВ</div><div class="grid">'+inv.map(x=>giftCard(x,selectedSources.includes(x.key))).join("")+'</div>':'<div class="empty">Инвентарь пуст</div>';
+ const inventory=inv.length?'<div class="section-title">ВЫБЕРИ ДО 5 ПОДАРКОВ</div><div class="grid">'+inv.map(x=>giftCard(x,selectedUnitIds.includes(x.unitId))).join("")+'</div>':'<div class="empty">Инвентарь пуст</div>';
  modal("СТАВКА",'<button class="action" id="chooseStars">⭐ ИГРАТЬ ЗА ЗВЁЗДЫ</button>'+inventory+'<div class="sub">Выбрано: '+selectedSources.length+' / 5 · '+money(sourceValue())+' ⭐</div><button class="action" id="confirmSources" '+(!selectedSources.length?'disabled':'')+'>ПОДТВЕРДИТЬ</button>');
- $("#chooseStars").onclick=()=>{sourceMode="stars";selectedSource="";selectedSources=[];$("#modal").innerHTML="";render()};
- $$("#modal .gift").forEach(btn=>btn.onclick=()=>{const k=btn.dataset.key;if(selectedSources.includes(k))selectedSources=selectedSources.filter(x=>x!==k);else if(selectedSources.length<5)selectedSources.push(k);else toast("Максимум 5 подарков");openStakePicker()});
+ $("#chooseStars").onclick=()=>{sourceMode="stars";selectedSource="";selectedSources=[];selectedUnitIds=[];$("#modal").innerHTML="";render()};
+ $("#modal .gift").forEach(btn=>btn.onclick=()=>{const id=btn.dataset.unitId;if(selectedUnitIds.includes(id))selectedUnitIds=selectedUnitIds.filter(x=>x!==id);else if(selectedUnitIds.length<5)selectedUnitIds.push(id);else toast("Максимум 5 подарков");selectedSources=selectedUnitIds.map(unitId=>inv.find(x=>x.unitId===unitId)?.key).filter(Boolean);openStakePicker()});
  $("#confirmSources").onclick=()=>{sourceMode="gift";selectedSource=selectedSources[0]||"";$("#modal").innerHTML="";render()};
 }
 function targetAllowed(x,base,source){
@@ -199,26 +199,20 @@ function inventoryPage(){
 }
 function marketPage(){
  const regular=catalog.filter(x=>x.type==="regular"),nfts=catalog.filter(isNft).sort((a,b)=>targetValue(a)-targetValue(b));
- const count=Object.values(marketCart).reduce((s,q)=>s+q,0);
  const nftCards=nfts.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>Флор: '+(x.marketPrice?money(x.marketPrice)+" "+esc(x.marketCurrency||""):"нет лотов")+'</small><em>≈ '+money(x.valueStars)+' ⭐'+(x.marketName?" · "+esc(x.marketName):"")+'</em></div>').join("");
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
- $("#view").innerHTML=heading("МАРКЕТ")+'<button class="action" id="openCart">КОРЗИНА · '+count+' ПРЕДМ.</button><div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Рыночные цены · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
+ $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Рыночные цены · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
  $("#marketSearch").oninput=()=>{const q=$("#marketSearch").value.toLowerCase();$$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(q));$$('#marketNfts .market-card').forEach(c=>c.hidden=!c.dataset.marketName.toLowerCase().includes(q))};
- $$("#marketRegular .gift").forEach(btn=>btn.onclick=()=>buy(btn.dataset.key));
- $("#openCart").onclick=openMarketCart;
+ $$("#marketRegular .gift").forEach(btn=>btn.onclick=()=>openMarketBuy(btn.dataset.key));
 }
-function buy(key){const x=catalog.find(g=>g.key===key);if(!x||!x.canBuy){toast("Недоступно для покупки");return}marketCart[key]=(marketCart[key]||0)+1;toast("Добавлено в корзину");marketPage()}
-function openMarketCart(){
- const entries=Object.entries(marketCart).filter(([k,q])=>q>0);
- const total=entries.reduce((s,[k,q])=>s+Number(catalog.find(g=>g.key===k)?.valueStars||0)*q,0);
- const rows=entries.map(([k,q])=>{const g=catalog.find(z=>z.key===k);return '<div class="row"><b>'+esc(g?.name||k)+'</b><span>'+q+' × '+money(g?.valueStars||0)+' ⭐</span><button class="small-action" data-less="'+esc(k)+'">−</button><button class="small-action" data-more="'+esc(k)+'">+</button></div>'}).join("");
- modal("КОРЗИНА",rows+(entries.length?"":'<div class="empty">Корзина пуста</div>')+'<div class="section-title">ИТОГО: '+money(total)+' ⭐</div><button class="action" id="buyConfirm" '+(!entries.length?'disabled':'')+'>КУПИТЬ ВСЁ</button><button class="small-action" id="cartClear">ОЧИСТИТЬ</button>');
- $$("[data-less]").forEach(b=>b.onclick=()=>{const k=b.dataset.less;marketCart[k]--;if(marketCart[k]<=0)delete marketCart[k];openMarketCart()});
- $$("[data-more]").forEach(b=>b.onclick=()=>{marketCart[b.dataset.more]++;openMarketCart()});
- $("#cartClear").onclick=()=>{marketCart={};$("#modal").innerHTML=""};
- $("#buyConfirm").onclick=async()=>{try{await api("/api/upgrader/market/buy",{items:entries.map(([key,quantity])=>({key,quantity}))});marketCart={};$("#modal").innerHTML="";toast("Покупки добавлены в инвентарь");await refresh()}catch(e){toast(e.message)}};
-}
-function profilePage(){
+function openMarketBuy(key){
+ const g=catalog.find(x=>x.key===key);if(!g||!g.canBuy){toast("Недоступно для покупки");return}
+ let quantity=1;
+ const draw=()=>modal("ПОКУПКА ПОДАРКА",'<div class="market-buy-item">'+art(g,true)+'<b>'+esc(g.name)+'</b><small>'+money(g.valueStars)+' ⭐ за штуку</small></div><div class="quantity-picker"><button class="small-action" id="qtyMinus" '+(quantity<=1?'disabled':'')+'>−</button><b id="buyQuantity">'+quantity+'</b><button class="small-action" id="qtyPlus" '+(quantity>=5?'disabled':'')+'>+</button></div><div class="section-title">ИТОГО: '+money(Number(g.valueStars)*quantity)+' ⭐</div><button class="action" id="buyConfirm">КУПИТЬ '+quantity+'</button>');
+ $("#qtyMinus").onclick=()=>{quantity=Math.max(1,quantity-1);draw()};
+ $("#qtyPlus").onclick=()=>{quantity=Math.min(5,quantity+1);draw()};
+ $("#buyConfirm").onclick=async()=>{const btn=$("#buyConfirm");btn.disabled=true;try{await api("/api/upgrader/market/buy",{key:key,quantity:quantity});$("#modal").innerHTML="";toast("Подарок добавлен в инвентарь");await refresh()}catch(e){toast(e.message);btn.disabled=false}};
+}function profilePage(){
  const s=state?.stats||{};
  $("#view").innerHTML=heading("ПРОФИЛЬ",esc(state?.user?.name||"Игрок"))
  +'<section class="panel profile-hero"><div class="section-title">ТВОЙ ПРОФИЛЬ</div><h1 class="gold">'+money(state?.starBalance)+' ⭐</h1><small>Текущий баланс</small></section>'
