@@ -210,7 +210,7 @@ function marketPage(){
  $$("#marketRegular .gift").forEach(btn=>btn.onclick=()=>openMarketBuy(btn.dataset.key));
 }
 function openMarketBuy(key){
- const g=catalog.find(x=>x.key===key);if(!g||!g.canBuy){toast("Недоступно для покупки");return}
+ const g=catalog.find(x=>x.key===key);if(!g||g.type!=="regular"){toast("Этот подарок нельзя купить");return}
  let quantity=1;
  const draw=()=>modal("ПОКУПКА ПОДАРКА",'<div class="market-buy-item">'+art(g,true)+'<b>'+esc(g.name)+'</b><small>'+money(g.valueStars)+' ⭐ за штуку</small></div><div class="quantity-picker"><button type="button" class="small-action" id="qtyMinus" '+(quantity<=1?'disabled':'')+'>−</button><b id="buyQuantity">'+quantity+'</b><button type="button" class="small-action" id="qtyPlus" '+(quantity>=5?'disabled':'')+'>+</button></div><div class="section-title">ИТОГО: '+money(Number(g.valueStars)*quantity)+' ⭐</div><button type="button" class="action" id="buyConfirm">КУПИТЬ '+quantity+'</button>');
  $("#qtyMinus").onclick=()=>{quantity=Math.max(1,quantity-1);draw()};
@@ -230,8 +230,9 @@ async function openFreeCase(){
  try{
   const result=await api("/api/upgrader/case/open",{});
   const prize=result.prize||{};
-  const teaser=(result.teaser||[]);
-  const tiles=Array.from({length:25},(_,i)=>i===20?prize:teaser.length?teaser[i%teaser.length]:{type:"stars",name:"Звёзды",emoji:"⭐",value:2});
+  const teaser=(result.teaser||catalog.filter(x=>x.type==="regular"||isNft(x)).map(x=>({...x,type:isNft(x)?"nft":"gift"})).concat([{type:"stars",name:"1 ⭐",amount:1},{type:"stars",name:"3 ⭐",amount:3},{type:"stars",name:"5 ⭐",amount:5},{type:"stars",name:"10 ⭐",amount:10}]));
+  const shuffled=teaser.slice().sort(()=>Math.random()-.5);
+  const tiles=Array.from({length:25},(_,i)=>i===20?prize:shuffled.length?shuffled[i%shuffled.length]:{type:"stars",name:"Звёзды",emoji:"⭐",value:2});
   const reel='<div class="case-reel-window"><div class="case-reel-track" id="caseReelTrack">'+tiles.map(x=>'<div class="case-reel-tile">'+(x.type==="stars"?'<span class="case-star">⭐</span>':x.image?'<img src="'+esc(x.image)+'" alt="">':'<span class="case-gift">🎁</span>')+'<b>'+esc(x.name||"Подарок")+'</b><small>'+(x.type==="stars"?money(x.amount||x.value||0)+" ⭐":"Подарок")+'</small></div>').join("")+'</div><i class="case-reel-marker"></i></div>';
   modal("ОТКРЫТИЕ КЕЙСА",reel+'<div class="case-reveal-status">Кейс открывается…</div>');
   const track=$("#caseReelTrack");if(track){track.style.transition="none";track.style.transform="translateX(0)";void track.offsetWidth;track.style.transition="transform 3.6s cubic-bezier(.08,.72,.12,1)";track.style.transform="translateX(calc(-2640px + 50% - 66px))"}
