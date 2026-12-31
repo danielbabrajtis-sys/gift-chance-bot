@@ -6361,7 +6361,7 @@ async def upgrader_api(request):
                     target_multiplier = 0.0
                 if not 1.2 <= target_multiplier <= 1000:
                     return web.json_response({"error":"Минимальный множитель — ×1,2."}, status=400)
-                target_value = int(round(stake_stars * target_multiplier))
+                target_value = int(math.ceil(stake_stars * target_multiplier))
                 target_key = "stars_" + str(target_value)
                 target_name = f"Звёзды ×{target_multiplier:g} ({format_stars(target_value)} ⭐)"
             else:
