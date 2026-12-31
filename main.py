@@ -486,6 +486,7 @@ def init_db():
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_star_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, stake INTEGER NOT NULL, target_key TEXT NOT NULL, chance REAL NOT NULL, won INTEGER NOT NULL, created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, source_key TEXT NOT NULL, target_key TEXT NOT NULL, chance REAL NOT NULL, won INTEGER NOT NULL, created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS upgrader_free_cases (user_id INTEGER PRIMARY KEY, opened_at REAL NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('enabled','1')")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('losses_only','0')")
@@ -6322,6 +6323,7 @@ async def upgrader_api(request):
             inv = db.execute("SELECT gift_key,quantity FROM upgrader_inventory WHERE user_id=? AND quantity>0", (uid,)).fetchall()
             attempts = db.execute("SELECT source_key,target_key,chance,won,created_at FROM upgrader_attempts WHERE user_id=? ORDER BY id DESC LIMIT 20", (uid,)).fetchall()
             claims = db.execute("SELECT id,gift_key,quantity,status,created_at FROM upgrader_claims WHERE user_id=? ORDER BY id DESC LIMIT 10", (uid,)).fetchall()
+            free_case_row = db.execute("SELECT opened_at FROM upgrader_free_cases WHERE user_id=?", (uid,)).fetchone()
             wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
             star_attempts = db.execute("SELECT stake,target_key,chance,won,created_at FROM upgrader_star_attempts WHERE user_id=? ORDER BY id DESC LIMIT 20", (uid,)).fetchall()
             gift_totals = db.execute("SELECT source_key,COUNT(*) AS rounds,SUM(won) AS wins FROM upgrader_attempts WHERE user_id=? GROUP BY source_key", (uid,)).fetchall()
@@ -6367,9 +6369,61 @@ async def upgrader_api(request):
             uid, user.get("username", ""), DB_NAME, balance,
         )
         return web.json_response(
-            {"user":{"id":uid,"name":display_name,"username":user.get("username","")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]},
+            {"user":{"id":uid,"name":display_name,"username":user.get("username","")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"freeCaseAvailableAt":(float(free_case_row[0])+86400 if free_case_row else 0),"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]},
             headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0"},
         )
+    if request.path.endswith("/case/open"):
+        # Refresh the local registry: cached catalog JSON alone does not populate this worker's gift dictionary.
+        _UPGRADER_MARKET_CACHE["at"] = 0
+        await upgrader_catalog_api(request)
+        regular = [(key, value) for key, value in UPGRADER_GIFTS.items()
+                   if key.startswith("tg_") and int(value[2] or 0) > 0]
+        nft = [(key, value) for key, value in UPGRADER_GIFTS.items()
+               if is_upgrader_nft(key) and int(value[2] or 0) > 0]
+        cheapest_nft = min(nft, key=lambda pair: int(pair[1][2])) if nft else None
+        roll = random.SystemRandom().random()
+        gifts_data = (_UPGRADER_MARKET_CACHE.get("data") or {}).get("gifts", [])
+        if roll < 0.0001 and cheapest_nft:
+            key, value = cheapest_nft
+            prize = {"type":"nft","key":key,"name":value[1],"emoji":value[0],
+                     "image":next((g.get("image") for g in gifts_data if g.get("key")==key), ""),
+                     "value":int(value[2])}
+        elif roll < 0.01 and regular:
+            key, value = random.SystemRandom().choice(regular)
+            prize = {"type":"gift","key":key,"name":value[1],"emoji":value[0],
+                     "image":next((g.get("image") for g in gifts_data if g.get("key")==key), ""),
+                     "value":int(value[2])}
+        else:
+            amount = random.SystemRandom().choices([1,2,3,4,5,10,15,20],
+                                                   weights=[35,25,18,10,7,3,1.5,0.5], k=1)[0]
+            prize = {"type":"stars","name":f"{amount} ⭐","emoji":"⭐",
+                     "amount":int(amount),"value":int(amount)}
+        now = time.time()
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT opened_at FROM upgrader_free_cases WHERE user_id=?", (uid,)).fetchone()
+            if row and now - float(row[0]) < 86400:
+                remaining = max(1, int(86400 - (now - float(row[0]))))
+                db.rollback()
+                return web.json_response({"error":"Бесплатный кейс уже открыт. Следующий будет доступен через "
+                    + str(remaining//3600) + " ч " + str((remaining%3600)//60) + " мин.",
+                    "remainingSeconds":remaining}, status=429)
+            db.execute("INSERT INTO upgrader_free_cases(user_id,opened_at) VALUES(?,?) "
+                       "ON CONFLICT(user_id) DO UPDATE SET opened_at=excluded.opened_at", (uid, now))
+            if prize["type"] == "stars":
+                row = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
+                balance = int(row[0]) if row else 0
+                new_balance = balance + int(prize["amount"])
+                db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) "
+                           "ON CONFLICT(user_id) DO UPDATE SET balance=excluded.balance,updated_at=excluded.updated_at",
+                           (uid,new_balance,utc_timestamp_string()))
+                db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) "
+                           "VALUES(?,?,?,?,?)", (uid,int(prize["amount"]),"free_case_reward",new_balance,utc_timestamp_string()))
+            else:
+                db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,1) "
+                           "ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+1", (uid,prize["key"]))
+            db.commit()
+        return web.json_response({"ok":True,"prize":prize,"nextAvailableAt":now+86400})
     if request.path.endswith("/wheel"):
         try:
             body = await request.json()
@@ -6403,6 +6457,7 @@ async def upgrader_api(request):
             # Refresh the in-memory catalog when purchase lands on a cold worker.
             requested_keys = [str(entry.get("key") or "") for entry in raw_items if isinstance(entry, dict)]
             if any(key and key not in UPGRADER_GIFTS for key in requested_keys):
+                _UPGRADER_MARKET_CACHE["at"] = 0
                 await upgrader_catalog_api(request)
             basket = {}
             for entry in raw_items:
@@ -7126,6 +7181,7 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/upgrader/promo/redeem", upgrader_promo_redeem_api)
     app.router.add_post("/api/upgrader/upgrade", upgrader_api)
     app.router.add_post("/api/upgrader/wheel", upgrader_api)
+    app.router.add_post("/api/upgrader/case/open", upgrader_api)
     app.router.add_post("/api/upgrader/market/buy", upgrader_api)
     app.router.add_post("/api/upgrader/inventory/sell", upgrader_api)
     app.router.add_post("/api/upgrader/claim", upgrader_api)
