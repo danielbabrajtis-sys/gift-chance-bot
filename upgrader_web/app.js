@@ -207,7 +207,7 @@ function marketPage(){
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
  $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Рыночные цены · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
  $("#marketSearch").oninput=()=>{const q=$("#marketSearch").value.toLowerCase();$$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(q));$$('#marketNfts .market-card').forEach(c=>c.hidden=!c.dataset.marketName.toLowerCase().includes(q))};
- $$("#marketRegular .gift").forEach(btn=>btn.onclick=()=>openMarketBuy(btn.dataset.key));
+
 }
 function openMarketBuy(key){
  const g=catalog.find(x=>x.key===key);if(!g||g.type!=="regular"){toast("Этот подарок нельзя купить");return}
@@ -257,7 +257,7 @@ async function loadCatalog(onProgress=()=>{}){
  catalogUpdatedAt=d.updatedAt||"";
  catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);
  if(!catalog.length)throw Error("Каталог пока недоступен.");
- await preloadNftImages(onProgress);
+ preloadNftImages(onProgress).catch(error=>console.warn("NFT image preload:",error));
 }
 async function refresh(){state=await api("/api/upgrader/state");render()}
 function bootProgress(done,total){const bar=$("#bootProgressBar"),label=$("#bootProgressText"),status=$("#bootStatus");if(!bar||!label)return;const pct=total?Math.round(done/total*100):100;bar.style.width=pct+"%";label.textContent=total?done+" / "+total+" NFT-картинок": "NFT-картинки не найдены";if(status)status.textContent=total?"Загружаем изображения подарков…":"Подготавливаем каталог…"}
@@ -266,6 +266,7 @@ async function init(){
  try{await loadCatalog(bootProgress);if($("#bootStatus"))$("#bootStatus").textContent="Загружаем ваш инвентарь…";await refresh();if(boot){boot.classList.add("boot-ready");setTimeout(()=>boot.remove(),220)}}
  catch(e){if(boot)boot.remove();$("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';console.error(e)}
 }
-$$(".tab").forEach(btn=>btn.onclick=()=>{page=btn.dataset.page;render()});
+$("#view").addEventListener("click",event=>{const btn=event.target.closest("#marketRegular .gift");if(btn)openMarketBuy(btn.dataset.key)});
+$(".tab").forEach(btn=>btn.onclick=()=>{page=btn.dataset.page;render()});
 init();
 })();
