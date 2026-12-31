@@ -799,3 +799,44 @@ header{
 #roulettePointer img{display:none!important}
 .chance-dial{z-index:1!important}
 .chance-dial .dial-center{z-index:6!important}
+
+
+/* FINAL POSITION: compact pointer spins inside the dial, just above CHANCE */
+#roulettePointer{
+ position:absolute!important;
+ z-index:5!important;
+ left:50%!important;
+ top:calc(50% - 18px)!important;
+ right:auto!important;bottom:auto!important;inset:auto!important;
+ width:12px!important;height:48px!important;
+ margin:0 0 0 -6px!important;padding:0!important;
+ transform:rotate(0deg);
+ transform-origin:50% 100%!important;
+ display:block!important;overflow:visible!important;
+ background:transparent!important;border:0!important;
+ box-shadow:none!important;border-radius:0!important;
+ filter:drop-shadow(0 1px 3px #000e)!important;
+ pointer-events:none!important;will-change:transform;
+}
+#roulettePointer .roulette-arrow-tip{
+ position:absolute!important;display:block!important;
+ left:50%!important;top:0!important;
+ width:0!important;height:0!important;
+ transform:translateX(-50%)!important;
+ border-left:6px solid transparent!important;
+ border-right:6px solid transparent!important;
+ border-top:0!important;
+ border-bottom:12px solid #ff4568!important;
+ filter:drop-shadow(0 0 2px #fff8)!important;
+}
+#roulettePointer .roulette-arrow-shaft{
+ position:absolute!important;display:block!important;
+ left:50%!important;top:10px!important;bottom:0!important;
+ width:3px!important;height:auto!important;
+ transform:translateX(-50%)!important;
+ border:0!important;border-radius:3px!important;
+ background:linear-gradient(90deg,#a91635,#ff6682,#a91635)!important;
+ box-shadow:0 0 5px #ff456b!important;
+}
+#roulettePointer:before,#roulettePointer:after{display:none!important;content:none!important}
+#roulettePointer img{display:none!important}
