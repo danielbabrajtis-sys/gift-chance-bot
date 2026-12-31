@@ -24,8 +24,8 @@ function giftCard(x,selected=false,baseValue=0){
  return '<button class="gift '+(selected?'selected':'')+'" data-key="'+esc(x.key||"")+'">'+art(x,true)+'<b>'+esc(x.name||"Telegram Gift")+'</b><small>'+money(value)+' ⭐</small><em>'+(multiple||(isNft(x)?"NFT":x.type==="stars"?"Звёзды":"Подарок"))+'</em></button>';
 }
 function heading(t){return '<div class="heading"><h1>'+t+'</h1></div>'}
-function starsTargets(){return [1.5,2,3].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.round(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
-const item=k=>catalog.find(x=>x.key===k)||starsTargets().find(x=>x.key===k)||state?.gifts?.find(x=>x.key===k)||state?.inventory?.find(x=>x.key===k);
+function starsTargets(){return [1.2,1.5,2,3].map(multiplier=>({key:"stars_"+String(multiplier),name:"Звёзды ×"+String(multiplier),emoji:"⭐",valueStars:Math.round(Number(stake)*multiplier),type:"stars",targetMultiplier:multiplier}))}
+const item=k=>catalog.find(x=>x.key===k)||starsTargets().find(x=>x.key===k)||(sourceMode==="stars"&&String(k||"").startsWith("stars_")?(()=>{const mult=Number(String(k).slice(6));return Number.isFinite(mult)&&mult>=1.2?{key:k,name:"Звёзды ×"+mult,emoji:"⭐",valueStars:Math.round(Number(stake)*mult),type:"stars",targetMultiplier:mult}:null})():null)||state?.gifts?.find(x=>x.key===k)||state?.inventory?.find(x=>x.key===k);
 function sourceValue(){return sourceMode==="stars"?Number(stake):sourceMode==="gift"?Number(item(selectedSource)?.valueStars||item(selectedSource)?.value||0):0}
 function targetValue(x){return Number(x?.valueStars||x?.value||0)}
 function multiplierCandidate(multiplier){const base=sourceValue();if(!base)return null;const source=sourceMode==="gift"?item(selectedSource):null;const pool=(sourceMode==="stars"?catalog.concat(starsTargets()):catalog).filter(x=>targetAllowed(x,base,source));return pool.filter(x=>{const ratio=targetValue(x)/base;return ratio>=multiplier*.90&&ratio<=multiplier*1.10}).sort((a,b)=>Math.abs(targetValue(a)/base-multiplier)-Math.abs(targetValue(b)/base-multiplier))[0]||null}
@@ -63,7 +63,7 @@ function upgradePage(){
   :'<div class="source-preview"><b>Выбрать ставку</b></div>';
  $("#view").innerHTML=heading("АПГРЕЙД")
  +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick"><span class="pick-label">ВАША СТАВКА</span>'+sourceCard+'</div><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick target-pick" id="targetPick"><span class="pick-label">ЖЕЛАЕМАЯ ЦЕЛЬ</span>'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Выбрать подарок")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Каталог подарков") +'</small>'+(target?'<em class="target-ratio">×'+(targetValue(target)/Math.max(1,sourceValue())).toFixed(2)+'</em>':"")+'</button></div>'
- +'<div class="quick-multipliers"><div class="quick-title">БЫСТРЫЙ ВЫБОР МНОЖИТЕЛЯ</div><div class="quick-row">'+[1.5,2,4,8].map(m=>'<button class="quick-multiplier '+(target&&Math.abs(targetValue(target)/Math.max(1,sourceValue())-m)<=m*.10?"active":"") +'" data-multiplier="'+m+'" '+(!multiplierCandidate(m)?"disabled":"")+'><b>×'+m+'</b><small>'+(multiplierCandidate(m)?"Подобрать цель":"Нет цели") +'</small></button>').join("")+'</div><div class="custom-multiplier"><input class="field" id="customMultiplier" type="number" min="1.01" max="1000" step="0.01" placeholder="Например, 2.75"><button class="small-action" id="applyCustomMultiplier">ПРИМЕНИТЬ ×</button></div></div>'
+ +'<div class="quick-multipliers"><div class="quick-title">БЫСТРЫЙ ВЫБОР МНОЖИТЕЛЯ</div><div class="quick-row">'+[1.2,1.5,2,3].map(m=>'<button class="quick-multiplier '+(target&&Math.abs(targetValue(target)/Math.max(1,sourceValue())-m)<=m*.10?"active":"") +'" data-multiplier="'+m+'" '+(!multiplierCandidate(m)?"disabled":"")+'><b>×'+m+'</b><small>'+(multiplierCandidate(m)?"Подобрать цель":"Нет цели") +'</small></button>').join("")+'</div><div class="custom-multiplier"><input class="field" id="customMultiplier" type="number" min="1.2" max="1000" step="0.01" placeholder="Например, 2.75"><button class="small-action" id="applyCustomMultiplier">ПРИМЕНИТЬ ×</button></div></div>'
  +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?chanceLabel(chanceFor(target)):"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer" id="roulettePointer"></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?chanceLabel(chanceFor(target)):"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?chanceLabel(1-chanceFor(target)):"—")+'</b></span></div></div>'
  +'<button class="action" id="doUpgrade" '+(!target||!chanceFor(target)||!canPlay()||busy?"disabled":"")+'>'+(sourceMode==="stars"?"АПГРЕЙД ЗА ⭐":"АПГРЕЙД")+'</button>'
  +(sourceMode==="stars"&&stake>balance?'<div class="sub error-note">Недостаточно ⭐</div>':"")+'</section>';
@@ -98,7 +98,7 @@ function openStakePicker(){
  $$("#modal .gift").forEach(btn=>btn.onclick=()=>{sourceMode="gift";selectedSource=btn.dataset.key;$("#modal").innerHTML="";render()});
 }
 function targetAllowed(x,base,source){
- const value=targetValue(x);if(value<=base)return false;
+ const value=targetValue(x);if(value<base*1.2)return false;
  if(isNft(x)&&chanceForValue(base,value)<.01)return false;
  if(sourceMode==="gift"&&source&&isNft(source)&&isNft(x))return value>=base+100;
  return true;
@@ -106,10 +106,11 @@ function targetAllowed(x,base,source){
 function chanceForValue(base,value){return base>0&&value>base?Math.min(.95,.96*base/value):0}
 function chooseCustomMultiplier(){
  const input=$("#customMultiplier"),mult=Number(input?.value);
- if(!Number.isFinite(mult)||mult<=1){toast("Укажи множитель больше ×1");return}
+ if(!Number.isFinite(mult)||mult<1.2){toast("Минимальный множитель — ×1,2");return}
  const base=sourceValue(),source=sourceMode==="gift"?item(selectedSource):null;
  const pool=(sourceMode==="stars"?catalog.concat(starsTargets()):catalog).filter(x=>targetAllowed(x,base,source));
- const target=pool.sort((a,b)=>Math.abs(targetValue(a)/base-mult)-Math.abs(targetValue(b)/base-mult))[0];
+ let target=pool.sort((a,b)=>Math.abs(targetValue(a)/base-mult)-Math.abs(targetValue(b)/base-mult))[0];
+ if(sourceMode==="stars"&&mult>=1.2&&mult<=1000){const value=Math.round(base*mult);target={key:"stars_"+mult.toFixed(2),name:"Звёзды ×"+mult.toFixed(2),emoji:"⭐",valueStars:value,type:"stars",targetMultiplier:mult}}
  if(!target){toast("Нет доступной цели для такого множителя");return}
  selectedTarget=target.key;render();
 }
@@ -152,15 +153,19 @@ async function doUpgrade(){
  try{
   const starTarget=sourceMode==="stars"&&selectedTarget.startsWith("stars_");
   const payload=sourceMode==="stars"?(starTarget?{target:"stars",targetMultiplier:Number(selectedTarget.slice(6)),stakeStars:stake}:{target:selectedTarget,stakeStars:stake}):{source:selectedSource,target:selectedTarget,stakeStars:0};
+  const previousMode=sourceMode,previousSource=selectedSource,previousStake=stake;
   const d=await api("/api/upgrader/upgrade",payload);
   await spinPointer(d.wheelAngle);
-  selectedSource="";selectedTarget="";sourceMode="";
+  selectedTarget="";
   await refresh();
   if(d.won&&!starTarget&&d.target){
+   sourceMode="";selectedSource="";
    const prize=item(d.target);
    if(prize)showWinModal(prize,d.chance);
    else toast(d.result||"Поздравляем с выигрышем!");
   }else{
+   sourceMode=previousMode;selectedSource=previousSource;stake=previousStake;
+   if(previousMode==="gift"&&!(state.inventory||[]).some(x=>x.key===previousSource&&Number(x.quantity)>0)){sourceMode="";selectedSource=""}
    toast(d.won?(d.result||"Апгрейд успешен."):(d.result||"Не повезло"));
   }
  }catch(e){toast(e.message)}
