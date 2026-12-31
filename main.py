@@ -6995,7 +6995,7 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/upgrader/inventory/sell", upgrader_api)
     async def upgrader_static_asset(request):
         filename = request.match_info["filename"]
-        if filename not in {"app.js", "style.css", "sukuna-cat.svg"}:
+        if filename not in {"app.js", "style.css", "sukuna-cat.svg", "sukuna-finger.png"}:
             raise web.HTTPNotFound()
         response = web.FileResponse(os.path.join(UPGRADER_WEB_DIR, filename))
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
