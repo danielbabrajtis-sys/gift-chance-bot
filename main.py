@@ -6415,8 +6415,8 @@ async def upgrader_api(request):
         raw_sources = body.get("sourceKeys")
         if isinstance(raw_sources, list):
             source_keys = [str(x) for x in raw_sources]
-            if not 1 <= len(source_keys) <= 5 or any(not x for x in source_keys) or len(set(source_keys)) != len(source_keys):
-                return web.json_response({"error":"Можно выбрать от 1 до 5 разных подарков."}, status=400)
+            if not 1 <= len(source_keys) <= 5 or any(not x for x in source_keys):
+                return web.json_response({"error":"Можно выбрать от 1 до 5 подарков."}, status=400)
             if target not in UPGRADER_GIFTS or any(k not in UPGRADER_GIFTS for k in source_keys):
                 await upgrader_catalog_api(request)
             if target not in UPGRADER_GIFTS or any(k not in UPGRADER_GIFTS for k in source_keys):
@@ -6432,16 +6432,19 @@ async def upgrader_api(request):
                 return web.json_response({"error":"Для этой NFT нужен шанс не ниже 1%."}, status=400)
             with connect_db() as db:
                 db.execute("BEGIN IMMEDIATE")
+                source_counts = {}
                 for key in source_keys:
+                    source_counts[key] = source_counts.get(key, 0) + 1
+                for key, needed in source_counts.items():
                     row = db.execute("SELECT quantity FROM upgrader_inventory WHERE user_id=? AND gift_key=?", (uid,key)).fetchone()
-                    if not row or int(row[0]) < 1:
+                    if not row or int(row[0]) < needed:
                         db.rollback()
-                        return web.json_response({"error":"Один из подарков уже отсутствует в инвентаре."}, status=409)
+                        return web.json_response({"error":"Недостаточно одинаковых подарков в инвентаре."}, status=409)
                 losses_only = upgrader_setting("losses_only","0") == "1"
                 won = random.SystemRandom().random() < chance and not losses_only
                 wheel_angle = upgrader_wheel_angle(chance, won)
-                for key in source_keys:
-                    db.execute("UPDATE upgrader_inventory SET quantity=quantity-1 WHERE user_id=? AND gift_key=? AND quantity>0", (uid,key))
+                for key, needed in source_counts.items():
+                    db.execute("UPDATE upgrader_inventory SET quantity=quantity-? WHERE user_id=? AND gift_key=? AND quantity>=?", (needed,uid,key,needed))
                 if won:
                     db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,1) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+1", (uid,target))
                 db.execute("INSERT INTO upgrader_attempts(user_id,source_key,target_key,chance,won,created_at) VALUES(?,?,?,?,?,?)", (uid,"bundle:"+",".join(source_keys),target,chance,int(won),utc_timestamp_string()))
