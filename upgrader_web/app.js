@@ -252,19 +252,26 @@ function profilePage(){
  +'<div class="section-title">ИСТОРИЯ</div><section class="panel">'+((state?.history||[]).map(x=>'<div class="row"><div><b>'+esc(x.source)+' → '+esc(x.target)+'</b><small>'+esc(x.date||"")+'</small></div><b class="'+(x.won?"win":"loss")+'">'+(x.won?"ПОБЕДА":"ПРОИГРЫШ")+'</b></div>').join("")||'<div class="empty">История пуста</div>')+'</section>';
  $("#redeemPromo").onclick=async()=>{try{const d=await api("/api/upgrader/promo/redeem",{code:$("#promoCode").value});toast("Начислено "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}};
 }
-async function loadCatalog(onProgress=()=>{}){
+async function loadCatalog(){
  const d=await api("/api/upgrader/catalog");
  catalogUpdatedAt=d.updatedAt||"";
  catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);
  if(!catalog.length)throw Error("Каталог пока недоступен.");
- preloadNftImages(onProgress).catch(error=>console.warn("NFT image preload:",error));
+ // NFT images load on demand when their cards become visible; do not block app startup.
 }
 async function refresh(){state=await api("/api/upgrader/state");render()}
-function bootProgress(done,total){const bar=$("#bootProgressBar"),label=$("#bootProgressText"),status=$("#bootStatus");if(!bar||!label)return;const pct=total?Math.round(done/total*100):100;bar.style.width=pct+"%";label.textContent=total?done+" / "+total+" NFT-картинок": "NFT-картинки не найдены";if(status)status.textContent=total?"Загружаем изображения подарков…":"Подготавливаем каталог…"}
 async function init(){
  const boot=$("#bootScreen");
- try{await loadCatalog(bootProgress);if($("#bootStatus"))$("#bootStatus").textContent="Загружаем ваш инвентарь…";await refresh();if(boot){boot.classList.add("boot-ready");setTimeout(()=>boot.remove(),220)}}
- catch(e){if(boot)boot.remove();$("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';console.error(e)}
+ try{
+  // Account state is enough to open the interface. Catalog must never hold the boot screen.
+  await refresh();
+  if(boot){boot.classList.add("boot-ready");setTimeout(()=>boot.remove(),220)}
+  loadCatalog().then(()=>{if(state)render()}).catch(error=>{console.warn("Catalog load:",error);toast("Каталог подарков пока не загрузился. Попробуй обновить страницу.")});
+ }catch(e){
+  if(boot)boot.remove();
+  $("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';
+  console.error(e)
+ }
 }
 $("#view").addEventListener("click",event=>{const btn=event.target.closest("#marketRegular .gift");if(btn)openMarketBuy(btn.dataset.key)});
 $(".tab").forEach(btn=>btn.onclick=()=>{page=btn.dataset.page;render()});
