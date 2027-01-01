@@ -274,6 +274,6 @@ async function init(){
  }
 }
 $("#view").addEventListener("click",event=>{const btn=event.target.closest("#marketRegular .gift");if(btn)openMarketBuy(btn.dataset.key)});
-$(".tab").forEach(btn=>btn.onclick=()=>{page=btn.dataset.page;render()});
+$$(".tab").forEach(btn=>btn.onclick=()=>{page=btn.dataset.page;render()});
 init();
 })();
