@@ -5573,7 +5573,7 @@ async def upgrader_catalog_api(request):
         return web.json_response(cached, headers={"Cache-Control": "public, max-age=60"})
     regular, collectibles = [], []
     telegram_updated = datetime.now(timezone.utc).isoformat()
-    timeout = aiohttp.ClientTimeout(total=20)
+    timeout = aiohttp.ClientTimeout(total=8, connect=3, sock_read=5)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(f"https://api.telegram.org/bot{BOT_TOKEN}/getAvailableGifts", headers={"Accept":"application/json"}) as response:
