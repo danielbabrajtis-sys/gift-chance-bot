@@ -67,7 +67,7 @@ function upgradePage(){
   :sourceMode==="gift"?'<div class="source-preview"><b>'+selectedSources.length+' / 5 ПОДАРКОВ</b><small>'+money(sourceValue())+' ⭐ ОБЩАЯ СТАВКА</small><div>'+selectedSources.map(k=>esc(item(k)?.name||k)).join(" · ")+'</div></div>'
   :'<div class="source-preview"><b>Выбрать ставку</b></div>';
  $("#view").innerHTML=heading("АПГРЕЙД")
- +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick"><span class="pick-label">ВАША СТАВКА</span>'+sourceCard+'</div><button type="button" class="center-plus" id="centerPlus">＋</button><button class="pick target-pick" id="targetPick"><span class="pick-label">ЖЕЛАЕМАЯ ЦЕЛЬ</span>'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Выбрать подарок")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Каталог подарков") +'</small>'+(target?'<em class="target-ratio">×'+(targetValue(target)/Math.max(1,sourceValue())).toFixed(2)+'</em>':"")+'</button></div>'
+ +'<section class="panel"><div class="duel"><div class="pick source-pick" id="sourcePick"><button type="button" class="center-plus stake-add" id="centerPlus" aria-label="Выбрать ставку">＋</button><span class="pick-label">ВАША СТАВКА</span>'+sourceCard+'</div><button class="pick target-pick" id="targetPick"><span class="pick-label">ЖЕЛАЕМАЯ ЦЕЛЬ</span>'+(target?art(target):'<div class="gift-placeholder">＋</div>')+'<strong>'+(target?esc(target.name):"Выбрать подарок")+'</strong><small>'+(target?money(target.valueStars||target.value)+" ⭐":"Каталог подарков") +'</small>'+(target?'<em class="target-ratio">×'+(targetValue(target)/Math.max(1,sourceValue())).toFixed(2)+'</em>':"")+'</button></div>'
  +'<div class="quick-multipliers"><div class="quick-title">БЫСТРЫЙ ВЫБОР МНОЖИТЕЛЯ</div><div class="quick-row">'+[1.2,1.5,2,3].map(m=>'<button class="quick-multiplier '+(target&&Math.abs(targetValue(target)/Math.max(1,sourceValue())-m)<=m*.10?"active":"") +'" data-multiplier="'+m+'" '+(!multiplierCandidate(m)?"disabled":"")+'><b>×'+m+'</b><small>'+(multiplierCandidate(m)?"Подобрать цель":"Нет цели") +'</small></button>').join("")+'</div><div class="custom-multiplier"><input class="field" id="customMultiplier" type="number" min="1.2" max="1000" step="0.01" placeholder="Например, 2.75"><button class="small-action" id="applyCustomMultiplier">ПРИМЕНИТЬ ×</button></div></div>'
  +'<div class="chance-wrap"><div class="roulette-wrap"><div class="chance-dial" id="rouletteWheel" style="--win:'+(chanceFor(target)*360)+'deg;--start:'+(-chanceFor(target)*180)+'deg"><div class="dial-center"><b id="chancePercent">'+(target?chanceLabel(chanceFor(target)):"—")+'</b><small>ШАНС</small></div></div><div class="roulette-pointer-wrapper" id="roulettePointer" aria-hidden="true"><span class="roulette-pointer-head"></span></div></div><div class="chance-legend"><span><i class="green-dot"></i> <b id="chanceWin">'+(target?chanceLabel(chanceFor(target)):"—")+'</b></span><span><i class="gray-dot"></i> <b id="chanceLoss">'+(target?chanceLabel(1-chanceFor(target)):"—")+'</b></span></div></div>'
  +'<button class="action" id="doUpgrade" '+(!target||!chanceFor(target)||!canPlay()||busy?"disabled":"")+'>'+(sourceMode==="stars"?"АПГРЕЙД ЗА ⭐":"АПГРЕЙД")+'</button>'
@@ -78,8 +78,8 @@ function upgradePage(){
   $("#stakeAmount").onclick=e=>e.stopPropagation();$("#stakeAmount").oninput=()=>syncStake($("#stakeAmount").value);
   if($("#stakeSlider")){$("#stakeSlider").onclick=e=>e.stopPropagation();$("#stakeSlider").oninput=()=>syncStake($("#stakeSlider").value)}
  }
- $("#sourcePick").onclick=openStakePicker;
- $("#centerPlus").onclick=openStakePicker;
+ $("#sourcePick").onclick=e=>{if(!e.target.closest("#centerPlus"))openStakePicker()};
+ $("#centerPlus").onclick=e=>{e.stopPropagation();openStakePicker()};
  $("#targetPick").onclick=()=>{if(!sourceMode){toast("Сначала выбери ставку");return}openCatalog()};
  $$(".quick-multiplier").forEach(btn=>btn.onclick=()=>chooseMultiplier(Number(btn.dataset.multiplier)));
  $("#applyCustomMultiplier").onclick=chooseCustomMultiplier;
@@ -209,7 +209,7 @@ function marketPage(){
  const regular=catalog.filter(x=>x.type==="regular"),nfts=catalog.filter(isNft).sort((a,b)=>targetValue(a)-targetValue(b));
  const nftCards=nfts.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>Флор: '+(x.marketPrice?money(x.marketPrice)+" "+esc(x.marketCurrency||""):"нет лотов")+'</small><em>≈ '+money(x.valueStars)+' ⭐'+(x.marketName?" · "+esc(x.marketName):"")+'</em></div>').join("");
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
- $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Рыночные цены · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
+ $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Официальные цены Telegram Stars · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
  $("#marketSearch").oninput=()=>{const q=$("#marketSearch").value.toLowerCase();$$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(q));$$('#marketNfts .market-card').forEach(c=>c.hidden=!c.dataset.marketName.toLowerCase().includes(q))};
 
 }
@@ -223,7 +223,7 @@ function openMarketBuy(key){
 }function casePage(){
  const availableAt=Number(state?.freeCaseAvailableAt||0),now=Math.floor(Date.now()/1000),remaining=Math.max(0,availableAt-now);
  const ready=remaining<=0&&!caseOpening;
- const clock=remaining>0?Math.floor(remaining/3600)+"ч "+Math.floor((remaining%3600)/60)+"м "+(remaining%60)+"с":"ГОТОВ К ОТКРЫТИЮ";
+ const clock=remaining>0?Math.floor(remaining/3600)+"ч "+Math.floor((remaining%3600)/60)+"м":"ГОТОВ К ОТКРЫТИЮ";
  $("#view").innerHTML=heading("БЕСПЛАТНЫЙ КЕЙС · 24 ЧАСА")
  +'<section class="panel free-case-panel"><div class="free-case-glow"></div><div class="free-case-icon" aria-hidden="true"><svg viewBox="0 0 160 140" role="img"><defs><linearGradient id="crateBody" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f04b5c"/><stop offset="1" stop-color="#64111f"/></linearGradient><linearGradient id="crateGold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffe9a7"/><stop offset="1" stop-color="#b7792d"/></linearGradient></defs><path d="M22 48 34 23h92l12 25-12 17H34z" fill="#351018" stroke="url(#crateGold)" stroke-width="5"/><path d="M27 50h106l-8 17H35z" fill="#8f1c30" stroke="#f7c66c" stroke-width="3"/><rect x="25" y="61" width="110" height="62" rx="12" fill="url(#crateBody)" stroke="url(#crateGold)" stroke-width="5"/><path d="M39 66v50m82-50v50M25 83h110" stroke="#f4c66e" stroke-width="5" opacity=".85"/><rect x="67" y="70" width="26" height="37" rx="7" fill="#210b11" stroke="#ffe2a0" stroke-width="4"/><path d="m80 77 9 10-9 10-9-10z" fill="#f7c86d"/><circle cx="80" cy="87" r="4" fill="#fff1c7"/></svg></div><div class="free-case-kicker">DAILY DROP</div><h2>БЕСПЛАТНЫЙ КЕЙС</h2><p>Один бесплатный кейс каждые 24 часа. Внутри звёзды, подарки Telegram и редкий NFT.</p><div class="case-reward-tags"><span>⭐ 1–20 звёзд</span><span>🎁 Telegram Gifts</span><span>💎 NFT</span></div><div class="case-cooldown" id="caseCooldown">'+clock+'</div><button type="button" class="action case-open" id="openFreeCase" '+(ready?"":"disabled")+'>'+(caseOpening?"ПРОКРУТКА…":ready?"ОТКРЫТЬ КЕЙС":"СЛЕДУЮЩИЙ КЕЙС ПОЗЖЕ")+'</button><small class="case-note">Шанс звёзд выше, подарков ниже, NFT — очень редкий.</small></section>';
  const button=$("#openFreeCase");if(button)button.onclick=openFreeCase;
@@ -248,6 +248,7 @@ async function openFreeCase(){
  }catch(e){caseOpening=false;toast(e.message);await refresh();page="case";render()}
 }
 async function startTopup(amount){
+ if(!Number.isInteger(amount)||amount<10||amount>10000){toast("Введи сумму от 10 до 10 000 ⭐.");return}
  if(!tg||typeof tg.openInvoice!=="function"){toast("Открой мини-приложение внутри Telegram, чтобы оплатить Stars.");return}
  try{
   const invoice=await api("/api/upgrader/topup/invoice",{amount});
@@ -260,7 +261,7 @@ async function startTopup(amount){
 function moderatorCasePage(){
  if(!state?.isModerator){page="case";render();return}
  const availableAt=Number(state?.moderatorCaseAvailableAt||0),now=Math.floor(Date.now()/1000),remaining=Math.max(0,availableAt-now);
- const clock=remaining>0?Math.floor(remaining/3600)+"ч "+Math.floor((remaining%3600)/60)+"м "+(remaining%60)+"с":"ГОТОВ К ОТКРЫТИЮ";
+ const clock=remaining>0?Math.floor(remaining/3600)+"ч "+Math.floor((remaining%3600)/60)+"м":"ГОТОВ К ОТКРЫТИЮ";
  const ready=remaining<=0&&!caseOpening;
  $("#view").innerHTML=heading("КЕЙС МОДЕРАЦИИ · 24 ЧАСА")
  +'<section class="panel free-case-panel moderator-case-panel"><div class="free-case-glow"></div><div class="free-case-icon" aria-hidden="true"><svg viewBox="0 0 160 140"><defs><linearGradient id="modCrate" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff5968"/><stop offset="1" stop-color="#420914"/></linearGradient><linearGradient id="modGold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff0b4"/><stop offset="1" stop-color="#d28b36"/></linearGradient></defs><path d="M22 48 34 23h92l12 25-12 17H34z" fill="#2b0b12" stroke="url(#modGold)" stroke-width="5"/><path d="M27 50h106l-8 17H35z" fill="#a61e37" stroke="#ffdc8a" stroke-width="3"/><rect x="25" y="61" width="110" height="62" rx="12" fill="url(#modCrate)" stroke="url(#modGold)" stroke-width="5"/><path d="M39 66v50m82-50v50M25 83h110" stroke="#ffd47a" stroke-width="5"/><rect x="67" y="70" width="26" height="37" rx="7" fill="#24070d" stroke="#ffe2a0" stroke-width="4"/><path d="m80 77 9 10-9 10-9-10z" fill="#ffdb78"/></svg></div><div class="free-case-kicker">MODERATOR DROP</div><h2>КЕЙС МОДЕРАЦИИ</h2><p>Отдельный кейс для модераторов и администрации. Один раз каждые 24 часа. Призы дороже обычного кейса.</p><div class="case-reward-tags"><span>⭐ 5–24 звезды</span><span>🎁 Telegram Gifts</span><span>💎 Редкий NFT</span></div><div class="case-cooldown">'+clock+'</div><button type="button" class="action case-open" id="openModeratorCase" '+(ready?"":"disabled")+'>'+(caseOpening?"ПРОКРУТКА…":ready?"ОТКРЫТЬ КЕЙС":"СЛЕДУЮЩИЙ КЕЙС ПОЗЖЕ")+'</button><small class="case-note">Доступ только модераторам и администраторам. Лимит обновляется через 24 часа.</small></section>';
@@ -289,16 +290,17 @@ function profilePage(){
  const s=state?.stats||{};
  $("#view").innerHTML=heading("ПРОФИЛЬ",esc(state?.user?.name||"Игрок"))
  +'<section class="panel profile-hero"><div class="section-title">ТВОЙ ПРОФИЛЬ</div><h1 class="gold">'+money(state?.starBalance)+' ⭐</h1><small>Текущий баланс</small></section>'
- +'<section class="panel topup-panel"><b>ПОПОЛНЕНИЕ БАЛАНСА</b><p class="sub">Оплата через Telegram Stars. 1 оплаченная ⭐ = 1 ⭐ на игровом балансе.</p><div class="topup-grid">'+[50,100,250,500,1000].map(n=>'<button type="button" class="topup-option" data-topup="'+n+'">⭐ '+n+'</button>').join("")+'</div></section>'
+ +'<section class="panel topup-panel"><b>ПОПОЛНЕНИЕ БАЛАНСА</b><p class="sub">Оплата через Telegram Stars. Минимум 10 ⭐ · 1 оплаченная ⭐ = 1 ⭐ на балансе.</p><input class="field" id="topupAmount" type="number" inputmode="numeric" min="10" max="10000" step="1" value="10" placeholder="Сумма от 10 до 10 000 ⭐"><div class="topup-grid">'+[50,100,250,500,1000].map(n=>'<button type="button" class="topup-option" data-topup="'+n+'">⭐ '+n+'</button>').join("")+'</div><button type="button" class="action" id="topupCustom">ПОПОЛНИТЬ НА УКАЗАННУЮ СУММУ</button></section>'
  +'<div class="profile-stats"><div class="profile-stat"><small>ПОТРАЧЕНО</small><b>'+money(s.turnover)+' ⭐</b></div><div class="profile-stat"><small>ПОБЕДЫ</small><b>'+money(s.wins)+'</b></div><div class="profile-stat"><small>ШАНС ПОБЕДЫ</small><b>'+Number(s.winRate||0).toLocaleString("ru-RU")+'%</b></div><div class="profile-stat"><small>ВСЕГО РАУНДОВ</small><b>'+money(s.rounds)+'</b></div><div class="profile-stat"><small>САМЫЙ ДОРОГОЙ ВЫИГРЫШ</small><b>'+money(s.biggestWin)+' ⭐</b></div><div class="profile-stat"><small>ЛЮБИМЫЙ РЕЖИМ</small><b>'+esc(s.favoriteGame||"Пока нет данных")+'</b></div></div>'
  +'<section class="panel"><b>ПРОМОКОД</b><input class="field" id="promoCode" placeholder="Промокод"><button class="action" id="redeemPromo">АКТИВИРОВАТЬ</button></section>'
  +'<div class="section-title">ИСТОРИЯ</div><section class="panel">'+((state?.history||[]).map(x=>'<div class="row"><div><b>'+esc(x.source)+' → '+esc(x.target)+'</b><small>'+esc(x.date||"")+'</small></div><b class="'+(x.won?"win":"loss")+'">'+(x.won?"ПОБЕДА":"ПРОИГРЫШ")+'</b></div>').join("")||'<div class="empty">История пуста</div>')+'</section>';
- $$(".topup-option").forEach(button=>button.onclick=()=>startTopup(Number(button.dataset.topup)));
+ $$(".topup-option").forEach(button=>button.onclick=()=>{$("#topupAmount").value=button.dataset.topup;});
+  $("#topupCustom").onclick=()=>startTopup(Number($("#topupAmount").value));
  $("#redeemPromo").onclick=async()=>{try{const d=await api("/api/upgrader/promo/redeem",{code:$("#promoCode").value});toast(d.type==="nft"?"🎉 Выпал NFT: "+d.giftName:"Начислено "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}};
 }
 async function loadCatalog(){
  const d=await api("/api/upgrader/catalog");
- catalogUpdatedAt=d.updatedAt||"";
+ catalogUpdatedAt=d.telegramUpdatedAt||d.updatedAt||"";
  catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);
  if(!catalog.length)throw Error("Каталог пока недоступен.");
  // NFT images load on demand when their cards become visible; do not block app startup.
