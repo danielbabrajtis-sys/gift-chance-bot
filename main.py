@@ -5858,10 +5858,14 @@ UPGRADER_OWNER_IDS = {8573534374, 8027490639}
 
 
 def is_upgrader_admin(user_id):
-    """Only the owner's own accounts get upgrader administration; both can still play."""
+    """The owner accounts and explicitly registered upgrader admins can manage the Mini App."""
     try:
-        return int(user_id) in UPGRADER_OWNER_IDS
-    except (TypeError, ValueError):
+        uid = int(user_id)
+        if uid in UPGRADER_OWNER_IDS:
+            return True
+        with connect_db() as db:
+            return db.execute("SELECT 1 FROM upgrader_admins WHERE user_id=? LIMIT 1", (uid,)).fetchone() is not None
+    except (TypeError, ValueError, sqlite3.Error):
         return False
 
 
