@@ -731,3 +731,17 @@ header{
 }
 .center-plus:active{transform:scale(.94)}
 @media(min-width:900px){.center-plus{width:52px!important;height:52px!important;font-size:32px!important}}
+
+
+/* Gift Chance case artwork and Stars top-up */
+.free-case-icon{display:flex;align-items:center;justify-content:center;min-height:132px}
+.free-case-icon svg{display:block;width:150px;height:132px;overflow:visible;filter:drop-shadow(0 10px 24px #e13b5a77)}
+.moderator-case-panel{border-color:#a92b40;background:linear-gradient(145deg,#2b1018,#130b0e)}
+.moderator-case-panel .free-case-glow{background:#e52d4a44}
+.moderator-case-panel .free-case-kicker{color:#ff8792}
+.topup-panel>p{margin:8px 0 12px}
+.topup-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.topup-option{border:1px solid #8b3a43;border-radius:10px;padding:12px 4px;background:linear-gradient(145deg,#32171d,#1b1013);color:#ffe0a0;font-weight:900;font-size:12px}
+.topup-option:active{transform:scale(.97);border-color:#f3c86a}
+.dock{grid-template-columns:repeat(6,minmax(0,1fr))}
+.dock .tab{font-size:clamp(7px,2.1vw,10px);white-space:nowrap}
