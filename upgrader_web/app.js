@@ -232,7 +232,7 @@ function marketPage(){
  const renderNfts=()=>{
   const filtered=query?nfts.filter(x=>String(x.name||"").toLowerCase().includes(query)):nfts;
   const shown=filtered.slice(0,limit);
-  $("#marketNfts").innerHTML=shown.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>Минимум на Telegram: '+money(x.valueStars)+' ⭐</small></div>').join("")||'<div class="empty">Нет актуальных рыночных лотов</div>';
+  $("#marketNfts").innerHTML=shown.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>'+(Number(x.valueStars)>0?'Минимум на Telegram: '+money(x.valueStars)+' ⭐':'Нет предложений за ⭐')+'</small></div>').join("")||'<div class="empty">Нет подходящих NFT</div>';
   const more=$("#marketLoadMore");
   more.hidden=filtered.length<=limit;
   more.textContent="Показать ещё · "+Math.min(36,filtered.length-limit)+" из "+(filtered.length-limit);
@@ -385,7 +385,7 @@ function profilePage(){
 async function loadCatalog(){
  const d=await api("/api/upgrader/catalog");
  catalogUpdatedAt=d.updatedAt||d.nftUpdatedAt||d.telegramUpdatedAt||"";
- catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);
+ catalog=(d.gifts||[]).filter(x=>x.key);
  if(!catalog.length)throw Error("Каталог пока недоступен.");
  // NFT images load on demand when their cards become visible; do not block app startup.
 }
