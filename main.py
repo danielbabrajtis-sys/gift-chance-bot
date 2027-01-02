@@ -5586,6 +5586,7 @@ def verify_webapp_init_data(init_data):
 
 UPGRADER_MARKET_CACHE_TTL = 900  # StarPrice refreshes Telegram marketplace prices about every 15 minutes.
 _UPGRADER_MARKET_CACHE = {"at": 0, "data": None}
+_UPGRADER_MARKET_REFRESH_TASK = None
 _TELEGRAM_GIFT_FILE_IDS = {}
 
 
@@ -5599,8 +5600,8 @@ def upgrader_catalog_response(data, request):
     return web.Response(body=body, headers=headers, content_type="application/json")
 
 
-async def upgrader_catalog_api(request):
-    """Combine official Telegram Star gifts with collectible NFT market listings."""
+async def _refresh_upgrader_catalog():
+    """Fetch and cache the Telegram gift and NFT market catalogue."""
     now = time.time()
     cached = _UPGRADER_MARKET_CACHE.get("data")
     if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < UPGRADER_MARKET_CACHE_TTL:
@@ -5609,7 +5610,7 @@ async def upgrader_catalog_api(request):
         for item in cached.get("gifts", []):
             if item.get("type") == "regular" and str(item.get("key") or "").startswith("tg_"):
                 UPGRADER_GIFTS[item["key"]] = (item.get("emoji") or "🎁", item.get("name") or "Подарок Telegram", int(item.get("valueStars") or 0), 0.0)
-        return upgrader_catalog_response(cached, request)
+        return cached
     regular, collectibles = [], []
     telegram_updated = datetime.now(timezone.utc).isoformat()
     timeout = aiohttp.ClientTimeout(total=8, connect=3, sock_read=5)
@@ -5790,7 +5791,51 @@ async def upgrader_catalog_api(request):
         "source":"Telegram + StarPrice","sourceUrl":"https://starprice.me/gifts",
         "regularCount":len(regular),"nftCount":len(collectibles)}
     _UPGRADER_MARKET_CACHE.update({"at":time.time(),"data":data})
+    return data
+
+
+def _log_upgrader_market_refresh(task):
+    try:
+        task.result()
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        logger.exception("Фоновое обновление NFT-каталога завершилось ошибкой")
+
+
+def _start_upgrader_market_refresh():
+    global _UPGRADER_MARKET_REFRESH_TASK
+    if _UPGRADER_MARKET_REFRESH_TASK is not None and not _UPGRADER_MARKET_REFRESH_TASK.done():
+        return _UPGRADER_MARKET_REFRESH_TASK
+    _UPGRADER_MARKET_REFRESH_TASK = asyncio.create_task(_refresh_upgrader_catalog())
+    _UPGRADER_MARKET_REFRESH_TASK.add_done_callback(_log_upgrader_market_refresh)
+    return _UPGRADER_MARKET_REFRESH_TASK
+
+
+async def upgrader_catalog_api(request):
+    """Serve the last catalogue immediately and refresh stale data in the background."""
+    cached = _UPGRADER_MARKET_CACHE.get("data")
+    task = _UPGRADER_MARKET_REFRESH_TASK
+    refreshing = task is not None and not task.done()
+    if not cached or time.time() - _UPGRADER_MARKET_CACHE.get("at", 0) >= UPGRADER_MARKET_CACHE_TTL:
+        task = _start_upgrader_market_refresh()
+        refreshing = not task.done()
+    if cached:
+        data = dict(cached)
+    else:
+        data = {
+            "gifts": [],
+            "updatedAt": None,
+            "telegramUpdatedAt": None,
+            "nftUpdatedAt": None,
+            "source": "Telegram + StarPrice",
+            "sourceUrl": "https://starprice.me/gifts",
+            "regularCount": 0,
+            "nftCount": 0,
+        }
+    data["refreshing"] = refreshing
     return upgrader_catalog_response(data, request)
+
 
 async def upgrader_gift_image_api(request):
     gift_id=request.match_info.get("gift_id","")
