@@ -56,7 +56,7 @@ function updateHeader(){
   trigger.dataset.bound="1";
   trigger.onclick=()=>{menu.hidden=!menu.hidden;trigger.setAttribute("aria-expanded",String(!menu.hidden))};
   document.addEventListener("click",event=>{if(!event.target.closest(".header-user")){menu.hidden=true;trigger.setAttribute("aria-expanded","false")}});
-  $("[data-header-action]").forEach(button=>button.onclick=()=>{
+  $$("[data-header-action]").forEach(button=>button.onclick=()=>{
    const action=button.dataset.headerAction;menu.hidden=true;page="profile";render();
    if(action==="topup"||action==="withdraw")setTimeout(()=>document.getElementById(action==="topup"?"topupPanel":"withdrawPanel")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
   });
