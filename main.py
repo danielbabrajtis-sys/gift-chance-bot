@@ -5651,13 +5651,15 @@ async def upgrader_catalog_api(request):
         starprice_headers = {"Accept":"application/json","User-Agent":"GiftChanceUpgrader/2.2"}
         if starprice_key:
             starprice_headers["X-API-Key"] = starprice_key
+        starprice_base = "https://starprice.net"
         async with aiohttp.ClientSession(timeout=timeout) as session:
             # The legacy .net endpoint is public; the current .me endpoint requires an API key.
-            async with session.get("https://starprice.net/api/v1/gifts", headers=starprice_headers) as response:
+            async with session.get(starprice_base + "/api/v1/gifts", headers=starprice_headers) as response:
                 if response.status != 200:
                     if not starprice_key:
                         raise RuntimeError(f"StarPrice public API HTTP {response.status}; configure STARPRICE_API_KEY for starprice.me")
-                    async with session.get("https://starprice.me/api/v1/gifts", headers=starprice_headers) as current_response:
+                    starprice_base = "https://starprice.me"
+                    async with session.get(starprice_base + "/api/v1/gifts", headers=starprice_headers) as current_response:
                         if current_response.status != 200:
                             raise RuntimeError(f"StarPrice HTTP {current_response.status}")
                         raw = await current_response.json(content_type=None)
@@ -5665,6 +5667,30 @@ async def upgrader_catalog_api(request):
                     raw = await response.json(content_type=None)
         rows = raw if isinstance(raw, list) else raw.get("gifts", raw.get("collections", []))
         nft_updated = raw.get("updated_at") if isinstance(raw, dict) else None
+        # The list endpoint may contain collection summaries only. Hydrate each
+        # collection once so individual models (e.g. Lunar Snake variants) have
+        # their own Telegram-Stars floor instead of one shared collection price.
+        if rows and not any(isinstance(row, dict) and isinstance(row.get("models"), list) for row in rows):
+            semaphore = asyncio.Semaphore(8)
+            async def fetch_collection_details(row):
+                if not isinstance(row, dict):
+                    return row
+                slug = str(row.get("slug") or "")
+                if not slug:
+                    return row
+                try:
+                    async with semaphore:
+                        async with aiohttp.ClientSession(timeout=timeout) as detail_session:
+                            async with detail_session.get(starprice_base + "/api/v1/gifts/" + urllib.parse.quote(slug, safe=""), headers=starprice_headers) as detail_response:
+                                if detail_response.status != 200:
+                                    return row
+                                detail = await detail_response.json(content_type=None)
+                    if isinstance(detail, dict):
+                        return detail.get("gift") if isinstance(detail.get("gift"), dict) and isinstance(detail.get("model"), dict) else detail
+                except Exception as detail_exc:
+                    logger.debug("Не удалось загрузить модели StarPrice для %s: %s", slug, detail_exc)
+                return row
+            rows = await asyncio.gather(*(fetch_collection_details(row) for row in rows))
         for row in rows:
             if not isinstance(row, dict):
                 continue
