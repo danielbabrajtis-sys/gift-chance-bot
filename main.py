@@ -6268,6 +6268,122 @@ async def upgrader_set_price_command(message: Message):
     except (ValueError, TypeError):
         await message.answer("Проверь ключ и цену. Список ключей: /upgifts")
 
+
+async def upgrader_topup_invoice_api(request):
+    user = verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data", ""))
+    if not user:
+        return web.json_response({"error":"Открой мини-приложение через Telegram-бота."}, status=401)
+    try:
+        body = await request.json()
+        amount = int(body.get("amount") or 0)
+        if not 1 <= amount <= 10000:
+            raise ValueError
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return web.json_response({"error":"Сумма пополнения должна быть от 1 до 10 000 ⭐."}, status=400)
+    uid = int(user["id"])
+    payload = f"upgrader-stars:{uid}:{uuid.uuid4().hex}"
+    try:
+        invoice_url = await bot.create_invoice_link(
+            title=f"Пополнение баланса на {amount} ⭐",
+            description=f"Пополнение внутреннего баланса Gift Chance Upgrader на {amount} ⭐.",
+            payload=payload,
+            provider_token="",
+            currency="XTR",
+            prices=[LabeledPrice(label=f"{amount} Telegram Stars", amount=amount)],
+        )
+        with connect_db() as db:
+            db.execute(
+                "INSERT INTO upgrader_star_payments(payload,user_id,amount,status) VALUES(?,?,?,'pending')",
+                (payload, uid, amount),
+            )
+        return web.json_response({"ok":True,"invoiceUrl":invoice_url,"amount":amount})
+    except Exception:
+        logger.exception("Не удалось создать счёт Telegram Stars для upgrader user %s", uid)
+        return web.json_response({"error":"Telegram не смог создать счёт. Попробуй немного позже."}, status=502)
+
+
+@router.pre_checkout_query()
+async def upgrader_pre_checkout(query: PreCheckoutQuery):
+    with connect_db() as db:
+        payment = db.execute(
+            "SELECT user_id,amount,status FROM upgrader_star_payments WHERE payload=?",
+            (query.invoice_payload,),
+        ).fetchone()
+    valid = bool(
+        payment
+        and int(payment[0]) == query.from_user.id
+        and int(payment[1]) == int(query.total_amount)
+        and query.currency == "XTR"
+        and payment[2] == "pending"
+    )
+    if valid:
+        await query.answer(ok=True)
+    else:
+        await query.answer(ok=False, error_message="Счёт недействителен или уже использован. Создай новый счёт.")
+
+
+@router.message(F.successful_payment)
+async def upgrader_successful_payment(message: Message):
+    payment = message.successful_payment
+    user = message.from_user
+    if not payment or not user or payment.currency != "XTR":
+        return
+    amount = int(payment.total_amount)
+    payload = str(payment.invoice_payload or "")
+    charge_id = str(payment.telegram_payment_charge_id or "")
+    credited = False
+    balance = 0
+    with connect_db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT user_id,amount,status FROM upgrader_star_payments WHERE payload=?",
+            (payload,),
+        ).fetchone()
+        if not row or int(row[0]) != user.id or int(row[1]) != amount or row[2] == "paid":
+            db.rollback()
+            return
+        try:
+            db.execute(
+                "UPDATE upgrader_star_payments SET status='paid',telegram_charge_id=?,paid_at=? WHERE payload=? AND status='pending'",
+                (charge_id, utc_timestamp_string(), payload),
+            )
+            if db.execute("SELECT changes()").fetchone()[0] != 1:
+                db.rollback()
+                return
+            db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)", (user.id,))
+            db.execute(
+                "UPDATE upgrader_wallets SET balance=balance+?,updated_at=? WHERE user_id=?",
+                (amount, utc_timestamp_string(), user.id),
+            )
+            balance = int(db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (user.id,)).fetchone()[0])
+            db.execute(
+                "INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",
+                (user.id, amount, "telegram_stars_payment:" + charge_id, balance, utc_timestamp_string()),
+            )
+            credited = True
+        except sqlite3.IntegrityError:
+            db.rollback()
+            logger.warning("Повторная обработка Telegram Stars payment charge %s", charge_id)
+            return
+    if credited:
+        await message.answer(
+            f"✅ Оплата получена! На баланс апгрейдера начислено <b>{amount:,} ⭐</b>.\n"
+            f"Текущий баланс: <b>{balance:,} ⭐</b>.",
+            parse_mode=ParseMode.HTML,
+        )
+        if OWNER_ID and OWNER_ID != user.id:
+            try:
+                await bot.send_message(
+                    OWNER_ID,
+                    f"💳 <b>Новое пополнение Gift Chance</b>\n"
+                    f"Игрок: <code>{user.id}</code>\n"
+                    f"Оплата: <b>{amount:,} Telegram Stars</b>\n"
+                    f"Внутренний баланс начислен: <b>{amount:,} ⭐</b>.",
+                    parse_mode=ParseMode.HTML,
+                )
+            except Exception:
+                logger.warning("Не удалось отправить владельцу уведомление о пополнении")
+
 async def upgrader_promo_redeem_api(request):
     user=verify_webapp_init_data(request.headers.get("X-Telegram-Init-Data",""))
     if not user: return web.json_response({"error":"Открой мини-приложение через Telegram-бота."},status=401)
@@ -6362,6 +6478,7 @@ async def upgrader_api(request):
             attempts = db.execute("SELECT source_key,target_key,chance,won,created_at FROM upgrader_attempts WHERE user_id=? ORDER BY id DESC LIMIT 20", (uid,)).fetchall()
             claims = db.execute("SELECT id,gift_key,quantity,status,created_at FROM upgrader_claims WHERE user_id=? ORDER BY id DESC LIMIT 10", (uid,)).fetchall()
             free_case_row = db.execute("SELECT opened_at FROM upgrader_free_cases WHERE user_id=?", (uid,)).fetchone()
+            moderator_case_row = db.execute("SELECT opened_at FROM upgrader_moderator_cases WHERE user_id=?", (uid,)).fetchone()
             wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
             star_attempts = db.execute("SELECT stake,target_key,chance,won,created_at FROM upgrader_star_attempts WHERE user_id=? ORDER BY id DESC LIMIT 20", (uid,)).fetchall()
             gift_totals = db.execute("SELECT source_key,COUNT(*) AS rounds,SUM(won) AS wins FROM upgrader_attempts WHERE user_id=? GROUP BY source_key", (uid,)).fetchall()
@@ -6407,9 +6524,62 @@ async def upgrader_api(request):
             uid, user.get("username", ""), DB_NAME, balance,
         )
         return web.json_response(
-            {"user":{"id":uid,"name":display_name,"username":user.get("username","")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"freeCaseAvailableAt":(float(free_case_row[0])+86400 if free_case_row else 0),"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]},
+            {"user":{"id":uid,"name":display_name,"username":user.get("username","")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"freeCaseAvailableAt":(float(free_case_row[0])+86400 if free_case_row else 0),"isModerator":is_moderator(uid),"moderatorCaseAvailableAt":(float(moderator_case_row[0])+86400 if moderator_case_row else 0),"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]},
             headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0"},
         )
+    if request.path.endswith("/mod-case/open"):
+        if not is_moderator(uid):
+            return web.json_response({"error":"Кейс доступен только модераторам и администраторам."}, status=403)
+        now = time.time()
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT opened_at FROM upgrader_moderator_cases WHERE user_id=?", (uid,)).fetchone()
+            if row and now - float(row[0]) < 86400:
+                remaining = max(1, int(86400 - (now - float(row[0]))))
+                db.rollback()
+                return web.json_response({"error":"Кейс модерации уже открыт. Следующий будет доступен через "
+                    + str(remaining//3600) + " ч " + str((remaining%3600)//60) + " мин.",
+                    "remainingSeconds":remaining}, status=429)
+            db.execute("INSERT INTO upgrader_moderator_cases(user_id,opened_at) VALUES(?,?) "
+                       "ON CONFLICT(user_id) DO UPDATE SET opened_at=excluded.opened_at", (uid, now))
+            db.commit()
+        _UPGRADER_MARKET_CACHE["at"] = 0
+        await upgrader_catalog_api(request)
+        regular = [(key, value) for key, value in UPGRADER_GIFTS.items()
+                   if key.startswith("tg_") and int(value[2] or 0) > 0]
+        nft = [(key, value) for key, value in UPGRADER_GIFTS.items()
+               if is_upgrader_nft(key) and int(value[2] or 0) > 0]
+        gifts_data = (_UPGRADER_MARKET_CACHE.get("data") or {}).get("gifts", [])
+        rng = random.SystemRandom()
+        roll = rng.random()
+        if roll < 0.0001 and nft:
+            key, value = rng.choice(nft)
+            prize = {"type":"nft","key":key,"name":value[1],"emoji":value[0],
+                     "image":next((g.get("image") for g in gifts_data if g.get("key")==key), ""),
+                     "value":int(value[2])}
+        elif roll < 0.01 and regular:
+            key, value = rng.choice(regular)
+            prize = {"type":"gift","key":key,"name":value[1],"emoji":value[0],
+                     "image":next((g.get("image") for g in gifts_data if g.get("key")==key), ""),
+                     "value":int(value[2])}
+        else:
+            amount = rng.choices([5,6,7,8,9,14,19,24],
+                                 weights=[35,25,18,10,7,3,1.5,0.5], k=1)[0]
+            prize = {"type":"stars","name":f"{amount} ⭐","emoji":"⭐",
+                     "amount":int(amount),"value":int(amount)}
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if prize["type"] == "stars":
+                db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)", (uid,))
+                db.execute("UPDATE upgrader_wallets SET balance=balance+?,updated_at=? WHERE user_id=?",
+                           (int(prize["amount"]), utc_timestamp_string(), uid))
+                balance = int(db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()[0])
+                db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",
+                           (uid,int(prize["amount"]),"moderator_case_reward",balance,utc_timestamp_string()))
+            else:
+                db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,1) "
+                           "ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+1", (uid,prize["key"]))
+        return web.json_response({"ok":True,"prize":prize,"nextAvailableAt":now+86400})
     if request.path.endswith("/case/open"):
         # Refresh the local registry: cached catalog JSON alone does not populate this worker's gift dictionary.
         _UPGRADER_MARKET_CACHE["at"] = 0
@@ -7217,9 +7387,11 @@ async def start_upgrader_web_server():
     app.router.add_get("/api/upgrader/admin/state", upgrader_admin_api)
     app.router.add_post("/api/upgrader/admin/action", upgrader_admin_api)
     app.router.add_post("/api/upgrader/promo/redeem", upgrader_promo_redeem_api)
+    app.router.add_post("/api/upgrader/topup/invoice", upgrader_topup_invoice_api)
     app.router.add_post("/api/upgrader/upgrade", upgrader_api)
     app.router.add_post("/api/upgrader/wheel", upgrader_api)
     app.router.add_post("/api/upgrader/case/open", upgrader_api)
+    app.router.add_post("/api/upgrader/mod-case/open", upgrader_api)
     app.router.add_post("/api/upgrader/market/buy", upgrader_api)
     app.router.add_post("/api/upgrader/inventory/sell", upgrader_api)
     app.router.add_post("/api/upgrader/claim", upgrader_api)
