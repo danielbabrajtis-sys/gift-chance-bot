@@ -249,7 +249,7 @@ function marketPage(){
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
  let query="",limit=36;
  $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+(catalogRefreshing&&!nfts.length?"…":nfts.length)+'</b></span></div><div class="market-updated">Рыночные цены Telegram Stars · проверено: '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+' · источник StarPrice</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts"></div><button type="button" class="action market-load-more" id="marketLoadMore" hidden>Показать ещё</button>';
- $("#marketRegular .gift").forEach(btn=>btn.onclick=()=>openMarketBuy(btn.dataset.key));
+ $$("#marketRegular .gift").forEach(btn=>btn.onclick=()=>openMarketBuy(btn.dataset.key));
  const renderNfts=()=>{
   const filtered=query?nfts.filter(x=>String(x.name||"").toLowerCase().includes(query)):nfts;
   const shown=filtered.slice(0,limit);
@@ -258,7 +258,7 @@ function marketPage(){
   more.hidden=filtered.length<=limit;
   more.textContent="Показать ещё · "+Math.min(36,filtered.length-limit)+" из "+(filtered.length-limit);
  };
- $("#marketSearch").oninput=()=>{query=$("#marketSearch").value.trim().toLowerCase();limit=36;$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(query));renderNfts()};
+ $("#marketSearch").oninput=()=>{query=$("#marketSearch").value.trim().toLowerCase();limit=36;$$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(query));renderNfts()};
  $("#marketLoadMore").onclick=()=>{limit+=36;renderNfts()};
  renderNfts();
 }
