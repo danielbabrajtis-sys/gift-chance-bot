@@ -449,6 +449,39 @@ class GiftLogicTests(unittest.TestCase):
                 self.assertGreaterEqual(abs(lose_signed), half_win - 1e-9)
 
 
+    def test_upgrader_state_does_not_send_the_entire_market_catalog(self):
+        unrelated_catalog = {
+            f"nft_market_unrelated_{index}": ("💎", f"Unrelated NFT {index}", 500 + index, 0)
+            for index in range(2500)
+        }
+        request = SimpleNamespace(headers={"X-Telegram-Init-Data": "offline"}, path="/api/upgrader/state")
+        with patch.object(main, "verify_webapp_init_data", return_value={"id": 424242}), patch.object(main, "is_moderator", return_value=False), patch.object(main, "is_upgrader_admin", return_value=False), patch.dict(main.UPGRADER_GIFTS, unrelated_catalog):
+            response = asyncio.run(main.upgrader_api(request))
+        self.assertEqual(response.status, 200)
+        payload = json.loads(response.text)
+        self.assertIn("gifts", payload)
+        self.assertFalse(any(item["key"].startswith("nft_market_unrelated_") for item in payload["gifts"]))
+        self.assertLess(len(response.body), 20000)
+
+    def test_upgrader_admin_state_serializes_sqlite_tuples(self):
+        with main.connect_db() as db:
+            db.execute("INSERT INTO upgrader_admins(user_id,granted_by) VALUES(?,?)", (123456, 1))
+            db.execute("""INSERT INTO upgrader_promos
+                (code,amount,max_uses,created_by,min_amount,max_amount,nft_chance)
+                VALUES(?,?,?,?,?,?,?)""", ("TESTPROMO", 10, 5, 1, 10, 10, 0.0))
+            db.execute("""INSERT INTO upgrader_price_history
+                (gift_key,day_key,price_stars,currency,market_price,captured_at)
+                VALUES(?,?,?,?,?,?)""", ("nft_market_test", "2027-01-02", 500, "STARS", 500.0, "2027-01-02T00:00:00+00:00"))
+        request = SimpleNamespace(headers={"X-Telegram-Init-Data": "offline"}, method="GET")
+        with patch.object(main, "verify_webapp_init_data", return_value={"id": 424242}), patch.object(main, "is_upgrader_admin", return_value=True), patch.dict(main.UPGRADER_GIFTS, {"nft_market_test": ("💎", "Test NFT", 500, 0.0)}):
+            response = asyncio.run(main.upgrader_admin_api(request))
+        self.assertEqual(response.status, 200)
+        payload = json.loads(response.text)
+        self.assertTrue(any(admin["user_id"] == 123456 for admin in payload["admins"]))
+        self.assertEqual(payload["promos"][0]["code"], "TESTPROMO")
+        self.assertEqual(payload["priceHistory"][0]["gift_key"], "nft_market_test")
+
+
 class FakeMessage:
     def __init__(self, user, text="/gift"):
         self.from_user = user
