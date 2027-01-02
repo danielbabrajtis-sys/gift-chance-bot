@@ -37,7 +37,7 @@ function render(){
  const moderatorTab=$("#moderatorCaseTab");
  if(moderatorTab)moderatorTab.hidden=!state?.isModerator;
  if(page==="moderatorCase"&&!state?.isModerator)page="case";
- $(".tab").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
+ $$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
  if(page==="upgrade")upgradePage();
  if(page==="case")casePage();
  if(page==="moderatorCase")moderatorCasePage();
@@ -293,7 +293,7 @@ function profilePage(){
  +'<div class="profile-stats"><div class="profile-stat"><small>ПОТРАЧЕНО</small><b>'+money(s.turnover)+' ⭐</b></div><div class="profile-stat"><small>ПОБЕДЫ</small><b>'+money(s.wins)+'</b></div><div class="profile-stat"><small>ШАНС ПОБЕДЫ</small><b>'+Number(s.winRate||0).toLocaleString("ru-RU")+'%</b></div><div class="profile-stat"><small>ВСЕГО РАУНДОВ</small><b>'+money(s.rounds)+'</b></div><div class="profile-stat"><small>САМЫЙ ДОРОГОЙ ВЫИГРЫШ</small><b>'+money(s.biggestWin)+' ⭐</b></div><div class="profile-stat"><small>ЛЮБИМЫЙ РЕЖИМ</small><b>'+esc(s.favoriteGame||"Пока нет данных")+'</b></div></div>'
  +'<section class="panel"><b>ПРОМОКОД</b><input class="field" id="promoCode" placeholder="Промокод"><button class="action" id="redeemPromo">АКТИВИРОВАТЬ</button></section>'
  +'<div class="section-title">ИСТОРИЯ</div><section class="panel">'+((state?.history||[]).map(x=>'<div class="row"><div><b>'+esc(x.source)+' → '+esc(x.target)+'</b><small>'+esc(x.date||"")+'</small></div><b class="'+(x.won?"win":"loss")+'">'+(x.won?"ПОБЕДА":"ПРОИГРЫШ")+'</b></div>').join("")||'<div class="empty">История пуста</div>')+'</section>';
- $(".topup-option").forEach(button=>button.onclick=()=>startTopup(Number(button.dataset.topup)));
+ $$(".topup-option").forEach(button=>button.onclick=()=>startTopup(Number(button.dataset.topup)));
  $("#redeemPromo").onclick=async()=>{try{const d=await api("/api/upgrader/promo/redeem",{code:$("#promoCode").value});toast(d.type==="nft"?"🎉 Выпал NFT: "+d.giftName:"Начислено "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}};
 }
 async function loadCatalog(){
