@@ -168,7 +168,7 @@ function openCatalog(){
  };
  modal("ВЫБОР ЦЕЛИ",kindMarkup+multMarkup+'<input class="field" id="searchGift" placeholder="Поиск подарка или NFT"><div id="targetResults">'+renderTargets(allowed)+'</div>');
  const bindTargets=()=>{
-  $("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{const chosen=item(btn.dataset.key);if(chosen&&isNft(chosen))warmImage(chosen);selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()});
+  $$("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{const chosen=item(btn.dataset.key);if(chosen&&isNft(chosen))warmImage(chosen);selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()});
   const more=$("#targetLoadMore");if(more)more.onclick=()=>{targetLimit+=36;show(false)};
  };
  const show=(reset=true)=>{
@@ -178,8 +178,8 @@ function openCatalog(){
   const q=($("#searchGift")?.value||"").trim().toLowerCase();list=list.filter(x=>String(x.name||"").toLowerCase().includes(q));
   $("#targetResults").innerHTML=renderTargets(list);bindTargets();
  };
- $(".target-kinds .filter").forEach(btn=>btn.onclick=()=>{targetKind=btn.dataset.kind;$(".target-kinds .active")?.classList.remove("active");btn.classList.add("active");show()});
- $(".target-multipliers .filter").forEach(btn=>btn.onclick=()=>{targetMultiplier=btn.dataset.mult;$(".target-multipliers .active")?.classList.remove("active");btn.classList.add("active");show()});
+ $$(".target-kinds .filter").forEach(btn=>btn.onclick=()=>{targetKind=btn.dataset.kind;$(".target-kinds .active")?.classList.remove("active");btn.classList.add("active");show()});
+ $$(".target-multipliers .filter").forEach(btn=>btn.onclick=()=>{targetMultiplier=btn.dataset.mult;$(".target-multipliers .active")?.classList.remove("active");btn.classList.add("active");show()});
  $("#searchGift").oninput=()=>show();bindTargets();
 }
 async function spinPointer(serverAngle){
