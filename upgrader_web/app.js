@@ -224,7 +224,7 @@ function inventoryPage(){
  $$("[data-claim]").forEach(btn=>btn.onclick=async()=>{try{const d=await api("/api/upgrader/claim",{key:btn.dataset.claim});toast(d.message||"Заявка отправлена");await refresh()}catch(e){toast(e.message)}});
 }
 function marketPage(){
- const regular=catalog.filter(x=>x.type==="regular"),nfts=catalog.filter(isNft).sort((a,b)=>{const av=Number(a.valueStars)||0,bv=Number(b.valueStars)||0;return av===0?1:bv===0?-1:av-bv});
+ const regular=catalog.filter(x=>x.type==="regular"),nfts=catalog.filter(isNft).sort((a,b)=>{const av=Number(a.valueStars)||0,bv=Number(b.valueStars)||0;if(av===0&&bv===0)return 0;if(av===0)return 1;if(bv===0)return -1;return av-bv});
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
  let query="",limit=36;
  $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Рыночные цены Telegram Stars · проверено: '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+' · источник StarPrice</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts"></div><button type="button" class="action market-load-more" id="marketLoadMore" hidden>Показать ещё</button>';
