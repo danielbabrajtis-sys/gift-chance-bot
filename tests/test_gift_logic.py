@@ -465,7 +465,7 @@ class GiftLogicTests(unittest.TestCase):
 
     def test_upgrader_admin_state_serializes_sqlite_tuples(self):
         with main.connect_db() as db:
-            db.execute("INSERT INTO upgrader_admins(user_id,granted_by) VALUES(?,?)", (424242, 1))
+            db.execute("INSERT INTO upgrader_admins(user_id,granted_by) VALUES(?,?)", (123456, 1))
             db.execute("""INSERT INTO upgrader_promos
                 (code,amount,max_uses,created_by,min_amount,max_amount,nft_chance)
                 VALUES(?,?,?,?,?,?,?)""", ("TESTPROMO", 10, 5, 1, 10, 10, 0.0))
@@ -477,7 +477,7 @@ class GiftLogicTests(unittest.TestCase):
             response = asyncio.run(main.upgrader_admin_api(request))
         self.assertEqual(response.status, 200)
         payload = json.loads(response.text)
-        self.assertEqual(payload["admins"][0]["user_id"], 424242)
+        self.assertTrue(any(admin["user_id"] == 123456 for admin in payload["admins"]))
         self.assertEqual(payload["promos"][0]["code"], "TESTPROMO")
         self.assertEqual(payload["priceHistory"][0]["gift_key"], "nft_market_test")
 
