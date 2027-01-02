@@ -482,6 +482,18 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(payload["priceHistory"][0]["gift_key"], "nft_market_test")
 
 
+    def test_upgrader_catalog_response_uses_gzip_without_changing_json(self):
+        payload = {"gifts": [{"key": str(index), "name": "Telegram NFT"} for index in range(500)]}
+        compressed_request = SimpleNamespace(headers={"Accept-Encoding": "gzip, deflate"})
+        compressed = main.upgrader_catalog_response(payload, compressed_request)
+        self.assertEqual(compressed.headers.get("Content-Encoding"), "gzip")
+        self.assertEqual(json.loads(main.gzip.decompress(compressed.body)), payload)
+        plain_request = SimpleNamespace(headers={})
+        plain = main.upgrader_catalog_response(payload, plain_request)
+        self.assertIsNone(plain.headers.get("Content-Encoding"))
+        self.assertEqual(json.loads(plain.body), payload)
+
+
 class FakeMessage:
     def __init__(self, user, text="/gift"):
         self.from_user = user
