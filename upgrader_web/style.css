@@ -788,3 +788,32 @@ header{
 }
 .stake-add:active{transform:translate(-50%,-50%) scale(.94)!important}
 @media(min-width:900px){.stake-add{width:52px!important;height:52px!important}}
+
+
+/* Header account menu */
+.header-actions{display:flex;align-items:center;gap:9px}
+.header-user{position:relative;flex:0 0 auto}
+.avatar-trigger{width:42px;height:42px;padding:0;display:grid;place-items:center;overflow:hidden;border-radius:50%;border:2px solid #d34a5c;background:linear-gradient(145deg,#722033,#211016);color:#ffe0a0;font-size:17px;font-weight:900;box-shadow:0 0 12px #d4385333}
+.avatar-trigger img{width:100%;height:100%;object-fit:cover}
+.avatar-trigger [hidden],.avatar-menu[hidden],#userAvatar[hidden]{display:none!important}
+.avatar-menu{position:absolute;right:0;top:50px;z-index:20;width:166px;padding:6px;border:1px solid #70404b;border-radius:13px;background:#1a1015;box-shadow:0 12px 30px #000b;display:flex;flex-direction:column;gap:4px}
+.avatar-menu button{width:100%;padding:11px 10px;text-align:left;border:0;border-radius:8px;background:#27151c;color:#fff0eb;font-size:12px;font-weight:800}
+.avatar-menu button:active{background:#612032}
+
+/* Profile hierarchy: identity and balance, stats, then account actions. */
+.profile-hero{text-align:left;padding:16px}
+.profile-identity{display:flex;align-items:center;gap:11px;padding-bottom:14px;border-bottom:1px solid #ffffff16}
+.profile-avatar{width:48px;height:48px;flex:0 0 48px;overflow:hidden;border-radius:50%;border:2px solid #d34a5c;background:#30151d;display:grid;place-items:center;color:#ffe0a0;font-size:20px;font-weight:900}
+.profile-avatar img{width:100%;height:100%;object-fit:cover}
+.profile-identity>div:last-child{display:flex;flex-direction:column;gap:4px;min-width:0}
+.profile-identity b{font-size:14px;color:#fff}
+.profile-identity small{font-size:10px;color:#a99499}
+.profile-balance{text-align:center;padding:15px 0 1px}
+.profile-balance small{font-size:9px;font-weight:900;letter-spacing:1.2px;color:#bda8ad}
+.profile-balance .gold{font-size:29px;margin:6px 0 0}
+.profile-stats{margin:12px 0 16px}
+.profile-stats+.panel{margin-top:0}
+.source-pick{padding:10px 5px!important;min-height:150px;justify-content:center}
+.source-pick .gift-placeholder{height:68px;width:100%;display:grid;place-items:center;font-size:42px;color:#fff0e8}
+.source-pick:active .gift-placeholder,.target-pick:active .gift-placeholder{transform:scale(.94)}
+@media(max-width:370px){.header-actions{gap:6px}.avatar-trigger{width:38px;height:38px}.balance{padding:8px 9px;font-size:11px}}
