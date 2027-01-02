@@ -14,7 +14,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, ChatMemberUpdated, ChatJoinRequest, FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+from aiogram.types import Message, ChatMemberUpdated, ChatJoinRequest, FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, LabeledPrice, PreCheckoutQuery
 from types import SimpleNamespace
 from aiogram.enums import ChatMemberStatus, ParseMode
 from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest
@@ -22,7 +22,7 @@ from aiogram.types import WebAppInfo
 import aiohttp
 from aiohttp import web
 from ai_assistant import init_ii_abum_db, handle_ii_abum_message
-import hmac, hashlib, json, time, urllib.parse, re
+import hmac, hashlib, json, time, urllib.parse, re, uuid
 from PIL import Image, ImageDraw, ImageFont
 
 logging.basicConfig(level=logging.INFO)
@@ -476,6 +476,15 @@ def init_db():
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_admins (user_id INTEGER PRIMARY KEY, granted_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_profiles (user_id INTEGER PRIMARY KEY, nickname TEXT NOT NULL, updated_by INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_promos (code TEXT PRIMARY KEY, amount INTEGER NOT NULL, max_uses INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        promo_columns = {row[1] for row in db.execute("PRAGMA table_info(upgrader_promos)").fetchall()}
+        if "min_amount" not in promo_columns:
+            db.execute("ALTER TABLE upgrader_promos ADD COLUMN min_amount INTEGER NOT NULL DEFAULT 0")
+        if "max_amount" not in promo_columns:
+            db.execute("ALTER TABLE upgrader_promos ADD COLUMN max_amount INTEGER NOT NULL DEFAULT 0")
+        if "nft_chance" not in promo_columns:
+            db.execute("ALTER TABLE upgrader_promos ADD COLUMN nft_chance REAL NOT NULL DEFAULT 0")
+        db.execute("UPDATE upgrader_promos SET min_amount=amount WHERE min_amount<=0")
+        db.execute("UPDATE upgrader_promos SET max_amount=amount WHERE max_amount<=0")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_promo_uses (code TEXT NOT NULL, user_id INTEGER NOT NULL, used_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(code,user_id))""")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_price_overrides (gift_key TEXT PRIMARY KEY, price_stars INTEGER NOT NULL, updated_by INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_price_history (gift_key TEXT NOT NULL, day_key TEXT NOT NULL, price_stars INTEGER NOT NULL, currency TEXT NOT NULL, market_price REAL, captured_at TEXT NOT NULL, PRIMARY KEY(gift_key,day_key))""")
@@ -487,6 +496,8 @@ def init_db():
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, source_key TEXT NOT NULL, target_key TEXT NOT NULL, chance REAL NOT NULL, won INTEGER NOT NULL, created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_free_cases (user_id INTEGER PRIMARY KEY, opened_at REAL NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS upgrader_moderator_cases (user_id INTEGER PRIMARY KEY, opened_at REAL NOT NULL)")
+        db.execute("""CREATE TABLE IF NOT EXISTS upgrader_star_payments (payload TEXT PRIMARY KEY, user_id INTEGER NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', telegram_charge_id TEXT UNIQUE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, paid_at TEXT)""")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('enabled','1')")
         db.execute("INSERT OR IGNORE INTO upgrader_settings(key,value) VALUES('losses_only','0')")
