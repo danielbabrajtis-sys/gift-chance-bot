@@ -5980,7 +5980,10 @@ async def upgrader_admin_api(request):
             history=db.execute("SELECT gift_key,day_key,price_stars,currency,market_price,captured_at FROM upgrader_price_history ORDER BY captured_at DESC LIMIT 30").fetchall()
             withdrawals=db.execute("SELECT id,user_id,amount,fee,status,gift_key,gift_name,gift_value,created_at FROM upgrader_withdrawals WHERE status IN ('pending','processing') ORDER BY id ASC LIMIT 100").fetchall()
         candidates=[{"key":k,"name":v[1],"valueStars":int(v[2])} for k,v in UPGRADER_GIFTS.items() if k.startswith("nft_market_") and int(v[2] or 0)>0]
-        return web.json_response({"admin":True,"isOwner":is_owner(actor),"admins":[dict(x) for x in admins],"promos":[dict(x) for x in promos],"priceHistory":[dict(x) for x in history],
+        return web.json_response({"admin":True,"isOwner":is_owner(actor),
+            "admins":[dict(zip(("user_id","granted_by","created_at"),row)) for row in admins],
+            "promos":[dict(zip(("code","min_amount","max_amount","nft_chance","max_uses","uses","active","created_at"),row)) for row in promos],
+            "priceHistory":[dict(zip(("gift_key","day_key","price_stars","currency","market_price","captured_at"),row)) for row in history],
             "withdrawals":[{"id":w[0],"userId":w[1],"amount":w[2],"fee":w[3],"status":w[4],"giftKey":w[5],"giftName":w[6],"giftValue":w[7],"createdAt":w[8]} for w in withdrawals],
             "nftCandidates":candidates})
     try:
@@ -6678,7 +6681,20 @@ async def upgrader_api(request):
         history.sort(key=lambda x: x.get("date") or "", reverse=True)
         history = history[:20]
         claim_list = [{"id":i,"key":k,"quantity":q,"status":s,"date":d} for i,k,q,s,d in claims]
-        gifts = [{"key":k,"emoji":v[0],"name":v[1],"value":v[2],"baseChance":v[3],"isNft":k.startswith("nft_") or k == "nft"} for k,v in UPGRADER_GIFTS.items()]
+        # Keep only metadata needed by this user's inventory and recent history.
+        # The full live NFT catalogue is served separately by /api/upgrader/catalog.
+        needed_gift_keys = {str(row[0]) for row in inv}
+        for source_key, target_key, *_rest in attempts:
+            needed_gift_keys.add(str(source_key))
+            needed_gift_keys.add(str(target_key))
+        for _claim_id, gift_key, *_rest in claims:
+            needed_gift_keys.add(str(gift_key))
+        gifts = [
+            {"key": key, "emoji": UPGRADER_GIFTS[key][0], "name": UPGRADER_GIFTS[key][1],
+             "value": UPGRADER_GIFTS[key][2], "baseChance": UPGRADER_GIFTS[key][3],
+             "isNft": key.startswith("nft_") or key == "nft"}
+            for key in needed_gift_keys if key in UPGRADER_GIFTS
+        ]
         with connect_db() as db:
             custom = db.execute("SELECT nickname FROM upgrader_profiles WHERE user_id=?", (uid,)).fetchone()
         display_name = custom[0] if custom else user.get("first_name","Игрок")
