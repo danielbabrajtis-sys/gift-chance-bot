@@ -471,6 +471,13 @@ def init_db():
             db.execute("ALTER TABLE contest_participants ADD COLUMN proof_status TEXT NOT NULL DEFAULT 'pending'")
 
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_inventory (user_id INTEGER NOT NULL, gift_key TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(user_id, gift_key))")
+        db.execute("""CREATE TABLE IF NOT EXISTS upgrader_withdrawals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL,
+            fee INTEGER NOT NULL DEFAULT 25, status TEXT NOT NULL DEFAULT 'pending', gift_key TEXT,
+            gift_name TEXT, gift_value INTEGER, created_at TEXT NOT NULL, reviewed_by INTEGER,
+            reviewed_at TEXT, review_note TEXT
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS upgrader_withdrawals_user ON upgrader_withdrawals(user_id,id DESC)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_wallets (user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
         db.execute("CREATE TABLE IF NOT EXISTS upgrader_wallet_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL, reason TEXT NOT NULL, balance_after INTEGER NOT NULL, created_at TEXT NOT NULL)")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_admins (user_id INTEGER PRIMARY KEY, granted_by INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
@@ -5653,22 +5660,30 @@ async def upgrader_catalog_api(request):
             rates = row.get("rates") if isinstance(row.get("rates"), dict) else {}
             star_rub, gram_rub = rates.get("star_rub"), rates.get("gram_rub")
             def market_star_value(offers, floor):
-                values = []
                 candidates = list(offers) if isinstance(offers, list) else []
                 if isinstance(floor, dict):
                     candidates.append(floor)
-                for offer in candidates:
+                def to_stars(offer):
                     if not isinstance(offer, dict):
-                        continue
+                        return None
                     rub = offer.get("rub")
                     currency = str(offer.get("currency", "")).upper()
                     price = offer.get("price")
                     if isinstance(rub, (int, float)) and rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
-                        values.append(float(rub) / float(star_rub))
-                    elif currency == "STARS" and isinstance(price, (int, float)) and price > 0:
-                        values.append(float(price))
-                    elif currency in ("GRAM", "TON") and isinstance(price, (int, float)) and price > 0 and isinstance(gram_rub, (int, float)) and gram_rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
-                        values.append(float(price) * float(gram_rub) / float(star_rub))
+                        return float(rub) / float(star_rub)
+                    if currency == "STARS" and isinstance(price, (int, float)) and price > 0:
+                        return float(price)
+                    if currency in ("GRAM", "TON") and isinstance(price, (int, float)) and price > 0 and isinstance(gram_rub, (int, float)) and gram_rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
+                        return float(price) * float(gram_rub) / float(star_rub)
+                    return None
+                telegram_candidates = [
+                    offer for offer in candidates
+                    if any(token in str(offer.get(field) or "").lower()
+                           for field in ("market", "source", "marketplace", "venue")
+                           for token in ("telegram", "t.me"))
+                ]
+                preferred = telegram_candidates or candidates
+                values = [value for value in (to_stars(offer) for offer in preferred) if value and value > 0]
                 return max(1, int(round(min(values)))) if values else 0
             slug, gift_name = str(row.get("slug") or ""), str(row.get("name") or row.get("slug") or "Telegram collectible")
             fragment_image_name = re.sub(r"[^A-Za-z0-9]", "", gift_name) or slug.replace("-", "")
@@ -5927,9 +5942,53 @@ async def upgrader_admin_api(request):
             admins=db.execute("SELECT user_id,granted_by,created_at FROM upgrader_admins ORDER BY created_at").fetchall()
             promos=db.execute("SELECT code,min_amount,max_amount,nft_chance,max_uses,uses,active,created_at FROM upgrader_promos ORDER BY created_at DESC LIMIT 50").fetchall()
             history=db.execute("SELECT gift_key,day_key,price_stars,currency,market_price,captured_at FROM upgrader_price_history ORDER BY captured_at DESC LIMIT 30").fetchall()
-        return web.json_response({"admin":True,"isOwner":is_owner(actor),"admins":[dict(x) for x in admins],"promos":[dict(x) for x in promos],"priceHistory":[dict(x) for x in history]})
+            withdrawals=db.execute("SELECT id,user_id,amount,fee,status,gift_key,gift_name,gift_value,created_at FROM upgrader_withdrawals WHERE status IN ('pending','processing') ORDER BY id ASC LIMIT 100").fetchall()
+        candidates=[{"key":k,"name":v[1],"valueStars":int(v[2])} for k,v in UPGRADER_GIFTS.items() if is_upgrader_nft(k) and int(v[2] or 0)>0]
+        return web.json_response({"admin":True,"isOwner":is_owner(actor),"admins":[dict(x) for x in admins],"promos":[dict(x) for x in promos],"priceHistory":[dict(x) for x in history],
+            "withdrawals":[{"id":w[0],"userId":w[1],"amount":w[2],"fee":w[3],"status":w[4],"giftKey":w[5],"giftName":w[6],"giftValue":w[7],"createdAt":w[8]} for w in withdrawals],
+            "nftCandidates":candidates})
     try:
         body=await request.json(); action=str(body.get("action") or "")
+        if action=="withdraw_complete":
+            withdrawal_id=int(body.get("id") or 0)
+            key=str(body.get("giftKey") or "")
+            if key not in UPGRADER_GIFTS or not is_upgrader_nft(key):
+                raise ValueError
+            gift_name=UPGRADER_GIFTS[key][1]
+            gift_value=int(UPGRADER_GIFTS[key][2])
+            with connect_db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row=db.execute("SELECT amount,status FROM upgrader_withdrawals WHERE id=?",(withdrawal_id,)).fetchone()
+                if not row or row[1] not in ("pending","processing") or gift_value>int(row[0]):
+                    db.rollback()
+                    return web.json_response({"error":"NFT не подходит по стоимости или заявка уже обработана."},status=400)
+                db.execute("UPDATE upgrader_withdrawals SET status='completed',gift_key=?,gift_name=?,gift_value=?,reviewed_by=?,reviewed_at=? WHERE id=?",
+                           (key,gift_name,gift_value,actor,utc_timestamp_string(),withdrawal_id))
+                db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)",
+                           (actor,action,f"withdrawal:{withdrawal_id}:{key}:{gift_value}"))
+                db.commit()
+            return web.json_response({"ok":True})
+        if action=="withdraw_reject":
+            withdrawal_id=int(body.get("id") or 0)
+            with connect_db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row=db.execute("SELECT user_id,amount,fee,status FROM upgrader_withdrawals WHERE id=?",(withdrawal_id,)).fetchone()
+                if not row or row[3] not in ("pending","processing"):
+                    db.rollback()
+                    return web.json_response({"error":"Заявка уже обработана."},status=400)
+                target=int(row[0]); refund=int(row[1])+int(row[2])
+                wallet=db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?",(target,)).fetchone()
+                balance=(int(wallet[0]) if wallet else 0)+refund
+                db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=excluded.balance,updated_at=excluded.updated_at",
+                           (target,balance,utc_timestamp_string()))
+                db.execute("UPDATE upgrader_withdrawals SET status='rejected',reviewed_by=?,reviewed_at=?,review_note='Отклонено администратором' WHERE id=?",
+                           (actor,utc_timestamp_string(),withdrawal_id))
+                db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",
+                           (target,refund,"withdrawal_admin_refund",balance,utc_timestamp_string()))
+                db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)",
+                           (actor,action,target,f"withdrawal:{withdrawal_id}"))
+                db.commit()
+            return web.json_response({"ok":True,"refunded":refund})
         if action=="grant_stars":
             target, _target_username = resolve_upgrader_admin_target(body.get("userId"))
             amount=int(body.get("amount") or 0)
@@ -6489,11 +6548,62 @@ async def upgrader_api(request):
     if not user:
         return web.json_response({"error":"Открой мини-приложение через Telegram-бота."}, status=401)
     uid = int(user["id"])
+    if request.path.endswith("/withdraw/create"):
+        try:
+            body = await request.json()
+            amount = int(body.get("amount") or 0)
+        except (ValueError, TypeError):
+            return web.json_response({"error":"Укажи корректную сумму вывода."}, status=400)
+        fee = 25
+        if amount < 1 or amount > 10000000:
+            return web.json_response({"error":"Сумма вывода должна быть больше нуля."}, status=400)
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
+            balance = int(row[0]) if row else 0
+            total = amount + fee
+            if balance < total:
+                db.rollback()
+                return web.json_response({"error":f"Недостаточно звёзд. Нужно {format_stars(total)} ⭐: сумма вывода + комиссия 25 ⭐. Баланс: {format_stars(balance)} ⭐."}, status=400)
+            new_balance = balance - total
+            now = utc_timestamp_string()
+            db.execute("UPDATE upgrader_wallets SET balance=?,updated_at=? WHERE user_id=?", (new_balance,now,uid))
+            db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",
+                       (uid,-total,"withdrawal_hold",new_balance,now))
+            cur = db.execute("INSERT INTO upgrader_withdrawals(user_id,amount,fee,status,created_at) VALUES(?,?,?,'pending',?)",
+                             (uid,amount,fee,now))
+            withdrawal_id = cur.lastrowid
+            db.commit()
+        return web.json_response({"ok":True,"id":withdrawal_id,"amount":amount,"fee":fee,"starBalance":new_balance})
+    if request.path.endswith("/withdraw/cancel"):
+        try:
+            body = await request.json()
+            withdrawal_id = int(body.get("id") or 0)
+        except (ValueError, TypeError):
+            return web.json_response({"error":"Некорректная заявка."}, status=400)
+        with connect_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT amount,fee,status FROM upgrader_withdrawals WHERE id=? AND user_id=?", (withdrawal_id,uid)).fetchone()
+            if not row or row[2] != "pending":
+                db.rollback()
+                return web.json_response({"error":"Эту заявку уже нельзя отменить."}, status=400)
+            refund = int(row[0]) + int(row[1])
+            wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
+            new_balance = (int(wallet[0]) if wallet else 0) + refund
+            db.execute("INSERT INTO upgrader_wallets(user_id,balance,updated_at) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET balance=excluded.balance,updated_at=excluded.updated_at",
+                       (uid,new_balance,utc_timestamp_string()))
+            db.execute("UPDATE upgrader_withdrawals SET status='cancelled',reviewed_at=?,review_note='Отменено пользователем' WHERE id=?",
+                       (utc_timestamp_string(),withdrawal_id))
+            db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",
+                       (uid,refund,"withdrawal_refund",new_balance,utc_timestamp_string()))
+            db.commit()
+        return web.json_response({"ok":True,"refunded":refund,"starBalance":new_balance})
     if request.path.endswith("/state"):
         with connect_db() as db:
             inv = db.execute("SELECT gift_key,quantity FROM upgrader_inventory WHERE user_id=? AND quantity>0", (uid,)).fetchall()
             attempts = db.execute("SELECT source_key,target_key,chance,won,created_at FROM upgrader_attempts WHERE user_id=? ORDER BY id DESC LIMIT 20", (uid,)).fetchall()
             claims = db.execute("SELECT id,gift_key,quantity,status,created_at FROM upgrader_claims WHERE user_id=? ORDER BY id DESC LIMIT 10", (uid,)).fetchall()
+            withdrawals = db.execute("SELECT id,amount,fee,status,gift_name,gift_value,created_at FROM upgrader_withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 10", (uid,)).fetchall()
             free_case_row = db.execute("SELECT opened_at FROM upgrader_free_cases WHERE user_id=?", (uid,)).fetchone()
             moderator_case_row = db.execute("SELECT opened_at FROM upgrader_moderator_cases WHERE user_id=?", (uid,)).fetchone()
             wallet = db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?", (uid,)).fetchone()
@@ -6541,7 +6651,7 @@ async def upgrader_api(request):
             uid, user.get("username", ""), DB_NAME, balance,
         )
         return web.json_response(
-            {"user":{"id":uid,"name":display_name,"username":user.get("username","")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"freeCaseAvailableAt":(float(free_case_row[0])+86400 if free_case_row else 0),"isModerator":is_moderator(uid),"moderatorCaseAvailableAt":(float(moderator_case_row[0])+86400 if moderator_case_row else 0),"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]},
+            {"user":{"id":uid,"name":display_name,"username":user.get("username","")},"inventory":inventory,"history":history,"claims":claim_list,"gifts":gifts,"stats":stats,"enabled":upgrader_setting("enabled","1")=="1","lossesOnly":upgrader_setting("losses_only","0")=="1","starBalance":balance,"freeCaseAvailableAt":(float(free_case_row[0])+86400 if free_case_row else 0),"isModerator":is_moderator(uid),"isUpgraderAdmin":is_upgrader_admin(uid),"withdrawals":[{"id":w[0],"amount":w[1],"fee":w[2],"status":w[3],"giftName":w[4],"giftValue":w[5],"createdAt":w[6]} for w in withdrawals],"moderatorCaseAvailableAt":(float(moderator_case_row[0])+86400 if moderator_case_row else 0),"market":[{"key":k,"emoji":v[0],"name":v[1],"value":v[2]} for k,v in UPGRADER_GIFTS.items() if k != "nft" and not k.startswith("nft_")]},
             headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0"},
         )
     if request.path.endswith("/mod-case/open"):
@@ -7407,6 +7517,8 @@ async def start_upgrader_web_server():
     app.router.add_post("/api/upgrader/case/open", upgrader_api)
     app.router.add_post("/api/upgrader/mod-case/open", upgrader_api)
     app.router.add_post("/api/upgrader/market/buy", upgrader_api)
+    app.router.add_post("/api/upgrader/withdraw/create", upgrader_api)
+    app.router.add_post("/api/upgrader/withdraw/cancel", upgrader_api)
     app.router.add_post("/api/upgrader/inventory/sell", upgrader_api)
     app.router.add_post("/api/upgrader/claim", upgrader_api)
     async def upgrader_static_asset(request):
