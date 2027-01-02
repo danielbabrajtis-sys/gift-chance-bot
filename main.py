@@ -5633,6 +5633,10 @@ async def upgrader_catalog_api(request):
         logger.warning("Не удалось получить официальные Telegram gifts: %s", exc)
         if cached:
             regular = [item for item in cached.get("gifts", []) if item.get("type") == "regular"]
+            for item in regular:
+                key = str(item.get("key") or "")
+                if key.startswith("tg_"):
+                    UPGRADER_GIFTS[key] = (item.get("emoji") or "🎁", item.get("name") or "Подарок Telegram", int(item.get("valueStars") or 0), 0.0)
 
     collectibles, nft_updated = [], None
     try:
