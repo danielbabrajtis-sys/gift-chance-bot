@@ -750,3 +750,9 @@ header{
 .topup-panel .action{margin-top:10px;font-size:11px}
 .topup-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
 .topup-option{padding:10px 2px;font-size:10px}
+
+/* Final two-column stake cards: the plus button now belongs to the stake card. */
+.duel{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:8px!important;align-items:stretch}
+.source-pick{padding:38px 5px 12px!important;min-width:0}
+.stake-add{top:7px;right:7px}
+@media(max-width:370px){.duel{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:6px!important}}
