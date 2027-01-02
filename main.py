@@ -5747,7 +5747,7 @@ async def upgrader_catalog_api(request):
                         "image":row.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp","imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp","valueStars":value,"type":"nft",
                         "canBuy":False,"marketPrice":value,"currency":"STARS" if value else None,
                         "market":"telegram" if value else None,"updatedAt":(telegram_offer or {}).get("updated_at") or row.get("updated_at"),
-                        "url":row.get("url)})
+                        "url":row.get("url")})
     except Exception as exc:
         logger.warning("Не удалось получить рыночные Telegram NFT: %s", exc)
         if cached:
