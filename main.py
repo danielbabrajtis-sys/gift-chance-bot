@@ -487,6 +487,7 @@ def init_db():
         db.execute("UPDATE upgrader_promos SET max_amount=amount WHERE max_amount<=0")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_promo_uses (code TEXT NOT NULL, user_id INTEGER NOT NULL, used_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(code,user_id))""")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_price_overrides (gift_key TEXT PRIMARY KEY, price_stars INTEGER NOT NULL, updated_by INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        db.execute("DELETE FROM upgrader_price_overrides WHERE gift_key LIKE 'tg_%'")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_price_history (gift_key TEXT NOT NULL, day_key TEXT NOT NULL, price_stars INTEGER NOT NULL, currency TEXT NOT NULL, market_price REAL, captured_at TEXT NOT NULL, PRIMARY KEY(gift_key,day_key))""")
         db.execute("""CREATE TABLE IF NOT EXISTS upgrader_admin_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER NOT NULL, action TEXT NOT NULL, target_id INTEGER, details TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         for _admin_id in {OWNER_ID, ADMIN_ID}:
@@ -3394,6 +3395,7 @@ async def admin_command(message: Message):
                 "➖ Снять билеты: <code>/remove_ticket ID/@username 1</code>\n\n"
                 "📨 Жалобы: /cases · открыть обращение: /case_view ID\n"
                 "Ответить на жалобу: /case_resolve ID текст\nОтклонить: /case_reject ID причина\n"
+                "🛡️ Доступ к кейсу модерации в апгрейдере выдаётся автоматически вместе с ролью модератора.\n"
                 "Другие административные функции вам недоступны.",
                 parse_mode=ParseMode.HTML,
             )
@@ -3425,6 +3427,7 @@ async def admin_command(message: Message):
         "/remove_ticket ID/@username 1 — убрать билеты (по умолчанию 1)\n"
         "/addmod ID/@username — назначить модератора (только админы)\n"
         "/removemod ID/@username — снять модератора (только админы)\n"
+        "🛡️ Роль модератора автоматически открывает кейс модерации в апгрейдере.\n"
         "/testticket — выдать себе тестовый билет (только админы)\n"
         "🎉 <b>События</b>\n"
         "/event_x2 48 — включить X2 билетов за приглашения на 48 часов (владелец)\n"
@@ -4608,7 +4611,7 @@ async def addmod_command(message: Message):
                    (target_id, message.from_user.id))
     log_action("Назначен модератор", actor_id=message.from_user.id, target_id=target_id)
     label = f"@{escape(username)}" if username else str(target_id)
-    await message.answer(f"✅ {label} назначен модератором. Он может выдавать и снимать билеты, но не управлять настройками бота.")
+    await message.answer(f"✅ {label} назначен модератором. Ему также автоматически открыт кейс модерации в апгрейдере. Он может выдавать и снимать билеты, но не управлять настройками бота.")
 
 
 @router.message(Command("removemod"))
@@ -4630,7 +4633,7 @@ async def removemod_command(message: Message):
     if cursor.rowcount:
         log_action("Снят модератор", actor_id=message.from_user.id, target_id=target_id)
         label = f"@{escape(username)}" if username else str(target_id)
-        await message.answer(f"✅ У {label} сняты права модератора.")
+        await message.answer(f"✅ У {label} сняты права модератора. Доступ к кейсу модерации в апгрейдере также закрыт.")
     else:
         await message.answer("У этого пользователя нет прав модератора.")
 
@@ -5581,6 +5584,11 @@ async def upgrader_catalog_api(request):
     now = time.time()
     cached = _UPGRADER_MARKET_CACHE.get("data")
     if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < 300:
+        for key in [key for key in UPGRADER_GIFTS if key.startswith("tg_")]:
+            UPGRADER_GIFTS.pop(key, None)
+        for item in cached.get("gifts", []):
+            if item.get("type") == "regular" and str(item.get("key") or "").startswith("tg_"):
+                UPGRADER_GIFTS[item["key"]] = (item.get("emoji") or "🎁", item.get("name") or "Подарок Telegram", int(item.get("valueStars") or 0), 0.0)
         return web.json_response(cached, headers={"Cache-Control": "public, max-age=60"})
     regular, collectibles = [], []
     telegram_updated = datetime.now(timezone.utc).isoformat()
@@ -5593,6 +5601,8 @@ async def upgrader_catalog_api(request):
                 telegram_data = await response.json(content_type=None)
         if not telegram_data.get("ok"):
             raise RuntimeError("Telegram did not return available gifts")
+        for key in [key for key in UPGRADER_GIFTS if key.startswith("tg_")]:
+            UPGRADER_GIFTS.pop(key, None)
         for row in telegram_data.get("result", {}).get("gifts", []):
             if not isinstance(row, dict):
                 continue
@@ -5610,7 +5620,7 @@ async def upgrader_catalog_api(request):
             emoji = str(sticker.get("emoji") or "🎁")
             key = "tg_" + gift_id
             gift_names = {"🧸":"Мишка","🏆":"Кубок","❤️":"Сердце","🌹":"Роза","🎂":"Торт","🍾":"Шампанское","💐":"Букет","🚀":"Ракета","💍":"Кольцо","💎":"Алмаз"}
-            name = gift_names.get(emoji, "Подарок") + " Telegram"
+            name = ("Сердечко Telegram" if emoji in ("❤️", "❤", "💗", "💖") else gift_names.get(emoji, "Подарок") + " Telegram")
             UPGRADER_GIFTS[key] = (emoji, name, stars, 0.0)
             regular.append({"key":key,"giftId":gift_id,"name":name,"emoji":emoji,
                 "image":f"/api/upgrader/gift-image/{gift_id}" if file_id else "",
@@ -5700,6 +5710,8 @@ async def upgrader_catalog_api(request):
         with connect_db() as db:
             overrides=db.execute("SELECT gift_key,price_stars FROM upgrader_price_overrides").fetchall()
             for key,price in overrides:
+                if key.startswith("tg_"):
+                    continue
                 if key in UPGRADER_GIFTS:
                     old=UPGRADER_GIFTS[key]; UPGRADER_GIFTS[key]=(old[0],old[1],int(price),old[3])
                     for item in gifts:
@@ -5988,7 +6000,7 @@ async def upgrader_admin_api(request):
             return web.json_response({"ok":True,"code":code})
         if action=="set_price":
             key=str(body.get("key") or ""); price=int(body.get("priceStars") or 0)
-            if key not in UPGRADER_GIFTS or not 1<=price<=100000000: raise ValueError
+            if key.startswith("tg_") or key not in UPGRADER_GIFTS or not 1<=price<=100000000: raise ValueError
             old_item=UPGRADER_GIFTS[key]
             UPGRADER_GIFTS[key]=(old_item[0],old_item[1],price,old_item[3])
             cached_catalog=_UPGRADER_MARKET_CACHE.get("data")
@@ -6044,7 +6056,7 @@ async def upgrader_admin_help_command(message: Message):
         "/upclaim_done ID — отметить NFT выданной\n"
         "/upclaim_reject ID — отклонить заявку и вернуть NFT\n"
         "/uppromos — список промокодов и активаций\n"
-        "/upprice ключ цена — изменить цену предмета\n"
+        "/upprice ключ цена — изменить цену NFT (цены обычных подарков берутся из Telegram)\n"
         "/upadmin — показать эту справку",
         parse_mode=ParseMode.HTML,
     )
@@ -6251,7 +6263,7 @@ async def upgrader_set_price_command(message: Message):
     key = parts[1].strip()
     try:
         price = int(parts[2])
-        if key not in UPGRADER_GIFTS or not 1 <= price <= 100000000:
+        if key.startswith("tg_") or key not in UPGRADER_GIFTS or not 1 <= price <= 100000000:
             raise ValueError
         old = UPGRADER_GIFTS[key]
         UPGRADER_GIFTS[key] = (old[0], old[1], price, old[3])
@@ -6277,10 +6289,10 @@ async def upgrader_topup_invoice_api(request):
     try:
         body = await request.json()
         amount = int(body.get("amount") or 0)
-        if not 1 <= amount <= 10000:
+        if not 10 <= amount <= 10000:
             raise ValueError
     except (ValueError, TypeError, json.JSONDecodeError):
-        return web.json_response({"error":"Сумма пополнения должна быть от 1 до 10 000 ⭐."}, status=400)
+        return web.json_response({"error":"Сумма пополнения должна быть от 10 до 10 000 ⭐."}, status=400)
     uid = int(user["id"])
     payload = f"upgrader-stars:{uid}:{uuid.uuid4().hex}"
     try:
@@ -7750,6 +7762,8 @@ async def main():
             BotCommand(command="bot_minus", description="Списать звёзды с баланса бота"),
             BotCommand(command="give_ticket", description="Выдать билеты"),
             BotCommand(command="remove_ticket", description="Убрать билеты"),
+            BotCommand(command="addmod", description="Назначить модератора"),
+            BotCommand(command="removemod", description="Снять модератора"),
             BotCommand(command="send_gift", description="Назначить приз 100–1000 ⭐"),
             BotCommand(command="gift_win", description="Назначить NFT за активность"),
             BotCommand(command="nftroulette", description="NFT в следующей прокрутке /gift"),
@@ -7800,7 +7814,7 @@ async def main():
             BotCommand(command="upclaims", description="Заявки на выдачу NFT"),
             BotCommand(command="upclaim_done", description="Отметить NFT выданной"),
             BotCommand(command="upclaim_reject", description="Отклонить и вернуть NFT"),
-            BotCommand(command="upprice", description="Изменить цену подарка апгрейдера"),
+            BotCommand(command="upprice", description="Изменить цену NFT апгрейдера"),
         ]
         for owner_id in UPGRADER_OWNER_IDS:
             try:
