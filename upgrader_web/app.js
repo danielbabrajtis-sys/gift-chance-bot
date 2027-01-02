@@ -418,8 +418,8 @@ async function init(){
   await refresh();
   if(boot){boot.classList.add("boot-ready");setTimeout(()=>boot.remove(),220)}
   loadCatalog().then(()=>{if(state)render()}).catch(error=>{console.warn("Catalog load:",error);toast("Каталог подарков пока не загрузился. Попробуй обновить страницу.")});
-  // Refresh market data every five minutes while the Mini App remains open.
-  setInterval(async()=>{try{await loadCatalog();if(page==="market")render()}catch(error){console.warn("Market refresh:",error)}},300000);
+  // Refresh market data every fifteen minutes, matching the Telegram marketplace update cadence.
+  setInterval(async()=>{try{await loadCatalog();if(page==="market")render()}catch(error){console.warn("Market refresh:",error)}},900000);
  }catch(e){
   if(boot)boot.remove();
   $("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';
