@@ -5909,7 +5909,7 @@ async def upgrader_admin_api(request):
     if request.method=="GET":
         with connect_db() as db:
             admins=db.execute("SELECT user_id,granted_by,created_at FROM upgrader_admins ORDER BY created_at").fetchall()
-            promos=db.execute("SELECT code,amount,max_uses,uses,active,created_at FROM upgrader_promos ORDER BY created_at DESC LIMIT 50").fetchall()
+            promos=db.execute("SELECT code,min_amount,max_amount,nft_chance,max_uses,uses,active,created_at FROM upgrader_promos ORDER BY created_at DESC LIMIT 50").fetchall()
             history=db.execute("SELECT gift_key,day_key,price_stars,currency,market_price,captured_at FROM upgrader_price_history ORDER BY captured_at DESC LIMIT 30").fetchall()
         return web.json_response({"admin":True,"isOwner":is_owner(actor),"admins":[dict(x) for x in admins],"promos":[dict(x) for x in promos],"priceHistory":[dict(x) for x in history]})
     try:
@@ -6039,7 +6039,8 @@ async def upgrader_admin_help_command(message: Message):
         "/upstars ID|@username сумма — выдать игровые звёзды\n"
         "/upgift ID|@username ключ [количество] — выдать подарок\n"
         "/upgifts — список ключей подарков\n"
-        "/uppromo КОД сумма лимит — создать промокод\n"        "/upclaims — список заявок на выдачу NFT\n"
+        "/uppromo КОД минимум максимум лимит [шанс_NFT%] — создать промокод\\n"
+        "/upclaims — список заявок на выдачу NFT\\n"
         "/upclaim_done ID — отметить NFT выданной\n"
         "/upclaim_reject ID — отклонить заявку и вернуть NFT\n"
         "/uppromos — список промокодов и активаций\n"
