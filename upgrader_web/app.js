@@ -210,6 +210,7 @@ function marketPage(){
  const nftCards=nfts.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>Флор: '+(x.marketPrice?money(x.marketPrice)+" "+esc(x.marketCurrency||""):"нет лотов")+'</small><em>≈ '+money(x.valueStars)+' ⭐'+(x.marketName?" · "+esc(x.marketName):"")+'</em></div>').join("");
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
  $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Официальные цены Telegram Stars · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
+ $$("#marketRegular .gift").forEach(btn=>btn.onclick=()=>openMarketBuy(btn.dataset.key));
  $("#marketSearch").oninput=()=>{const q=$("#marketSearch").value.toLowerCase();$$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(q));$$('#marketNfts .market-card').forEach(c=>c.hidden=!c.dataset.marketName.toLowerCase().includes(q))};
 
 }
@@ -223,7 +224,7 @@ function openMarketBuy(key){
 }function casePage(){
  const availableAt=Number(state?.freeCaseAvailableAt||0),now=Math.floor(Date.now()/1000),remaining=Math.max(0,availableAt-now);
  const ready=remaining<=0&&!caseOpening;
- const clock=remaining>0?Math.floor(remaining/3600)+"ч "+Math.floor((remaining%3600)/60)+"м":"ГОТОВ К ОТКРЫТИЮ";
+ const totalMinutes=Math.ceil(remaining/60),clock=remaining>0?Math.floor(totalMinutes/60)+"ч "+(totalMinutes%60)+"м":"ГОТОВ К ОТКРЫТИЮ";
  $("#view").innerHTML=heading("БЕСПЛАТНЫЙ КЕЙС · 24 ЧАСА")
  +'<section class="panel free-case-panel"><div class="free-case-glow"></div><div class="free-case-icon" aria-hidden="true"><svg viewBox="0 0 160 140" role="img"><defs><linearGradient id="crateBody" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f04b5c"/><stop offset="1" stop-color="#64111f"/></linearGradient><linearGradient id="crateGold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffe9a7"/><stop offset="1" stop-color="#b7792d"/></linearGradient></defs><path d="M22 48 34 23h92l12 25-12 17H34z" fill="#351018" stroke="url(#crateGold)" stroke-width="5"/><path d="M27 50h106l-8 17H35z" fill="#8f1c30" stroke="#f7c66c" stroke-width="3"/><rect x="25" y="61" width="110" height="62" rx="12" fill="url(#crateBody)" stroke="url(#crateGold)" stroke-width="5"/><path d="M39 66v50m82-50v50M25 83h110" stroke="#f4c66e" stroke-width="5" opacity=".85"/><rect x="67" y="70" width="26" height="37" rx="7" fill="#210b11" stroke="#ffe2a0" stroke-width="4"/><path d="m80 77 9 10-9 10-9-10z" fill="#f7c86d"/><circle cx="80" cy="87" r="4" fill="#fff1c7"/></svg></div><div class="free-case-kicker">DAILY DROP</div><h2>БЕСПЛАТНЫЙ КЕЙС</h2><p>Один бесплатный кейс каждые 24 часа. Внутри звёзды, подарки Telegram и редкий NFT.</p><div class="case-reward-tags"><span>⭐ 1–20 звёзд</span><span>🎁 Telegram Gifts</span><span>💎 NFT</span></div><div class="case-cooldown" id="caseCooldown">'+clock+'</div><button type="button" class="action case-open" id="openFreeCase" '+(ready?"":"disabled")+'>'+(caseOpening?"ПРОКРУТКА…":ready?"ОТКРЫТЬ КЕЙС":"СЛЕДУЮЩИЙ КЕЙС ПОЗЖЕ")+'</button><small class="case-note">Шанс звёзд выше, подарков ниже, NFT — очень редкий.</small></section>';
  const button=$("#openFreeCase");if(button)button.onclick=openFreeCase;
@@ -261,7 +262,7 @@ async function startTopup(amount){
 function moderatorCasePage(){
  if(!state?.isModerator){page="case";render();return}
  const availableAt=Number(state?.moderatorCaseAvailableAt||0),now=Math.floor(Date.now()/1000),remaining=Math.max(0,availableAt-now);
- const clock=remaining>0?Math.floor(remaining/3600)+"ч "+Math.floor((remaining%3600)/60)+"м":"ГОТОВ К ОТКРЫТИЮ";
+ const totalMinutes=Math.ceil(remaining/60),clock=remaining>0?Math.floor(totalMinutes/60)+"ч "+(totalMinutes%60)+"м":"ГОТОВ К ОТКРЫТИЮ";
  const ready=remaining<=0&&!caseOpening;
  $("#view").innerHTML=heading("КЕЙС МОДЕРАЦИИ · 24 ЧАСА")
  +'<section class="panel free-case-panel moderator-case-panel"><div class="free-case-glow"></div><div class="free-case-icon" aria-hidden="true"><svg viewBox="0 0 160 140"><defs><linearGradient id="modCrate" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff5968"/><stop offset="1" stop-color="#420914"/></linearGradient><linearGradient id="modGold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff0b4"/><stop offset="1" stop-color="#d28b36"/></linearGradient></defs><path d="M22 48 34 23h92l12 25-12 17H34z" fill="#2b0b12" stroke="url(#modGold)" stroke-width="5"/><path d="M27 50h106l-8 17H35z" fill="#a61e37" stroke="#ffdc8a" stroke-width="3"/><rect x="25" y="61" width="110" height="62" rx="12" fill="url(#modCrate)" stroke="url(#modGold)" stroke-width="5"/><path d="M39 66v50m82-50v50M25 83h110" stroke="#ffd47a" stroke-width="5"/><rect x="67" y="70" width="26" height="37" rx="7" fill="#24070d" stroke="#ffe2a0" stroke-width="4"/><path d="m80 77 9 10-9 10-9-10z" fill="#ffdb78"/></svg></div><div class="free-case-kicker">MODERATOR DROP</div><h2>КЕЙС МОДЕРАЦИИ</h2><p>Отдельный кейс для модераторов и администрации. Один раз каждые 24 часа. Призы дороже обычного кейса.</p><div class="case-reward-tags"><span>⭐ 5–24 звезды</span><span>🎁 Telegram Gifts</span><span>💎 Редкий NFT</span></div><div class="case-cooldown">'+clock+'</div><button type="button" class="action case-open" id="openModeratorCase" '+(ready?"":"disabled")+'>'+(caseOpening?"ПРОКРУТКА…":ready?"ОТКРЫТЬ КЕЙС":"СЛЕДУЮЩИЙ КЕЙС ПОЗЖЕ")+'</button><small class="case-note">Доступ только модераторам и администраторам. Лимит обновляется через 24 часа.</small></section>';
@@ -319,7 +320,6 @@ async function init(){
   console.error(e)
  }
 }
-$("#view").addEventListener("click",event=>{const btn=event.target.closest("#marketRegular .gift");if(btn)openMarketBuy(btn.dataset.key)});
 $$(".tab").forEach(btn=>btn.onclick=()=>{page=btn.dataset.page;render()});
 init();
 })();
