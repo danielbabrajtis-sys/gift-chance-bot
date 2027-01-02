@@ -5938,7 +5938,7 @@ async def upgrader_admin_api(request):
     actor=int(user["id"])
     if not is_upgrader_admin(actor): return web.json_response({"error":"Нет доступа к панели управления апгрейдером."},status=403)
     if request.method=="GET":
-        if not any(is_upgrader_nft(key) for key in UPGRADER_GIFTS):
+        if not any(key.startswith("nft_market_") and int(value[2] or 0)>0 for key,value in UPGRADER_GIFTS.items()):
             _UPGRADER_MARKET_CACHE["at"] = 0
             await upgrader_catalog_api(request)
         with connect_db() as db:
@@ -5946,7 +5946,7 @@ async def upgrader_admin_api(request):
             promos=db.execute("SELECT code,min_amount,max_amount,nft_chance,max_uses,uses,active,created_at FROM upgrader_promos ORDER BY created_at DESC LIMIT 50").fetchall()
             history=db.execute("SELECT gift_key,day_key,price_stars,currency,market_price,captured_at FROM upgrader_price_history ORDER BY captured_at DESC LIMIT 30").fetchall()
             withdrawals=db.execute("SELECT id,user_id,amount,fee,status,gift_key,gift_name,gift_value,created_at FROM upgrader_withdrawals WHERE status IN ('pending','processing') ORDER BY id ASC LIMIT 100").fetchall()
-        candidates=[{"key":k,"name":v[1],"valueStars":int(v[2])} for k,v in UPGRADER_GIFTS.items() if is_upgrader_nft(k) and int(v[2] or 0)>0]
+        candidates=[{"key":k,"name":v[1],"valueStars":int(v[2])} for k,v in UPGRADER_GIFTS.items() if k.startswith("nft_market_") and int(v[2] or 0)>0]
         return web.json_response({"admin":True,"isOwner":is_owner(actor),"admins":[dict(x) for x in admins],"promos":[dict(x) for x in promos],"priceHistory":[dict(x) for x in history],
             "withdrawals":[{"id":w[0],"userId":w[1],"amount":w[2],"fee":w[3],"status":w[4],"giftKey":w[5],"giftName":w[6],"giftValue":w[7],"createdAt":w[8]} for w in withdrawals],
             "nftCandidates":candidates})
@@ -5955,7 +5955,7 @@ async def upgrader_admin_api(request):
         if action=="withdraw_complete":
             withdrawal_id=int(body.get("id") or 0)
             key=str(body.get("giftKey") or "")
-            if key not in UPGRADER_GIFTS or not is_upgrader_nft(key):
+            if key not in UPGRADER_GIFTS or not key.startswith("nft_market_"):
                 raise ValueError
             gift_name=UPGRADER_GIFTS[key][1]
             gift_value=int(UPGRADER_GIFTS[key][2])
