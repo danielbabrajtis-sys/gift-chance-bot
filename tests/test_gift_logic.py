@@ -529,6 +529,65 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(calls, 1)
 
 
+    def test_starprice_setup_token_creates_and_secures_project_key(self):
+        sessions = []
+
+        class FakeResponse:
+            def __init__(self, status, payload):
+                self.status = status
+                self.payload = payload
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def json(self, content_type=None):
+                return self.payload
+
+        class FakeSession:
+            def __init__(self, *args, **kwargs):
+                self.calls = []
+                sessions.append(self)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def get(self, url, **kwargs):
+                self.calls.append(("GET", url, kwargs))
+                return FakeResponse(200, {"project": None, "expires_at": "2030-01-01T00:00:00Z"})
+
+            def post(self, url, **kwargs):
+                self.calls.append(("POST", url, kwargs))
+                return FakeResponse(201, {"api_key": "spg_test_project_key"})
+
+            def delete(self, url, **kwargs):
+                self.calls.append(("DELETE", url, kwargs))
+                return FakeResponse(204, {})
+
+        with tempfile.TemporaryDirectory() as directory:
+            secret_path = os.path.join(directory, ".starprice.env")
+
+            async def exercise():
+                with patch.object(main, "STARPRICE_SECRET_FILE", secret_path), patch.dict(main.os.environ, {"STARPRICE_SETUP_TOKEN": "sps_test_temporary", "STARPRICE_API_KEY": ""}, clear=False), patch.object(main.aiohttp, "ClientSession", FakeSession):
+                    key = await main.ensure_starprice_api_key()
+                    self.assertEqual(key, "spg_test_project_key")
+                    self.assertEqual(main._load_starprice_api_key(), "spg_test_project_key")
+                    self.assertEqual(main.os.stat(secret_path).st_mode & 0o777, 0o600)
+                    self.assertNotIn("STARPRICE_SETUP_TOKEN", main.os.environ)
+
+            asyncio.run(exercise())
+
+        calls = [call for session in sessions for call in session.calls]
+        self.assertEqual([call[0] for call in calls], ["GET", "POST", "DELETE"])
+        self.assertTrue(all(call[1] == "https://starprice.me/api/v1/setup/gifts" for call in calls))
+        self.assertTrue(all(call[2].get("allow_redirects") is False for call in calls))
+
+
 class FakeMessage:
     def __init__(self, user, text="/gift"):
         self.from_user = user
