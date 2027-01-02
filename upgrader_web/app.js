@@ -217,7 +217,10 @@ function marketPage(){
 function openMarketBuy(key){
  const g=catalog.find(x=>x.key===key);if(!g||g.type!=="regular"){toast("Этот подарок нельзя купить");return}
  let quantity=1;
- const draw=()=>modal("ПОКУПКА ПОДАРКА",'<div class="market-buy-item">'+art(g,true)+'<b>'+esc(g.name)+'</b><small>'+money(g.valueStars)+' ⭐ за штуку</small></div><div class="quantity-picker"><button type="button" class="small-action" id="qtyMinus" '+(quantity<=1?'disabled':'')+'>−</button><b id="buyQuantity">'+quantity+'</b><button type="button" class="small-action" id="qtyPlus" '+(quantity>=5?'disabled':'')+'>+</button></div><div class="section-title">ИТОГО: '+money(Number(g.valueStars)*quantity)+' ⭐</div><button type="button" class="action" id="buyConfirm">КУПИТЬ '+quantity+'</button>');
+ const draw=()=>{
+  const total=Number(g.valueStars)*quantity,balance=Number(state?.starBalance||0),enough=balance>=total;
+  modal("ПОКУПКА ПОДАРКА",'<div class="market-buy-item">'+art(g,true)+'<b>'+esc(g.name)+'</b><small>'+money(g.valueStars)+' ⭐ за штуку</small></div><div class="quantity-picker"><button type="button" class="small-action" id="qtyMinus" '+(quantity<=1?'disabled':'')+'>−</button><b id="buyQuantity">'+quantity+'</b><button type="button" class="small-action" id="qtyPlus" '+(quantity>=5?'disabled':'')+'>+</button></div><div class="section-title">ИТОГО: '+money(total)+' ⭐</div><div class="sub">Твой баланс: '+money(balance)+' ⭐</div>'+(enough?'':'<div class="error-note">Не хватает '+money(total-balance)+' ⭐. Пополни баланс в профиле.</div>')+'<button type="button" class="action" id="buyConfirm" '+(enough?'':'disabled')+'>КУПИТЬ '+quantity+'</button>');
+ };
  $("#qtyMinus").onclick=()=>{quantity=Math.max(1,quantity-1);draw()};
  $("#qtyPlus").onclick=()=>{quantity=Math.min(5,quantity+1);draw()};
  $("#buyConfirm").onclick=async()=>{const btn=$("#buyConfirm");btn.disabled=true;try{const result=await api("/api/upgrader/market/buy",{key:key,quantity:quantity});$("#modal").innerHTML="";toast("Куплено: "+quantity+" × "+g.name+" · −"+money(result.price)+" ⭐");await refresh()}catch(e){toast(e.message);btn.disabled=false}};
@@ -287,21 +290,65 @@ async function openModeratorCase(){
   await refresh();
  }catch(e){caseOpening=false;toast(e.message);await refresh();page="moderatorCase";render()}
 }
+function withdrawalStatus(status){
+ return ({pending:"ОЖИДАЕТ ПРОВЕРКИ",processing:"В ОБРАБОТКЕ",completed:"ВЫПОЛНЕНО",cancelled:"ОТМЕНЕНО",rejected:"ОТКЛОНЕНО"})[status]||status;
+}
+async function loadWithdrawalAdmin(){
+ if(!state?.isUpgraderAdmin)return;
+ const host=$("#withdrawAdminList");if(!host)return;
+ try{
+  const d=await api("/api/upgrader/admin/state");
+  const rows=d.withdrawals||[],candidates=d.nftCandidates||[];
+  if(!rows.length){host.innerHTML='<div class="empty">Новых заявок на вывод нет.</div>';return}
+  host.innerHTML=rows.map(w=>{
+   const options=candidates.filter(x=>Number(x.valueStars)<=Number(w.amount)).sort((a,b)=>b.valueStars-a.valueStars);
+   return '<div class="withdraw-admin-card"><b>Заявка #'+w.id+' · '+money(w.amount)+' ⭐</b><small>Пользователь: '+w.userId+' · комиссия оплачена: '+w.fee+' ⭐</small><select class="field" id="withdrawGift'+w.id+'"><option value="">Выбрать NFT не дороже суммы</option>'+options.map(x=>'<option value="'+esc(x.key)+'">'+esc(x.name)+' · '+money(x.valueStars)+' ⭐</option>').join("")+'</select><div class="withdraw-admin-actions"><button class="small-action" data-withdraw-complete="'+w.id+'">ОТМЕТИТЬ ВЫДАННЫМ</button><button class="small-action" data-withdraw-reject="'+w.id+'">ОТКЛОНИТЬ И ВЕРНУТЬ</button></div></div>';
+  }).join("");
+  $$("[data-withdraw-complete]").forEach(btn=>btn.onclick=async()=>{
+   const id=Number(btn.dataset.withdrawComplete),giftKey=$("#withdrawGift"+id)?.value;
+   if(!giftKey){toast("Сначала выбери NFT для этой заявки.");return}
+   btn.disabled=true;
+   try{await api("/api/upgrader/admin/action",{action:"withdraw_complete",id,giftKey});toast("Заявка отмечена выполненной. Не забудь передать NFT пользователю.");await loadWithdrawalAdmin();await refresh()}
+   catch(e){toast(e.message);btn.disabled=false}
+  });
+  $$("[data-withdraw-reject]").forEach(btn=>btn.onclick=async()=>{
+   btn.disabled=true;
+   try{const d=await api("/api/upgrader/admin/action",{action:"withdraw_reject",id:Number(btn.dataset.withdrawReject)});toast("Заявка отклонена. Возвращено "+money(d.refunded)+" ⭐.");await loadWithdrawalAdmin();await refresh()}
+   catch(e){toast(e.message);btn.disabled=false}
+  });
+ }catch(e){host.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
+}
 function profilePage(){
- const s=state?.stats||{};
+ const s=state?.stats||{},withdrawals=state?.withdrawals||[];
+ const statuses=withdrawals.map(w=>'<div class="withdraw-row"><div><b>Заявка #'+w.id+' · '+money(w.amount)+' ⭐</b><small>Комиссия '+w.fee+' ⭐ · '+withdrawalStatus(w.status)+(w.giftName?' · '+esc(w.giftName):'')+'</small></div>'+(w.status==="pending"?'<button class="small-action" data-withdraw-cancel="'+w.id+'">ОТМЕНИТЬ</button>':'')+'</div>').join("");
  $("#view").innerHTML=heading("ПРОФИЛЬ",esc(state?.user?.name||"Игрок"))
  +'<section class="panel profile-hero"><div class="section-title">ТВОЙ ПРОФИЛЬ</div><h1 class="gold">'+money(state?.starBalance)+' ⭐</h1><small>Текущий баланс</small></section>'
  +'<section class="panel topup-panel"><b>ПОПОЛНЕНИЕ БАЛАНСА</b><p class="sub">Оплата через Telegram Stars. Минимум 10 ⭐ · 1 оплаченная ⭐ = 1 ⭐ на балансе.</p><input class="field" id="topupAmount" type="number" inputmode="numeric" min="10" max="10000" step="1" value="10" placeholder="Сумма от 10 до 10 000 ⭐"><div class="topup-grid">'+[50,100,250,500,1000].map(n=>'<button type="button" class="topup-option" data-topup="'+n+'">⭐ '+n+'</button>').join("")+'</div><button type="button" class="action" id="topupCustom">ПОПОЛНИТЬ НА УКАЗАННУЮ СУММУ</button></section>'
+ +'<section class="panel withdrawal-panel"><b>ВЫВОД NFT</b><p class="sub">Укажи сумму в звёздах. Мы подберём NFT подходящей стоимости. Комиссия за передачу — 25 ⭐. При отмене вернём всю сумму вместе с комиссией.</p><input class="field" id="withdrawAmount" type="number" min="1" step="1" inputmode="numeric" placeholder="Сумма вывода в ⭐"><small class="withdraw-fee">С баланса спишется сумма вывода + 25 ⭐</small><button class="action" id="withdrawCreate">СОЗДАТЬ ЗАЯВКУ</button><div class="section-title">МОИ ЗАЯВКИ</div>'+(statuses||'<div class="empty">Заявок пока нет.</div>')+'</section>'
  +'<div class="profile-stats"><div class="profile-stat"><small>ПОТРАЧЕНО</small><b>'+money(s.turnover)+' ⭐</b></div><div class="profile-stat"><small>ПОБЕДЫ</small><b>'+money(s.wins)+'</b></div><div class="profile-stat"><small>ШАНС ПОБЕДЫ</small><b>'+Number(s.winRate||0).toLocaleString("ru-RU")+'%</b></div><div class="profile-stat"><small>ВСЕГО РАУНДОВ</small><b>'+money(s.rounds)+'</b></div><div class="profile-stat"><small>САМЫЙ ДОРОГОЙ ВЫИГРЫШ</small><b>'+money(s.biggestWin)+' ⭐</b></div><div class="profile-stat"><small>ЛЮБИМЫЙ РЕЖИМ</small><b>'+esc(s.favoriteGame||"Пока нет данных")+'</b></div></div>'
  +'<section class="panel"><b>ПРОМОКОД</b><input class="field" id="promoCode" placeholder="Промокод"><button class="action" id="redeemPromo">АКТИВИРОВАТЬ</button></section>'
+ +(state?.isUpgraderAdmin?'<section class="panel withdrawal-admin-panel"><b>АДМИН-ПАНЕЛЬ · ВЫВОДЫ</b><p class="sub">Проверяй заявки, выбирай подходящий NFT и отмечай фактическую передачу.</p><div id="withdrawAdminList"><div class="loading">Загрузка заявок…</div></div></section>':'')
  +'<div class="section-title">ИСТОРИЯ</div><section class="panel">'+((state?.history||[]).map(x=>'<div class="row"><div><b>'+esc(x.source)+' → '+esc(x.target)+'</b><small>'+esc(x.date||"")+'</small></div><b class="'+(x.won?"win":"loss")+'">'+(x.won?"ПОБЕДА":"ПРОИГРЫШ")+'</b></div>').join("")||'<div class="empty">История пуста</div>')+'</section>';
  $$(".topup-option").forEach(button=>button.onclick=()=>{$("#topupAmount").value=button.dataset.topup;});
-  $("#topupCustom").onclick=()=>startTopup(Number($("#topupAmount").value));
+ $("#topupCustom").onclick=()=>startTopup(Number($("#topupAmount").value));
  $("#redeemPromo").onclick=async()=>{try{const d=await api("/api/upgrader/promo/redeem",{code:$("#promoCode").value});toast(d.type==="nft"?"🎉 Выпал NFT: "+d.giftName:"Начислено "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}};
+ $("#withdrawCreate").onclick=async()=>{
+  const amount=Number($("#withdrawAmount").value),btn=$("#withdrawCreate");
+  if(!Number.isInteger(amount)||amount<1){toast("Укажи целую сумму для вывода.");return}
+  btn.disabled=true;
+  try{const d=await api("/api/upgrader/withdraw/create",{amount});toast("Заявка #"+d.id+" создана. Списано "+money(amount+25)+" ⭐.");await refresh()}
+  catch(e){toast(e.message);btn.disabled=false}
+ };
+ $$("[data-withdraw-cancel]").forEach(btn=>btn.onclick=async()=>{
+  btn.disabled=true;
+  try{const d=await api("/api/upgrader/withdraw/cancel",{id:Number(btn.dataset.withdrawCancel)});toast("Заявка отменена. Возвращено "+money(d.refunded)+" ⭐.");await refresh()}
+  catch(e){toast(e.message);btn.disabled=false}
+ });
+ if(state?.isUpgraderAdmin)loadWithdrawalAdmin();
 }
 async function loadCatalog(){
  const d=await api("/api/upgrader/catalog");
- catalogUpdatedAt=d.telegramUpdatedAt||d.updatedAt||"";
+ catalogUpdatedAt=d.updatedAt||d.nftUpdatedAt||d.telegramUpdatedAt||"";
  catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);
  if(!catalog.length)throw Error("Каталог пока недоступен.");
  // NFT images load on demand when their cards become visible; do not block app startup.
@@ -314,6 +361,8 @@ async function init(){
   await refresh();
   if(boot){boot.classList.add("boot-ready");setTimeout(()=>boot.remove(),220)}
   loadCatalog().then(()=>{if(state)render()}).catch(error=>{console.warn("Catalog load:",error);toast("Каталог подарков пока не загрузился. Попробуй обновить страницу.")});
+  // Refresh market data every five minutes while the Mini App remains open.
+  setInterval(async()=>{try{await loadCatalog();if(page==="market")render()}catch(error){console.warn("Market refresh:",error)}},300000);
  }catch(e){
   if(boot)boot.remove();
   $("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';
