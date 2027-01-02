@@ -5938,6 +5938,9 @@ async def upgrader_admin_api(request):
     actor=int(user["id"])
     if not is_upgrader_admin(actor): return web.json_response({"error":"Нет доступа к панели управления апгрейдером."},status=403)
     if request.method=="GET":
+        if not any(is_upgrader_nft(key) for key in UPGRADER_GIFTS):
+            _UPGRADER_MARKET_CACHE["at"] = 0
+            await upgrader_catalog_api(request)
         with connect_db() as db:
             admins=db.execute("SELECT user_id,granted_by,created_at FROM upgrader_admins ORDER BY created_at").fetchall()
             promos=db.execute("SELECT code,min_amount,max_amount,nft_chance,max_uses,uses,active,created_at FROM upgrader_promos ORDER BY created_at DESC LIMIT 50").fetchall()
