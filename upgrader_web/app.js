@@ -4,6 +4,7 @@ if(tg){tg.ready();tg.expand()}
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 let page="upgrade",state=null,catalog=[],catalogUpdatedAt="",selectedSource="",selectedSources=[],selectedUnitIds=[],selectedTarget="",busy=false,fastSpin=false,caseOpening=false,stake=1,sourceMode="",targetKind="all",targetMultiplier="all",marketCart={};
 const preloadedImages=new Map();
+const tgUser=tg?.initDataUnsafe?.user||{};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=n=>Number(n||0).toLocaleString("ru-RU");
 const headers=()=>({"Content-Type":"application/json","X-Telegram-Init-Data":tg?.initData||""});
@@ -32,8 +33,26 @@ function multiplierCandidate(multiplier){const base=sourceValue();if(!base)retur
 function chooseMultiplier(multiplier){const target=multiplierCandidate(multiplier);if(!target){toast("Нет подарка с подходящим множителем ×"+multiplier);return}selectedTarget=target.key;render()}
 function chanceFor(x){const a=sourceValue(),b=targetValue(x);return a>0&&b>a?Math.min(.95,.96*a/b):0}
 function chanceLabel(chance){const pct=chance*100;return pct<0.01?pct.toFixed(4)+"%":pct<1?pct.toFixed(3)+"%":pct.toFixed(1)+"%"}
-function render(){
+function updateHeader(){
  $("#balance").textContent="⭐ "+money(state?.starBalance||0);
+ const avatar=$("#userAvatar"),fallback=$("#avatarFallback");
+ if(avatar&&fallback){
+  if(tgUser.photo_url){avatar.src=tgUser.photo_url;avatar.hidden=false;fallback.hidden=true}
+  else{avatar.hidden=true;fallback.hidden=false;fallback.textContent=String(tgUser.first_name||tgUser.username||"U").trim().charAt(0).toUpperCase()||"U"}
+ }
+ const trigger=$("#avatarMenuTrigger"),menu=$("#avatarMenu");
+ if(trigger&&menu&&!trigger.dataset.bound){
+  trigger.dataset.bound="1";
+  trigger.onclick=()=>{menu.hidden=!menu.hidden;trigger.setAttribute("aria-expanded",String(!menu.hidden))};
+  document.addEventListener("click",event=>{if(!event.target.closest(".header-user")){menu.hidden=true;trigger.setAttribute("aria-expanded","false")}});
+  $("[data-header-action]").forEach(button=>button.onclick=()=>{
+   const action=button.dataset.headerAction;menu.hidden=true;page="profile";render();
+   if(action==="topup"||action==="withdraw")setTimeout(()=>document.getElementById(action==="topup"?"topupPanel":"withdrawPanel")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
+  });
+ }
+}
+function render(){
+ updateHeader();
  const moderatorTab=$("#moderatorCaseTab");
  if(moderatorTab)moderatorTab.hidden=!state?.isModerator;
  if(page==="moderatorCase"&&!state?.isModerator)page="case";
@@ -215,16 +234,23 @@ function marketPage(){
 
 }
 function openMarketBuy(key){
- const g=catalog.find(x=>x.key===key);if(!g||g.type!=="regular"){toast("Этот подарок нельзя купить");return}
+ const g=catalog.find(x=>x.key===key);
+ if(!g||g.type!=="regular"){toast("Этот подарок нельзя купить");return}
  let quantity=1;
  const draw=()=>{
   const total=Number(g.valueStars)*quantity,balance=Number(state?.starBalance||0),enough=balance>=total;
-  modal("ПОКУПКА ПОДАРКА",'<div class="market-buy-item">'+art(g,true)+'<b>'+esc(g.name)+'</b><small>'+money(g.valueStars)+' ⭐ за штуку</small></div><div class="quantity-picker"><button type="button" class="small-action" id="qtyMinus" '+(quantity<=1?'disabled':'')+'>−</button><b id="buyQuantity">'+quantity+'</b><button type="button" class="small-action" id="qtyPlus" '+(quantity>=5?'disabled':'')+'>+</button></div><div class="section-title">ИТОГО: '+money(total)+' ⭐</div><div class="sub">Твой баланс: '+money(balance)+' ⭐</div>'+(enough?'':'<div class="error-note">Не хватает '+money(total-balance)+' ⭐. Пополни баланс в профиле.</div>')+'<button type="button" class="action" id="buyConfirm" '+(enough?'':'disabled')+'>КУПИТЬ '+quantity+'</button>');
+  modal("ПОКУПКА ПОДАРКА",'<div class="market-buy-item">'+art(g,true)+'<b>'+esc(g.name)+'</b><small>'+money(g.valueStars)+' ⭐ за штуку</small></div><div class="quantity-picker"><button type="button" class="small-action" id="qtyMinus" '+(quantity<=1?'disabled':'')+'>−</button><b id="buyQuantity">'+quantity+'</b><button type="button" class="small-action" id="qtyPlus" '+(quantity>=100?'disabled':'')+'>+</button></div><div class="section-title">ИТОГО: '+money(total)+' ⭐</div><div class="sub">Твой баланс: '+money(balance)+' ⭐</div>'+(enough?'':'<div class="error-note">Не хватает '+money(total-balance)+' ⭐. Пополни баланс в профиле.</div>')+'<button type="button" class="action" id="buyConfirm" '+(enough?'':'disabled')+'>КУПИТЬ '+quantity+'</button>');
+  $("#qtyMinus").onclick=()=>{quantity=Math.max(1,quantity-1);draw()};
+  $("#qtyPlus").onclick=()=>{quantity=Math.min(100,quantity+1);draw()};
+  $("#buyConfirm").onclick=async()=>{
+   const btn=$("#buyConfirm");btn.disabled=true;
+   try{const result=await api("/api/upgrader/market/buy",{key:key,quantity:quantity});$("#modal").innerHTML="";toast("Куплено: "+quantity+" × "+g.name+" · −"+money(result.price)+" ⭐");await refresh()}
+   catch(e){toast(e.message);btn.disabled=false}
+  };
  };
- $("#qtyMinus").onclick=()=>{quantity=Math.max(1,quantity-1);draw()};
- $("#qtyPlus").onclick=()=>{quantity=Math.min(5,quantity+1);draw()};
- $("#buyConfirm").onclick=async()=>{const btn=$("#buyConfirm");btn.disabled=true;try{const result=await api("/api/upgrader/market/buy",{key:key,quantity:quantity});$("#modal").innerHTML="";toast("Куплено: "+quantity+" × "+g.name+" · −"+money(result.price)+" ⭐");await refresh()}catch(e){toast(e.message);btn.disabled=false}};
-}function casePage(){
+ draw();
+}
+function casePage(){
  const availableAt=Number(state?.freeCaseAvailableAt||0),now=Math.floor(Date.now()/1000),remaining=Math.max(0,availableAt-now);
  const ready=remaining<=0&&!caseOpening;
  const totalMinutes=Math.ceil(remaining/60),clock=remaining>0?Math.floor(totalMinutes/60)+"ч "+(totalMinutes%60)+"м":"ГОТОВ К ОТКРЫТИЮ";
@@ -319,16 +345,18 @@ async function loadWithdrawalAdmin(){
  }catch(e){host.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
 }
 function profilePage(){
- const s=state?.stats||{},withdrawals=state?.withdrawals||[];
+ const st=state?.stats||{},withdrawals=state?.withdrawals||[];
  const statuses=withdrawals.map(w=>'<div class="withdraw-row"><div><b>Заявка #'+w.id+' · '+money(w.amount)+' ⭐</b><small>Комиссия '+w.fee+' ⭐ · '+withdrawalStatus(w.status)+(w.giftName?' · '+esc(w.giftName):'')+'</small></div>'+(w.status==="pending"?'<button class="small-action" data-withdraw-cancel="'+w.id+'">ОТМЕНИТЬ</button>':'')+'</div>').join("");
- $("#view").innerHTML=heading("ПРОФИЛЬ",esc(state?.user?.name||"Игрок"))
- +'<section class="panel profile-hero"><div class="section-title">ТВОЙ ПРОФИЛЬ</div><h1 class="gold">'+money(state?.starBalance)+' ⭐</h1><small>Текущий баланс</small></section>'
- +'<section class="panel topup-panel"><b>ПОПОЛНЕНИЕ БАЛАНСА</b><p class="sub">Оплата через Telegram Stars. Минимум 10 ⭐ · 1 оплаченная ⭐ = 1 ⭐ на балансе.</p><input class="field" id="topupAmount" type="number" inputmode="numeric" min="10" max="10000" step="1" value="10" placeholder="Сумма от 10 до 10 000 ⭐"><div class="topup-grid">'+[50,100,250,500,1000].map(n=>'<button type="button" class="topup-option" data-topup="'+n+'">⭐ '+n+'</button>').join("")+'</div><button type="button" class="action" id="topupCustom">ПОПОЛНИТЬ НА УКАЗАННУЮ СУММУ</button></section>'
- +'<section class="panel withdrawal-panel"><b>ВЫВОД NFT</b><p class="sub">Укажи сумму в звёздах. Мы подберём NFT подходящей стоимости. Комиссия за передачу — 25 ⭐. При отмене вернём всю сумму вместе с комиссией.</p><input class="field" id="withdrawAmount" type="number" min="1" step="1" inputmode="numeric" placeholder="Сумма вывода в ⭐"><small class="withdraw-fee">С баланса спишется сумма вывода + 25 ⭐</small><button class="action" id="withdrawCreate">СОЗДАТЬ ЗАЯВКУ</button><div class="section-title">МОИ ЗАЯВКИ</div>'+(statuses||'<div class="empty">Заявок пока нет.</div>')+'</section>'
- +'<div class="profile-stats"><div class="profile-stat"><small>ПОТРАЧЕНО</small><b>'+money(s.turnover)+' ⭐</b></div><div class="profile-stat"><small>ПОБЕДЫ</small><b>'+money(s.wins)+'</b></div><div class="profile-stat"><small>ШАНС ПОБЕДЫ</small><b>'+Number(s.winRate||0).toLocaleString("ru-RU")+'%</b></div><div class="profile-stat"><small>ВСЕГО РАУНДОВ</small><b>'+money(s.rounds)+'</b></div><div class="profile-stat"><small>САМЫЙ ДОРОГОЙ ВЫИГРЫШ</small><b>'+money(s.biggestWin)+' ⭐</b></div><div class="profile-stat"><small>ЛЮБИМЫЙ РЕЖИМ</small><b>'+esc(s.favoriteGame||"Пока нет данных")+'</b></div></div>'
+ const stats='<div class="profile-stats"><div class="profile-stat"><small>ПОТРАЧЕНО</small><b>'+money(st.turnover)+' ⭐</b></div><div class="profile-stat"><small>ПОБЕДЫ</small><b>'+money(st.wins)+'</b></div><div class="profile-stat"><small>ШАНС ПОБЕДЫ</small><b>'+Number(st.winRate||0).toLocaleString("ru-RU")+'%</b></div><div class="profile-stat"><small>ВСЕГО РАУНДОВ</small><b>'+money(st.rounds)+'</b></div><div class="profile-stat"><small>САМЫЙ ДОРОГОЙ ВЫИГРЫШ</small><b>'+money(st.biggestWin)+' ⭐</b></div><div class="profile-stat"><small>ЛЮБИМЫЙ РЕЖИМ</small><b>'+esc(st.favoriteGame||"Пока нет данных")+'</b></div></div>';
+ const history=(state?.history||[]).map(x=>'<div class="row"><div><b>'+esc(x.source)+' → '+esc(x.target)+'</b><small>'+esc(x.date||"")+'</small></div><b class="'+(x.won?"win":"loss")+'">'+(x.won?"ПОБЕДА":"ПРОИГРЫШ")+'</b></div>').join("");
+ $("#view").innerHTML=heading("ПРОФИЛЬ")
+ +'<section class="panel profile-hero"><div class="profile-identity"><div class="profile-avatar">'+(tgUser.photo_url?'<img src="'+esc(tgUser.photo_url)+'" alt="">':'<span>'+esc((tgUser.first_name||"И").charAt(0))+'</span>')+'</div><div><b>'+esc(tgUser.first_name||state?.user?.name||"Игрок")+'</b><small>@'+esc(tgUser.username||"telegram")+'</small></div></div><div class="profile-balance"><small>ТВОЙ БАЛАНС</small><h1 class="gold">'+money(state?.starBalance)+' ⭐</h1></div></section>'
+ +stats
+ +'<section class="panel topup-panel" id="topupPanel"><b>ПОПОЛНЕНИЕ БАЛАНСА</b><p class="sub">Оплата через Telegram Stars. Минимум 10 ⭐ · 1 оплаченная ⭐ = 1 ⭐ на балансе.</p><input class="field" id="topupAmount" type="number" inputmode="numeric" min="10" max="10000" step="1" value="10" placeholder="Сумма от 10 до 10 000 ⭐"><div class="topup-grid">'+[50,100,250,500,1000].map(n=>'<button type="button" class="topup-option" data-topup="'+n+'">⭐ '+n+'</button>').join("")+'</div><button type="button" class="action" id="topupCustom">ПОПОЛНИТЬ НА УКАЗАННУЮ СУММУ</button></section>'
+ +'<section class="panel withdrawal-panel" id="withdrawPanel"><b>ВЫВОД NFT</b><p class="sub">Укажи сумму в звёздах. Мы подберём NFT подходящей стоимости. Комиссия за передачу — 25 ⭐. При отмене вернём всю сумму вместе с комиссией.</p><input class="field" id="withdrawAmount" type="number" min="1" step="1" inputmode="numeric" placeholder="Сумма вывода в ⭐"><small class="withdraw-fee">С баланса спишется сумма вывода + 25 ⭐</small><button class="action" id="withdrawCreate">СОЗДАТЬ ЗАЯВКУ</button><div class="section-title">МОИ ЗАЯВКИ</div>'+(statuses||'<div class="empty">Заявок пока нет.</div>')+'</section>'
  +'<section class="panel"><b>ПРОМОКОД</b><input class="field" id="promoCode" placeholder="Промокод"><button class="action" id="redeemPromo">АКТИВИРОВАТЬ</button></section>'
  +(state?.isUpgraderAdmin?'<section class="panel withdrawal-admin-panel"><b>АДМИН-ПАНЕЛЬ · ВЫВОДЫ</b><p class="sub">Проверяй заявки, выбирай подходящий NFT и отмечай фактическую передачу.</p><div id="withdrawAdminList"><div class="loading">Загрузка заявок…</div></div></section>':'')
- +'<div class="section-title">ИСТОРИЯ</div><section class="panel">'+((state?.history||[]).map(x=>'<div class="row"><div><b>'+esc(x.source)+' → '+esc(x.target)+'</b><small>'+esc(x.date||"")+'</small></div><b class="'+(x.won?"win":"loss")+'">'+(x.won?"ПОБЕДА":"ПРОИГРЫШ")+'</b></div>').join("")||'<div class="empty">История пуста</div>')+'</section>';
+ +'<div class="section-title">ИСТОРИЯ ИГР</div><section class="panel">'+(history||'<div class="empty">История пуста</div>')+'</section>';
  $$(".topup-option").forEach(button=>button.onclick=()=>{$("#topupAmount").value=button.dataset.topup;});
  $("#topupCustom").onclick=()=>startTopup(Number($("#topupAmount").value));
  $("#redeemPromo").onclick=async()=>{try{const d=await api("/api/upgrader/promo/redeem",{code:$("#promoCode").value});toast(d.type==="nft"?"🎉 Выпал NFT: "+d.giftName:"Начислено "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}};
