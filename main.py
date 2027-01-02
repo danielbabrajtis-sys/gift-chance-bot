@@ -5584,6 +5584,7 @@ def verify_webapp_init_data(init_data):
         logger.exception("Mini App auth rejected: malformed initData")
         return None
 
+UPGRADER_MARKET_CACHE_TTL = 900  # StarPrice refreshes Telegram marketplace prices about every 15 minutes.
 _UPGRADER_MARKET_CACHE = {"at": 0, "data": None}
 _TELEGRAM_GIFT_FILE_IDS = {}
 
@@ -5602,7 +5603,7 @@ async def upgrader_catalog_api(request):
     """Combine official Telegram Star gifts with collectible NFT market listings."""
     now = time.time()
     cached = _UPGRADER_MARKET_CACHE.get("data")
-    if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < 300:
+    if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < UPGRADER_MARKET_CACHE_TTL:
         for key in [key for key in UPGRADER_GIFTS if key.startswith("tg_")]:
             UPGRADER_GIFTS.pop(key, None)
         for item in cached.get("gifts", []):
@@ -5668,6 +5669,10 @@ async def upgrader_catalog_api(request):
                 raw = await response.json(content_type=None)
         rows = raw if isinstance(raw, list) else raw.get("gifts", raw.get("collections", []))
         nft_updated = raw.get("updated_at") if isinstance(raw, dict) else None
+        # StarPrice project keys are limited to 60 requests per minute.
+        # Space collection requests so a complete 126-collection refresh stays within quota.
+        starprice_rate_lock = asyncio.Lock()
+        starprice_last_request = [time.monotonic()]
         # The list endpoint may contain collection summaries only. Hydrate each
         # collection once so individual models (e.g. Lunar Snake variants) have
         # their own Telegram-Stars floor instead of one shared collection price.
@@ -5683,6 +5688,12 @@ async def upgrader_catalog_api(request):
                         return row
                     try:
                         async with semaphore:
+                            if starprice_key:
+                                async with starprice_rate_lock:
+                                    delay = 1.05 - (time.monotonic() - starprice_last_request[0])
+                                    if delay > 0:
+                                        await asyncio.sleep(delay)
+                                    starprice_last_request[0] = time.monotonic()
                             async with detail_session.get(starprice_base + "/api/v1/gifts/" + urllib.parse.quote(slug, safe=""), headers=starprice_headers) as detail_response:
                                 if detail_response.status != 200:
                                     logger.debug("StarPrice collection %s returned HTTP %s", slug, detail_response.status)
