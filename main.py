@@ -5593,7 +5593,7 @@ _TELEGRAM_GIFT_FILE_IDS = {}
 def upgrader_catalog_response(data, request):
     """Return compact JSON and use gzip when the client supports it."""
     body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    headers = {"Cache-Control": "public, max-age=60", "Vary": "Accept-Encoding"}
+    headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
     if "gzip" in str(request.headers.get("Accept-Encoding", "")).lower():
         body = gzip.compress(body, compresslevel=5)
         headers["Content-Encoding"] = "gzip"
