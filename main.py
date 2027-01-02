@@ -6531,19 +6531,6 @@ async def upgrader_api(request):
     if request.path.endswith("/mod-case/open"):
         if not is_moderator(uid):
             return web.json_response({"error":"Кейс доступен только модераторам и администраторам."}, status=403)
-        now = time.time()
-        with connect_db() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT opened_at FROM upgrader_moderator_cases WHERE user_id=?", (uid,)).fetchone()
-            if row and now - float(row[0]) < 86400:
-                remaining = max(1, int(86400 - (now - float(row[0]))))
-                db.rollback()
-                return web.json_response({"error":"Кейс модерации уже открыт. Следующий будет доступен через "
-                    + str(remaining//3600) + " ч " + str((remaining%3600)//60) + " мин.",
-                    "remainingSeconds":remaining}, status=429)
-            db.execute("INSERT INTO upgrader_moderator_cases(user_id,opened_at) VALUES(?,?) "
-                       "ON CONFLICT(user_id) DO UPDATE SET opened_at=excluded.opened_at", (uid, now))
-            db.commit()
         _UPGRADER_MARKET_CACHE["at"] = 0
         await upgrader_catalog_api(request)
         regular = [(key, value) for key, value in UPGRADER_GIFTS.items()
@@ -6568,8 +6555,18 @@ async def upgrader_api(request):
                                  weights=[35,25,18,10,7,3,1.5,0.5], k=1)[0]
             prize = {"type":"stars","name":f"{amount} ⭐","emoji":"⭐",
                      "amount":int(amount),"value":int(amount)}
+        now = time.time()
         with connect_db() as db:
             db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT opened_at FROM upgrader_moderator_cases WHERE user_id=?", (uid,)).fetchone()
+            if row and now - float(row[0]) < 86400:
+                remaining = max(1, int(86400 - (now - float(row[0]))))
+                db.rollback()
+                return web.json_response({"error":"Кейс модерации уже открыт. Следующий будет доступен через "
+                    + str(remaining//3600) + " ч " + str((remaining%3600)//60) + " мин.",
+                    "remainingSeconds":remaining}, status=429)
+            db.execute("INSERT INTO upgrader_moderator_cases(user_id,opened_at) VALUES(?,?) "
+                       "ON CONFLICT(user_id) DO UPDATE SET opened_at=excluded.opened_at", (uid, now))
             if prize["type"] == "stars":
                 db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)", (uid,))
                 db.execute("UPDATE upgrader_wallets SET balance=balance+?,updated_at=? WHERE user_id=?",
