@@ -34,9 +34,13 @@ function chanceFor(x){const a=sourceValue(),b=targetValue(x);return a>0&&b>a?Mat
 function chanceLabel(chance){const pct=chance*100;return pct<0.01?pct.toFixed(4)+"%":pct<1?pct.toFixed(3)+"%":pct.toFixed(1)+"%"}
 function render(){
  $("#balance").textContent="⭐ "+money(state?.starBalance||0);
- $$(".tab").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
+ const moderatorTab=$("#moderatorCaseTab");
+ if(moderatorTab)moderatorTab.hidden=!state?.isModerator;
+ if(page==="moderatorCase"&&!state?.isModerator)page="case";
+ $(".tab").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
  if(page==="upgrade")upgradePage();
  if(page==="case")casePage();
+ if(page==="moderatorCase")moderatorCasePage();
  if(page==="inventory")inventoryPage();
  if(page==="market")marketPage();
  if(page==="profile")profilePage();
@@ -221,7 +225,7 @@ function openMarketBuy(key){
  const ready=remaining<=0&&!caseOpening;
  const clock=remaining>0?Math.floor(remaining/3600)+"ч "+Math.floor((remaining%3600)/60)+"м "+(remaining%60)+"с":"ГОТОВ К ОТКРЫТИЮ";
  $("#view").innerHTML=heading("БЕСПЛАТНЫЙ КЕЙС · 24 ЧАСА")
- +'<section class="panel free-case-panel"><div class="free-case-glow"></div><div class="free-case-icon">🎁</div><div class="free-case-kicker">DAILY DROP</div><h2>БЕСПЛАТНЫЙ КЕЙС</h2><p>Один бесплатный кейс каждые 24 часа. Внутри звёзды, подарки Telegram и редкий NFT.</p><div class="case-reward-tags"><span>⭐ 1–20 звёзд</span><span>🎁 Telegram Gifts</span><span>💎 NFT</span></div><div class="case-cooldown" id="caseCooldown">'+clock+'</div><button type="button" class="action case-open" id="openFreeCase" '+(ready?"":"disabled")+'>'+(caseOpening?"ПРОКРУТКА…":ready?"ОТКРЫТЬ КЕЙС":"СЛЕДУЮЩИЙ КЕЙС ПОЗЖЕ")+'</button><small class="case-note">Шанс звёзд выше, подарков ниже, NFT — очень редкий.</small></section>';
+ +'<section class="panel free-case-panel"><div class="free-case-glow"></div><div class="free-case-icon" aria-hidden="true"><svg viewBox="0 0 160 140" role="img"><defs><linearGradient id="crateBody" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f04b5c"/><stop offset="1" stop-color="#64111f"/></linearGradient><linearGradient id="crateGold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffe9a7"/><stop offset="1" stop-color="#b7792d"/></linearGradient></defs><path d="M22 48 34 23h92l12 25-12 17H34z" fill="#351018" stroke="url(#crateGold)" stroke-width="5"/><path d="M27 50h106l-8 17H35z" fill="#8f1c30" stroke="#f7c66c" stroke-width="3"/><rect x="25" y="61" width="110" height="62" rx="12" fill="url(#crateBody)" stroke="url(#crateGold)" stroke-width="5"/><path d="M39 66v50m82-50v50M25 83h110" stroke="#f4c66e" stroke-width="5" opacity=".85"/><rect x="67" y="70" width="26" height="37" rx="7" fill="#210b11" stroke="#ffe2a0" stroke-width="4"/><path d="m80 77 9 10-9 10-9-10z" fill="#f7c86d"/><circle cx="80" cy="87" r="4" fill="#fff1c7"/></svg></div><div class="free-case-kicker">DAILY DROP</div><h2>БЕСПЛАТНЫЙ КЕЙС</h2><p>Один бесплатный кейс каждые 24 часа. Внутри звёзды, подарки Telegram и редкий NFT.</p><div class="case-reward-tags"><span>⭐ 1–20 звёзд</span><span>🎁 Telegram Gifts</span><span>💎 NFT</span></div><div class="case-cooldown" id="caseCooldown">'+clock+'</div><button type="button" class="action case-open" id="openFreeCase" '+(ready?"":"disabled")+'>'+(caseOpening?"ПРОКРУТКА…":ready?"ОТКРЫТЬ КЕЙС":"СЛЕДУЮЩИЙ КЕЙС ПОЗЖЕ")+'</button><small class="case-note">Шанс звёзд выше, подарков ниже, NFT — очень редкий.</small></section>';
  const button=$("#openFreeCase");if(button)button.onclick=openFreeCase;
 }
 async function openFreeCase(){
@@ -243,14 +247,54 @@ async function openFreeCase(){
   await refresh();
  }catch(e){caseOpening=false;toast(e.message);await refresh();page="case";render()}
 }
+async function startTopup(amount){
+ if(!tg||typeof tg.openInvoice!=="function"){toast("Открой мини-приложение внутри Telegram, чтобы оплатить Stars.");return}
+ try{
+  const invoice=await api("/api/upgrader/topup/invoice",{amount});
+  tg.openInvoice(invoice.invoiceUrl,async status=>{
+   if(status==="paid"){toast("Оплата прошла. Баланс обновляется…");await refresh()}
+   else if(status==="failed"){toast("Telegram не смог завершить оплату. Попробуй ещё раз.")}
+  });
+ }catch(e){toast(e.message)}
+}
+function moderatorCasePage(){
+ if(!state?.isModerator){page="case";render();return}
+ const availableAt=Number(state?.moderatorCaseAvailableAt||0),now=Math.floor(Date.now()/1000),remaining=Math.max(0,availableAt-now);
+ const clock=remaining>0?Math.floor(remaining/3600)+"ч "+Math.floor((remaining%3600)/60)+"м "+(remaining%60)+"с":"ГОТОВ К ОТКРЫТИЮ";
+ const ready=remaining<=0&&!caseOpening;
+ $("#view").innerHTML=heading("КЕЙС МОДЕРАЦИИ · 24 ЧАСА")
+ +'<section class="panel free-case-panel moderator-case-panel"><div class="free-case-glow"></div><div class="free-case-icon" aria-hidden="true"><svg viewBox="0 0 160 140"><defs><linearGradient id="modCrate" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff5968"/><stop offset="1" stop-color="#420914"/></linearGradient><linearGradient id="modGold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff0b4"/><stop offset="1" stop-color="#d28b36"/></linearGradient></defs><path d="M22 48 34 23h92l12 25-12 17H34z" fill="#2b0b12" stroke="url(#modGold)" stroke-width="5"/><path d="M27 50h106l-8 17H35z" fill="#a61e37" stroke="#ffdc8a" stroke-width="3"/><rect x="25" y="61" width="110" height="62" rx="12" fill="url(#modCrate)" stroke="url(#modGold)" stroke-width="5"/><path d="M39 66v50m82-50v50M25 83h110" stroke="#ffd47a" stroke-width="5"/><rect x="67" y="70" width="26" height="37" rx="7" fill="#24070d" stroke="#ffe2a0" stroke-width="4"/><path d="m80 77 9 10-9 10-9-10z" fill="#ffdb78"/></svg></div><div class="free-case-kicker">MODERATOR DROP</div><h2>КЕЙС МОДЕРАЦИИ</h2><p>Отдельный кейс для модераторов и администрации. Один раз каждые 24 часа. Призы дороже обычного кейса.</p><div class="case-reward-tags"><span>⭐ 5–24 звезды</span><span>🎁 Telegram Gifts</span><span>💎 Редкий NFT</span></div><div class="case-cooldown">'+clock+'</div><button type="button" class="action case-open" id="openModeratorCase" '+(ready?"":"disabled")+'>'+(caseOpening?"ПРОКРУТКА…":ready?"ОТКРЫТЬ КЕЙС":"СЛЕДУЮЩИЙ КЕЙС ПОЗЖЕ")+'</button><small class="case-note">Доступ только модераторам и администраторам. Лимит обновляется через 24 часа.</small></section>';
+ const button=$("#openModeratorCase");if(button)button.onclick=openModeratorCase;
+}
+async function openModeratorCase(){
+ if(caseOpening||!state?.isModerator)return;
+ caseOpening=true;render();
+ try{
+  const result=await api("/api/upgrader/mod-case/open",{});
+  const prize=result.prize||{};
+  const teaser=catalog.filter(x=>x.type==="regular"||isNft(x)).map(x=>({...x,type:isNft(x)?"nft":"gift"})).concat([5,6,7,8,9,14,19,24].map(n=>({type:"stars",name:n+" ⭐",amount:n,value:n})));
+  const shuffled=teaser.slice().sort(()=>Math.random()-.5);
+  const tiles=Array.from({length:25},(_,i)=>i===20?prize:shuffled.length?shuffled[i%shuffled.length]:{type:"stars",name:"Звёзды",emoji:"⭐",value:5});
+  const reel='<div class="case-reel-window"><div class="case-reel-track" id="caseReelTrack">'+tiles.map(x=>'<div class="case-reel-tile">'+(x.type==="stars"?'<span class="case-star">⭐</span>':x.image?'<img src="'+esc(x.image)+'" alt="">':'<span class="case-gift">🎁</span>')+'<b>'+esc(x.name||"Подарок")+'</b><small>'+(x.type==="stars"?money(x.amount||x.value||0)+" ⭐":"Подарок")+'</small></div>').join("")+'</div><i class="case-reel-marker"></i></div>';
+  modal("КЕЙС МОДЕРАЦИИ",reel+'<div class="case-reveal-status">Кейс открывается…</div>');
+  const track=$("#caseReelTrack");if(track){track.style.transition="none";track.style.transform="translateX(0)";void track.offsetWidth;track.style.transition="transform 3.6s cubic-bezier(.08,.72,.12,1)";track.style.transform="translateX(calc(-2640px + 50% - 66px))"}
+  await new Promise(resolve=>setTimeout(resolve,3800));
+  const content=prize.type==="stars"?'<div class="case-result-icon">⭐</div>':prize.image?'<img class="case-result-image" src="'+esc(prize.image)+'" alt="">':'<div class="case-result-icon">🎁</div>';
+  $("#modal").innerHTML='<div class="modal-back"><div class="modal-sheet case-result-sheet"><div class="modal-head"><b>ТВОЯ НАГРАДА</b><button id="closeCaseResult" class="balance">✕</button></div>'+content+'<h2>'+esc(prize.name||"Награда")+'</h2><p>'+(prize.type==="stars"?"Начислено "+money(prize.amount)+" ⭐":"Подарок добавлен в инвентарь")+'</p><button class="action" id="caseDone">ЗАБРАТЬ</button></div></div>';
+  $("#closeCaseResult").onclick=$("#caseDone").onclick=async()=>{$("#modal").innerHTML="";caseOpening=false;await refresh();page="moderatorCase";render()};
+  await refresh();
+ }catch(e){caseOpening=false;toast(e.message);await refresh();page="moderatorCase";render()}
+}
 function profilePage(){
  const s=state?.stats||{};
  $("#view").innerHTML=heading("ПРОФИЛЬ",esc(state?.user?.name||"Игрок"))
  +'<section class="panel profile-hero"><div class="section-title">ТВОЙ ПРОФИЛЬ</div><h1 class="gold">'+money(state?.starBalance)+' ⭐</h1><small>Текущий баланс</small></section>'
+ +'<section class="panel topup-panel"><b>ПОПОЛНЕНИЕ БАЛАНСА</b><p class="sub">Оплата через Telegram Stars. 1 оплаченная ⭐ = 1 ⭐ на игровом балансе.</p><div class="topup-grid">'+[50,100,250,500,1000].map(n=>'<button type="button" class="topup-option" data-topup="'+n+'">⭐ '+n+'</button>').join("")+'</div></section>'
  +'<div class="profile-stats"><div class="profile-stat"><small>ПОТРАЧЕНО</small><b>'+money(s.turnover)+' ⭐</b></div><div class="profile-stat"><small>ПОБЕДЫ</small><b>'+money(s.wins)+'</b></div><div class="profile-stat"><small>ШАНС ПОБЕДЫ</small><b>'+Number(s.winRate||0).toLocaleString("ru-RU")+'%</b></div><div class="profile-stat"><small>ВСЕГО РАУНДОВ</small><b>'+money(s.rounds)+'</b></div><div class="profile-stat"><small>САМЫЙ ДОРОГОЙ ВЫИГРЫШ</small><b>'+money(s.biggestWin)+' ⭐</b></div><div class="profile-stat"><small>ЛЮБИМЫЙ РЕЖИМ</small><b>'+esc(s.favoriteGame||"Пока нет данных")+'</b></div></div>'
  +'<section class="panel"><b>ПРОМОКОД</b><input class="field" id="promoCode" placeholder="Промокод"><button class="action" id="redeemPromo">АКТИВИРОВАТЬ</button></section>'
  +'<div class="section-title">ИСТОРИЯ</div><section class="panel">'+((state?.history||[]).map(x=>'<div class="row"><div><b>'+esc(x.source)+' → '+esc(x.target)+'</b><small>'+esc(x.date||"")+'</small></div><b class="'+(x.won?"win":"loss")+'">'+(x.won?"ПОБЕДА":"ПРОИГРЫШ")+'</b></div>').join("")||'<div class="empty">История пуста</div>')+'</section>';
- $("#redeemPromo").onclick=async()=>{try{const d=await api("/api/upgrader/promo/redeem",{code:$("#promoCode").value});toast("Начислено "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}};
+ $(".topup-option").forEach(button=>button.onclick=()=>startTopup(Number(button.dataset.topup)));
+ $("#redeemPromo").onclick=async()=>{try{const d=await api("/api/upgrader/promo/redeem",{code:$("#promoCode").value});toast(d.type==="nft"?"🎉 Выпал NFT: "+d.giftName:"Начислено "+money(d.amount)+" ⭐");await refresh()}catch(e){toast(e.message)}};
 }
 async function loadCatalog(){
  const d=await api("/api/upgrader/catalog");
