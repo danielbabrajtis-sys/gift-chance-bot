@@ -494,6 +494,41 @@ class GiftLogicTests(unittest.TestCase):
         self.assertEqual(json.loads(plain.body), payload)
 
 
+    def test_upgrader_catalog_refresh_is_background_and_single_flight(self):
+        calls = 0
+
+        async def fake_refresh():
+            nonlocal calls
+            calls += 1
+            await asyncio.sleep(0.02)
+            data = {
+                "gifts": [{"key": "nft_market_test", "name": "Test NFT", "valueStars": 500, "type": "nft"}],
+                "updatedAt": "2027-01-02T00:00:00+00:00",
+                "nftCount": 1,
+            }
+            main._UPGRADER_MARKET_CACHE.update({"at": time.time(), "data": data})
+            return data
+
+        request = SimpleNamespace(headers={})
+
+        async def exercise():
+            first, second = await asyncio.gather(
+                main.upgrader_catalog_api(request),
+                main.upgrader_catalog_api(request),
+            )
+            self.assertTrue(json.loads(first.text)["refreshing"])
+            self.assertTrue(json.loads(second.text)["refreshing"])
+            await asyncio.sleep(0.05)
+            third = await main.upgrader_catalog_api(request)
+            payload = json.loads(third.text)
+            self.assertFalse(payload["refreshing"])
+            self.assertEqual(payload["nftCount"], 1)
+
+        with patch.object(main, "_UPGRADER_MARKET_CACHE", {"at": 0, "data": None}), patch.object(main, "_UPGRADER_MARKET_REFRESH_TASK", None), patch.object(main, "_refresh_upgrader_catalog", new=AsyncMock(side_effect=fake_refresh)):
+            asyncio.run(exercise())
+        self.assertEqual(calls, 1)
+
+
 class FakeMessage:
     def __init__(self, user, text="/gift"):
         self.from_user = user
