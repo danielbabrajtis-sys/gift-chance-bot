@@ -506,7 +506,7 @@ class GiftLogicTests(unittest.TestCase):
                 "updatedAt": "2027-01-02T00:00:00+00:00",
                 "nftCount": 1,
             }
-            main._UPGRADER_MARKET_CACHE.update({"at": time.time(), "data": data})
+            main._UPGRADER_MARKET_CACHE.update({"at": main.time.time(), "data": data})
             return data
 
         request = SimpleNamespace(headers={})
