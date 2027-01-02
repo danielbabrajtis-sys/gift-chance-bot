@@ -5590,6 +5590,105 @@ _UPGRADER_MARKET_REFRESH_TASK = None
 _TELEGRAM_GIFT_FILE_IDS = {}
 
 
+STARPRICE_SECRET_FILE = os.path.join(os.path.dirname(DB_NAME) or ".", ".starprice.env")
+
+
+def _load_starprice_api_key():
+    env_key = os.getenv("STARPRICE_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    try:
+        with open(STARPRICE_SECRET_FILE, "r", encoding="utf-8") as secret_file:
+            for line in secret_file:
+                if line.startswith("STARPRICE_API_KEY="):
+                    return line.partition("=")[2].strip()
+    except FileNotFoundError:
+        pass
+    except Exception:
+        logger.warning("Не удалось прочитать локальный файл ключа StarPrice")
+    return ""
+
+
+def _store_starprice_api_key(api_key):
+    if not isinstance(api_key, str) or not api_key.startswith("spg_") or any(ch in api_key for ch in "\r\n"):
+        raise ValueError("Invalid StarPrice project key")
+    directory = os.path.dirname(STARPRICE_SECRET_FILE) or "."
+    os.makedirs(directory, exist_ok=True)
+    temp_path = STARPRICE_SECRET_FILE + ".tmp"
+    fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as secret_file:
+            secret_file.write("STARPRICE_API_KEY=" + api_key + "\n")
+            secret_file.flush()
+            os.fsync(secret_file.fileno())
+        os.replace(temp_path, STARPRICE_SECRET_FILE)
+        os.chmod(STARPRICE_SECRET_FILE, 0o600)
+    except Exception:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+        raise
+
+
+async def ensure_starprice_api_key():
+    """Load an existing project key or create one from an owner-provided temporary setup token."""
+    existing_key = _load_starprice_api_key()
+    if existing_key:
+        return existing_key
+    setup_token = os.getenv("STARPRICE_SETUP_TOKEN", "").strip()
+    if not setup_token:
+        return ""
+    setup_url = "https://starprice.me/api/v1/setup/gifts"
+    headers = {"Authorization": "Bearer " + setup_token, "Accept": "application/json"}
+    timeout = aiohttp.ClientTimeout(total=15, connect=4, sock_read=10)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(setup_url, headers=headers, allow_redirects=False) as response:
+                if response.status != 200:
+                    logger.warning("StarPrice setup check failed with HTTP %s; no key was created", response.status)
+                    return ""
+                setup_state = await response.json(content_type=None)
+            if not isinstance(setup_state, dict) or "project" not in setup_state:
+                logger.warning("StarPrice setup check returned an unexpected response; no key was created")
+                return ""
+            if setup_state.get("project"):
+                logger.warning("StarPrice setup token is already linked to a project; refusing to create another key")
+                return ""
+            async with session.post(
+                setup_url,
+                headers={**headers, "Content-Type": "application/json"},
+                json={"project": "Gift Chance Bot"},
+                allow_redirects=False,
+            ) as response:
+                if response.status != 201:
+                    logger.warning("StarPrice project key issuance failed with HTTP %s; no automatic retry", response.status)
+                    return ""
+                setup_result = await response.json(content_type=None)
+        api_key = setup_result.get("api_key") if isinstance(setup_result, dict) else None
+        if not isinstance(api_key, str) or not api_key.startswith("spg_"):
+            logger.warning("StarPrice setup response did not contain a valid project key; secret was not persisted")
+            return ""
+        try:
+            _store_starprice_api_key(api_key)
+        except Exception:
+            logger.exception("Could not securely persist the StarPrice project key; temporary setup access was not closed")
+            return ""
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.delete(setup_url, headers=headers, allow_redirects=False) as response:
+                    if response.status not in (200, 204):
+                        logger.warning("StarPrice temporary setup access could not be closed (HTTP %s)", response.status)
+        except Exception:
+            logger.warning("StarPrice temporary setup access could not be closed; remove STARPRICE_SETUP_TOKEN from Railway variables")
+        os.environ.pop("STARPRICE_SETUP_TOKEN", None)
+        logger.info("StarPrice project key stored securely; temporary setup access closed")
+        return api_key
+    except Exception:
+        logger.warning("StarPrice delegated setup failed; no credentials were logged", exc_info=True)
+        return ""
+
+
 def upgrader_catalog_response(data, request):
     """Return compact JSON and use gzip when the client supports it."""
     body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -5656,7 +5755,7 @@ async def _refresh_upgrader_catalog():
                     UPGRADER_GIFTS[key] = (item.get("emoji") or "🎁", item.get("name") or "Подарок Telegram", int(item.get("valueStars") or 0), 0.0)
 
     collectibles, nft_updated = [], None
-    starprice_key = os.getenv("STARPRICE_API_KEY", "").strip()
+    starprice_key = await ensure_starprice_api_key()
     starprice_headers = {"Accept":"application/json","User-Agent":"GiftChanceUpgrader/2.3"}
     starprice_base = "https://starprice.me" if starprice_key else "https://starprice.net"
     if starprice_key:
