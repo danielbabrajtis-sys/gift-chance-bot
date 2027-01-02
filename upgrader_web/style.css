@@ -756,3 +756,35 @@ header{
 .source-pick{padding:38px 5px 12px!important;min-width:0}
 .stake-add{top:7px;right:7px}
 @media(max-width:370px){.duel{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:6px!important}}
+
+
+/* Withdrawal request panels */
+.withdrawal-panel,.withdrawal-admin-panel{border-color:#79505a;background:linear-gradient(145deg,#24151c,#130d12)}
+.withdrawal-panel .withdraw-fee{display:block;color:#e8bd80;font-size:11px;margin:9px 2px}
+.withdraw-row,.withdraw-admin-card{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-top:1px solid #ffffff16}
+.withdraw-row{flex-direction:row;align-items:center;justify-content:space-between}
+.withdraw-row>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.withdraw-row small,.withdraw-admin-card small{color:#bda8ad;font-size:10px}
+.withdraw-admin-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.withdraw-admin-card .field{margin:0}
+.withdraw-admin-actions .small-action{font-size:9px;padding:10px 5px}
+.withdrawal-panel .action{margin-top:10px}
+.withdrawal-panel .section-title{margin-top:20px}
+.withdrawal-admin-panel{border-color:#a66a39}
+.withdrawal-admin-panel .sub{margin:8px 0 12px;color:#cbb6b5;font-size:11px;line-height:1.5}
+
+/* Put the stake add control in the same visual center as the target picker. */
+.source-pick{position:relative}
+.stake-add{
+ top:50%!important;left:50%!important;right:auto!important;
+ transform:translate(-50%,-50%)!important;
+ z-index:4;
+ width:40px!important;height:40px!important;
+ border:1px solid #747982!important;
+ border-radius:50%!important;
+ background:linear-gradient(145deg,#858a91,#666b72)!important;
+ color:#fff!important;
+ box-shadow:inset 0 1px 2px #ffffff35,0 3px 9px #0008!important;
+}
+.stake-add:active{transform:translate(-50%,-50%) scale(.94)!important}
+@media(min-width:900px){.stake-add{width:52px!important;height:52px!important}}
