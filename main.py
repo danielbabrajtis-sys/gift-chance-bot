@@ -5647,11 +5647,22 @@ async def upgrader_catalog_api(request):
 
     collectibles, nft_updated = [], None
     try:
+        starprice_key = os.getenv("STARPRICE_API_KEY", "").strip()
+        starprice_headers = {"Accept":"application/json","User-Agent":"GiftChanceUpgrader/2.2"}
+        if starprice_key:
+            starprice_headers["X-API-Key"] = starprice_key
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get("https://starprice.me/api/v1/gifts", headers={"Accept":"application/json","User-Agent":"GiftChanceUpgrader/2.1"}) as response:
+            # The legacy .net endpoint is public; the current .me endpoint requires an API key.
+            async with session.get("https://starprice.net/api/v1/gifts", headers=starprice_headers) as response:
                 if response.status != 200:
-                    raise RuntimeError(f"StarPrice HTTP {response.status}")
-                raw = await response.json(content_type=None)
+                    if not starprice_key:
+                        raise RuntimeError(f"StarPrice public API HTTP {response.status}; configure STARPRICE_API_KEY for starprice.me")
+                    async with session.get("https://starprice.me/api/v1/gifts", headers=starprice_headers) as current_response:
+                        if current_response.status != 200:
+                            raise RuntimeError(f"StarPrice HTTP {current_response.status}")
+                        raw = await current_response.json(content_type=None)
+                else:
+                    raw = await response.json(content_type=None)
         rows = raw if isinstance(raw, list) else raw.get("gifts", raw.get("collections", []))
         nft_updated = raw.get("updated_at") if isinstance(raw, dict) else None
         for row in rows:
@@ -5660,31 +5671,21 @@ async def upgrader_catalog_api(request):
             rates = row.get("rates") if isinstance(row.get("rates"), dict) else {}
             star_rub, gram_rub = rates.get("star_rub"), rates.get("gram_rub")
             def market_star_value(offers, floor):
+                # The upgrader uses only the Telegram in-app marketplace floor,
+                # denominated in Stars. Never convert or fall back to GRAM/TON/fiat.
                 candidates = list(offers) if isinstance(offers, list) else []
                 if isinstance(floor, dict):
                     candidates.append(floor)
-                def to_stars(offer):
+                values = []
+                for offer in candidates:
                     if not isinstance(offer, dict):
-                        return None
-                    rub = offer.get("rub")
-                    currency = str(offer.get("currency", "")).upper()
+                        continue
+                    market = str(offer.get("market") or offer.get("source") or offer.get("marketplace") or "").lower()
+                    currency = str(offer.get("currency") or "").upper()
                     price = offer.get("price")
-                    if isinstance(rub, (int, float)) and rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
-                        return float(rub) / float(star_rub)
-                    if currency == "STARS" and isinstance(price, (int, float)) and price > 0:
-                        return float(price)
-                    if currency in ("GRAM", "TON") and isinstance(price, (int, float)) and price > 0 and isinstance(gram_rub, (int, float)) and gram_rub > 0 and isinstance(star_rub, (int, float)) and star_rub > 0:
-                        return float(price) * float(gram_rub) / float(star_rub)
-                    return None
-                telegram_candidates = [
-                    offer for offer in candidates
-                    if any(token in str(offer.get(field) or "").lower()
-                           for field in ("market", "source", "marketplace", "venue")
-                           for token in ("telegram", "t.me"))
-                ]
-                preferred = telegram_candidates or candidates
-                values = [value for value in (to_stars(offer) for offer in preferred) if value and value > 0]
-                return max(1, int(round(min(values)))) if values else 0
+                    if market in ("telegram", "t.me", "telegram marketplace") and currency == "STARS" and isinstance(price, (int, float)) and price > 0:
+                        values.append(int(round(price)))
+                return min(values) if values else 0
             slug, gift_name = str(row.get("slug") or ""), str(row.get("name") or row.get("slug") or "Telegram collectible")
             fragment_image_name = re.sub(r"[^A-Za-z0-9]", "", gift_name) or slug.replace("-", "")
             cdn_image_name = re.sub(r"[^a-z0-9]+", "_", gift_name.lower()).strip("_")
@@ -5700,13 +5701,14 @@ async def upgrader_catalog_api(request):
                 model_name=str(model.get("name") or model_slug)
                 image=model.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp"
                 UPGRADER_GIFTS[key]=("💎",gift_name+" · "+model_name,value,0.0)
+                telegram_offer = next((offer for offer in (model.get("offers") or []) if isinstance(offer,dict) and str(offer.get("market") or "").lower()=="telegram" and str(offer.get("currency") or "").upper()=="STARS"), None)
                 collectibles.append({"key":key,"slug":slug,"modelSlug":model_slug,
                     "name":gift_name+" · "+model_name,"image":image,"imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp","valueStars":value,
-                    "type":"nft","canBuy":False,"marketPrice":mf.get("price"),
-                    "currency":mf.get("currency"),"market":mf.get("market"),
-                    "updatedAt":mf.get("updated_at") or row.get("updated_at"),"url":row.get("url"),
-                    "marketFloor":mf.get("price"),"marketCurrency":mf.get("currency"),
-                    "marketRub":mf.get("rub"),"marketName":mf.get("market")})
+                    "type":"nft","canBuy":False,"marketPrice":value or None,
+                    "currency":"STARS" if value else None,"market":"telegram" if value else None,
+                    "updatedAt":(telegram_offer or {}).get("updated_at") or row.get("updated_at"),"url":row.get("url"),
+                    "marketFloor":value or None,"marketCurrency":"STARS" if value else None,
+                    "marketRub":None,"marketName":"Telegram Marketplace" if value else None})
                 if value > 0: priced_models += 1
             if not priced_models:
                 floor=row.get("floor") if isinstance(row.get("floor"),dict) else {}
@@ -5714,11 +5716,12 @@ async def upgrader_catalog_api(request):
                 if slug and value>0:
                     key="nft_market_"+slug
                     UPGRADER_GIFTS[key]=("💎",gift_name,value,0.0)
+                    telegram_offer = next((offer for offer in (row.get("offers") or []) if isinstance(offer,dict) and str(offer.get("market") or "").lower()=="telegram" and str(offer.get("currency") or "").upper()=="STARS"), None)
                     collectibles.append({"key":key,"slug":slug,"name":gift_name,
                         "image":row.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp","imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp","valueStars":value,"type":"nft",
-                        "canBuy":False,"marketPrice":floor.get("price"),"currency":floor.get("currency"),
-                        "market":floor.get("market"),"updatedAt":floor.get("updated_at") or row.get("updated_at"),
-                        "url":row.get("url")})
+                        "canBuy":False,"marketPrice":value,"currency":"STARS" if value else None,
+                        "market":"telegram" if value else None,"updatedAt":(telegram_offer or {}).get("updated_at") or row.get("updated_at"),
+                        "url":row.get("url)})
     except Exception as exc:
         logger.warning("Не удалось получить рыночные Telegram NFT: %s", exc)
         if cached:
