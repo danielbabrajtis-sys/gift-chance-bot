@@ -1,5 +1,6 @@
 import os
 import io
+import gzip
 import sqlite3
 import random
 import asyncio
@@ -5583,20 +5584,33 @@ def verify_webapp_init_data(init_data):
         logger.exception("Mini App auth rejected: malformed initData")
         return None
 
+UPGRADER_MARKET_CACHE_TTL = 900  # StarPrice refreshes Telegram marketplace prices about every 15 minutes.
 _UPGRADER_MARKET_CACHE = {"at": 0, "data": None}
+_UPGRADER_MARKET_REFRESH_TASK = None
 _TELEGRAM_GIFT_FILE_IDS = {}
 
-async def upgrader_catalog_api(request):
-    """Combine official Telegram Star gifts with collectible NFT market listings."""
+
+def upgrader_catalog_response(data, request):
+    """Return compact JSON and use gzip when the client supports it."""
+    body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+    if "gzip" in str(request.headers.get("Accept-Encoding", "")).lower():
+        body = gzip.compress(body, compresslevel=5)
+        headers["Content-Encoding"] = "gzip"
+    return web.Response(body=body, headers=headers, content_type="application/json")
+
+
+async def _refresh_upgrader_catalog():
+    """Fetch and cache the Telegram gift and NFT market catalogue."""
     now = time.time()
     cached = _UPGRADER_MARKET_CACHE.get("data")
-    if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < 300:
+    if cached and now - _UPGRADER_MARKET_CACHE.get("at", 0) < UPGRADER_MARKET_CACHE_TTL:
         for key in [key for key in UPGRADER_GIFTS if key.startswith("tg_")]:
             UPGRADER_GIFTS.pop(key, None)
         for item in cached.get("gifts", []):
             if item.get("type") == "regular" and str(item.get("key") or "").startswith("tg_"):
                 UPGRADER_GIFTS[item["key"]] = (item.get("emoji") or "🎁", item.get("name") or "Подарок Telegram", int(item.get("valueStars") or 0), 0.0)
-        return web.json_response(cached, headers={"Cache-Control": "public, max-age=60"})
+        return cached
     regular, collectibles = [], []
     telegram_updated = datetime.now(timezone.utc).isoformat()
     timeout = aiohttp.ClientTimeout(total=8, connect=3, sock_read=5)
@@ -5629,13 +5643,9 @@ async def upgrader_catalog_api(request):
             gift_names = {"🧸":"Мишка","🏆":"Кубок","❤️":"Сердце","🌹":"Роза","🎂":"Торт","🍾":"Шампанское","💐":"Букет","🚀":"Ракета","💍":"Кольцо","💎":"Алмаз"}
             name = ("Сердечко Telegram" if emoji in ("❤️", "❤", "💗", "💖") else gift_names.get(emoji, "Подарок") + " Telegram")
             UPGRADER_GIFTS[key] = (emoji, name, stars, 0.0)
-            regular.append({"key":key,"giftId":gift_id,"name":name,"emoji":emoji,
+            regular.append({"key":key,"name":name,"emoji":emoji,
                 "image":f"/api/upgrader/gift-image/{gift_id}" if file_id else "",
-                "valueStars":stars,"priceStars":stars,"currency":"STARS",
-                "type":"regular","canBuy":True,
-                "upgradeStarCount":int(row.get("upgrade_star_count") or 0),
-                "totalCount":row.get("total_count"),"remainingCount":row.get("remaining_count"),
-                "updatedAt":telegram_updated})
+                "valueStars":stars,"type":"regular"})
     except Exception as exc:
         logger.warning("Не удалось получить официальные Telegram gifts: %s", exc)
         if cached:
@@ -5646,56 +5656,59 @@ async def upgrader_catalog_api(request):
                     UPGRADER_GIFTS[key] = (item.get("emoji") or "🎁", item.get("name") or "Подарок Telegram", int(item.get("valueStars") or 0), 0.0)
 
     collectibles, nft_updated = [], None
+    starprice_key = os.getenv("STARPRICE_API_KEY", "").strip()
+    starprice_headers = {"Accept":"application/json","User-Agent":"GiftChanceUpgrader/2.3"}
+    starprice_base = "https://starprice.me" if starprice_key else "https://starprice.net"
+    if starprice_key:
+        # Never send project credentials to the legacy host or through a redirect.
+        starprice_headers["X-API-Key"] = starprice_key
     try:
-        starprice_key = os.getenv("STARPRICE_API_KEY", "").strip()
-        starprice_headers = {"Accept":"application/json","User-Agent":"GiftChanceUpgrader/2.2"}
-        if starprice_key:
-            starprice_headers["X-API-Key"] = starprice_key
-        starprice_base = "https://starprice.net"
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            # The legacy .net endpoint is public; the current .me endpoint requires an API key.
             async with session.get(starprice_base + "/api/v1/gifts", headers=starprice_headers) as response:
                 if response.status != 200:
-                    if not starprice_key:
-                        raise RuntimeError(f"StarPrice public API HTTP {response.status}; configure STARPRICE_API_KEY for starprice.me")
-                    starprice_base = "https://starprice.me"
-                    async with session.get(starprice_base + "/api/v1/gifts", headers=starprice_headers) as current_response:
-                        if current_response.status != 200:
-                            raise RuntimeError(f"StarPrice HTTP {current_response.status}")
-                        raw = await current_response.json(content_type=None)
-                else:
-                    raw = await response.json(content_type=None)
+                    raise RuntimeError(f"StarPrice HTTP {response.status}")
+                raw = await response.json(content_type=None)
         rows = raw if isinstance(raw, list) else raw.get("gifts", raw.get("collections", []))
         nft_updated = raw.get("updated_at") if isinstance(raw, dict) else None
+        # StarPrice project keys are limited to 60 requests per minute.
+        # Space collection requests so a complete 126-collection refresh stays within quota.
+        starprice_rate_lock = asyncio.Lock()
+        starprice_last_request = [time.monotonic()]
         # The list endpoint may contain collection summaries only. Hydrate each
         # collection once so individual models (e.g. Lunar Snake variants) have
         # their own Telegram-Stars floor instead of one shared collection price.
         if rows and not any(isinstance(row, dict) and isinstance(row.get("models"), list) for row in rows):
-            semaphore = asyncio.Semaphore(8)
-            async def fetch_collection_details(row):
-                if not isinstance(row, dict):
-                    return row
-                slug = str(row.get("slug") or "")
-                if not slug:
-                    return row
-                try:
-                    async with semaphore:
-                        async with aiohttp.ClientSession(timeout=timeout) as detail_session:
+            semaphore = asyncio.Semaphore(12)
+            connector = aiohttp.TCPConnector(limit=16, ttl_dns_cache=300)
+            async with aiohttp.ClientSession(timeout=timeout, connector=connector) as detail_session:
+                async def fetch_collection_details(row):
+                    if not isinstance(row, dict):
+                        return row
+                    slug = str(row.get("slug") or "")
+                    if not slug:
+                        return row
+                    try:
+                        async with semaphore:
+                            if starprice_key:
+                                async with starprice_rate_lock:
+                                    delay = 1.05 - (time.monotonic() - starprice_last_request[0])
+                                    if delay > 0:
+                                        await asyncio.sleep(delay)
+                                    starprice_last_request[0] = time.monotonic()
                             async with detail_session.get(starprice_base + "/api/v1/gifts/" + urllib.parse.quote(slug, safe=""), headers=starprice_headers) as detail_response:
                                 if detail_response.status != 200:
+                                    logger.debug("StarPrice collection %s returned HTTP %s", slug, detail_response.status)
                                     return row
                                 detail = await detail_response.json(content_type=None)
-                    if isinstance(detail, dict):
-                        return detail.get("gift") if isinstance(detail.get("gift"), dict) and isinstance(detail.get("model"), dict) else detail
-                except Exception as detail_exc:
-                    logger.debug("Не удалось загрузить модели StarPrice для %s: %s", slug, detail_exc)
-                return row
-            rows = await asyncio.gather(*(fetch_collection_details(row) for row in rows))
+                        if isinstance(detail, dict):
+                            return detail.get("gift") if isinstance(detail.get("gift"), dict) and isinstance(detail.get("model"), dict) else detail
+                    except Exception as detail_exc:
+                        logger.debug("Не удалось загрузить модели StarPrice для %s: %s", slug, detail_exc)
+                    return row
+                rows = await asyncio.gather(*(fetch_collection_details(row) for row in rows))
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            rates = row.get("rates") if isinstance(row.get("rates"), dict) else {}
-            star_rub, gram_rub = rates.get("star_rub"), rates.get("gram_rub")
             def market_star_value(offers, floor):
                 # The upgrader uses only the Telegram in-app marketplace floor,
                 # denominated in Stars. Never convert or fall back to GRAM/TON/fiat.
@@ -5727,14 +5740,10 @@ async def upgrader_catalog_api(request):
                 model_name=str(model.get("name") or model_slug)
                 image=model.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp"
                 UPGRADER_GIFTS[key]=("💎",gift_name+" · "+model_name,value,0.0)
-                telegram_offer = next((offer for offer in (model.get("offers") or []) if isinstance(offer,dict) and str(offer.get("market") or "").lower()=="telegram" and str(offer.get("currency") or "").upper()=="STARS"), None)
-                collectibles.append({"key":key,"slug":slug,"modelSlug":model_slug,
-                    "name":gift_name+" · "+model_name,"image":image,"imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp","valueStars":value,
-                    "type":"nft","canBuy":False,"marketPrice":value or None,
-                    "currency":"STARS" if value else None,"market":"telegram" if value else None,
-                    "updatedAt":(telegram_offer or {}).get("updated_at") or row.get("updated_at"),"url":row.get("url"),
-                    "marketFloor":value or None,"marketCurrency":"STARS" if value else None,
-                    "marketRub":None,"marketName":"Telegram Marketplace" if value else None})
+                collectibles.append({"key":key,
+                    "name":gift_name+" · "+model_name,"image":image,
+                    "imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp",
+                    "valueStars":value,"type":"nft"})
                 if value > 0: priced_models += 1
             if not priced_models:
                 floor=row.get("floor") if isinstance(row.get("floor"),dict) else {}
@@ -5742,12 +5751,10 @@ async def upgrader_catalog_api(request):
                 if slug and value>0:
                     key="nft_market_"+slug
                     UPGRADER_GIFTS[key]=("💎",gift_name,value,0.0)
-                    telegram_offer = next((offer for offer in (row.get("offers") or []) if isinstance(offer,dict) and str(offer.get("market") or "").lower()=="telegram" and str(offer.get("currency") or "").upper()=="STARS"), None)
-                    collectibles.append({"key":key,"slug":slug,"name":gift_name,
-                        "image":row.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp","imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp","valueStars":value,"type":"nft",
-                        "canBuy":False,"marketPrice":value,"currency":"STARS" if value else None,
-                        "market":"telegram" if value else None,"updatedAt":(telegram_offer or {}).get("updated_at") or row.get("updated_at"),
-                        "url":row.get("url")})
+                    collectibles.append({"key":key,"name":gift_name,
+                        "image":row.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp",
+                        "imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp",
+                        "valueStars":value,"type":"nft"})
     except Exception as exc:
         logger.warning("Не удалось получить рыночные Telegram NFT: %s", exc)
         if cached:
@@ -5775,16 +5782,60 @@ async def upgrader_catalog_api(request):
                         VALUES(?,?,?,?,?,?) ON CONFLICT(gift_key,day_key) DO UPDATE SET
                         price_stars=excluded.price_stars,currency=excluded.currency,
                         market_price=excluded.market_price,captured_at=excluded.captured_at""",
-                        (item["key"],day,int(item["valueStars"]),str(item.get("currency") or "STARS"),
-                         float(item["marketPrice"]) if isinstance(item.get("marketPrice"),(int,float)) else None,captured))
+                        (item["key"],day,int(item["valueStars"]), "STARS",
+                         float(item["valueStars"]) if item.get("type") == "nft" else None,captured))
     except Exception:
         logger.exception("Не удалось сохранить историю цен каталога")
     data={"gifts":gifts,"updatedAt":datetime.now(timezone.utc).isoformat(),
         "telegramUpdatedAt":telegram_updated,"nftUpdatedAt":nft_updated,
-        "source":"Telegram + StarPrice","sourceUrl":"https://starprice.net/gifts",
+        "source":"Telegram + StarPrice","sourceUrl":"https://starprice.me/gifts",
         "regularCount":len(regular),"nftCount":len(collectibles)}
-    _UPGRADER_MARKET_CACHE.update({"at":now,"data":data})
-    return web.json_response(data,headers={"Cache-Control":"public, max-age=60"})
+    _UPGRADER_MARKET_CACHE.update({"at":time.time(),"data":data})
+    return data
+
+
+def _log_upgrader_market_refresh(task):
+    try:
+        task.result()
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        logger.exception("Фоновое обновление NFT-каталога завершилось ошибкой")
+
+
+def _start_upgrader_market_refresh():
+    global _UPGRADER_MARKET_REFRESH_TASK
+    if _UPGRADER_MARKET_REFRESH_TASK is not None and not _UPGRADER_MARKET_REFRESH_TASK.done():
+        return _UPGRADER_MARKET_REFRESH_TASK
+    _UPGRADER_MARKET_REFRESH_TASK = asyncio.create_task(_refresh_upgrader_catalog())
+    _UPGRADER_MARKET_REFRESH_TASK.add_done_callback(_log_upgrader_market_refresh)
+    return _UPGRADER_MARKET_REFRESH_TASK
+
+
+async def upgrader_catalog_api(request):
+    """Serve the last catalogue immediately and refresh stale data in the background."""
+    cached = _UPGRADER_MARKET_CACHE.get("data")
+    task = _UPGRADER_MARKET_REFRESH_TASK
+    refreshing = task is not None and not task.done()
+    if not cached or time.time() - _UPGRADER_MARKET_CACHE.get("at", 0) >= UPGRADER_MARKET_CACHE_TTL:
+        task = _start_upgrader_market_refresh()
+        refreshing = not task.done()
+    if cached:
+        data = dict(cached)
+    else:
+        data = {
+            "gifts": [],
+            "updatedAt": None,
+            "telegramUpdatedAt": None,
+            "nftUpdatedAt": None,
+            "source": "Telegram + StarPrice",
+            "sourceUrl": "https://starprice.me/gifts",
+            "regularCount": 0,
+            "nftCount": 0,
+        }
+    data["refreshing"] = refreshing
+    return upgrader_catalog_response(data, request)
+
 
 async def upgrader_gift_image_api(request):
     gift_id=request.match_info.get("gift_id","")

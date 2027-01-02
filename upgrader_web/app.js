@@ -2,7 +2,7 @@
 const tg=window.Telegram?.WebApp||null;
 if(tg){tg.ready();tg.expand()}
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
-let page="upgrade",state=null,catalog=[],catalogUpdatedAt="",selectedSource="",selectedSources=[],selectedUnitIds=[],selectedTarget="",busy=false,fastSpin=false,caseOpening=false,stake=1,sourceMode="",targetKind="all",targetMultiplier="all",marketCart={};
+let page="upgrade",state=null,catalog=[],catalogUpdatedAt="",catalogRefreshing=false,catalogRetryTimer=null,selectedSource="",selectedSources=[],selectedUnitIds=[],selectedTarget="",busy=false,fastSpin=false,caseOpening=false,stake=1,sourceMode="",targetKind="all",targetMultiplier="all",marketCart={};
 const preloadedImages=new Map();
 const tgUser=tg?.initDataUnsafe?.user||{};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -14,6 +14,17 @@ const image=x=>x?.image||x?.imageUrl||"";
 function warmImage(x){const url=image(x);if(!url)return Promise.resolve(null);if(preloadedImages.has(url))return preloadedImages.get(url);const promise=new Promise(resolve=>{const img=new Image();img.decoding="async";img.onload=async()=>{try{if(img.decode)await img.decode()}catch(_){}resolve(img)};img.onerror=()=>resolve(null);img.src=url;if(img.complete&&img.naturalWidth>0)resolve(img)});preloadedImages.set(url,promise);return promise}
 async function preloadNftImages(onProgress=()=>{}){const urls=[...new Set(catalog.filter(isNft).map(image).filter(Boolean))];let index=0,done=0;onProgress(0,urls.length);const worker=async()=>{while(index<urls.length){const url=urls[index++];await warmImage({image:url});done++;onProgress(done,urls.length)}};await Promise.all(Array.from({length:Math.min(6,urls.length)},worker));onProgress(urls.length,urls.length)}
 function isNft(x){return String(x?.key||"").startsWith("nft_")||x?.key==="nft"||x?.type==="nft"}
+function randomCatalogTeaser(count=25){
+ const sample=[];let seen=0;
+ for(const gift of catalog){
+  if(gift.type!=="regular"&&!isNft(gift))continue;
+  const entry={...gift,type:isNft(gift)?"nft":"gift"};
+  if(sample.length<count)sample.push(entry);
+  else{const index=Math.floor(Math.random()*(seen+1));if(index<count)sample[index]=entry}
+  seen++;
+ }
+ return sample;
+}
 function art(x,showImage=true){
  const fallback='<div class="gift-art-placeholder" aria-hidden="true"></div>';
  if(!showImage||!image(x))return fallback;
@@ -45,7 +56,7 @@ function updateHeader(){
   trigger.dataset.bound="1";
   trigger.onclick=()=>{menu.hidden=!menu.hidden;trigger.setAttribute("aria-expanded",String(!menu.hidden))};
   document.addEventListener("click",event=>{if(!event.target.closest(".header-user")){menu.hidden=true;trigger.setAttribute("aria-expanded","false")}});
-  $("[data-header-action]").forEach(button=>button.onclick=()=>{
+  $$("[data-header-action]").forEach(button=>button.onclick=()=>{
    const action=button.dataset.headerAction;menu.hidden=true;page="profile";render();
    if(action==="topup"||action==="withdraw")setTimeout(()=>document.getElementById(action==="topup"?"topupPanel":"withdrawPanel")?.scrollIntoView({behavior:"smooth",block:"center"}),80);
   });
@@ -145,21 +156,31 @@ function openCatalog(){
  const all=sourceMode==="stars"?catalog.concat(starsTargets()):catalog;
  const allowed=all.filter(x=>targetAllowed(x,base,source)).sort((a,b)=>targetValue(a)-targetValue(b));
  targetKind="all";targetMultiplier="all";
+ let targetLimit=36;
  const kinds=sourceMode==="stars"?[["all","Все"],["regular","Подарки"],["nft","NFT"],["stars","Звёзды"]]:[["all","Все"],["regular","Подарки"],["nft","NFT"]];
  const kindMarkup='<div class="filter-row target-kinds">'+kinds.map(([key,label],i)=>'<button class="filter '+(i===0?'active':'')+'" data-kind="'+key+'">'+label+'</button>').join("")+'</div>';
  const multMarkup='<div class="filter-row target-multipliers"><button class="filter active" data-mult="all">Любой x</button><button class="filter" data-mult="1.5">x1.5</button><button class="filter" data-mult="2">x2</button><button class="filter" data-mult="3">x3</button></div>';
- const renderTargets=list=>list.length?'<div class="grid" id="catalogGrid">'+list.map(x=>giftCard(x,false,base)).join("")+'</div>':'<div class="empty">Нет подходящих целей с таким множителем</div>';
+ const renderTargets=list=>{
+  if(!list.length)return '<div class="empty">'+(catalogRefreshing?'Каталог NFT обновляется…':'Нет подходящих целей с таким множителем')+'</div>';
+  const visible=list.slice(0,targetLimit);
+  const more=list.length>targetLimit?'<button type="button" class="action market-load-more" id="targetLoadMore">Показать ещё · '+Math.min(36,list.length-targetLimit)+' из '+(list.length-targetLimit)+'</button>':'';
+  return '<div class="grid" id="catalogGrid">'+visible.map(x=>giftCard(x,false,base)).join("")+'</div>'+more;
+ };
  modal("ВЫБОР ЦЕЛИ",kindMarkup+multMarkup+'<input class="field" id="searchGift" placeholder="Поиск подарка или NFT"><div id="targetResults">'+renderTargets(allowed)+'</div>');
- const bindTargets=()=>{$$("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{const chosen=item(btn.dataset.key);if(chosen&&isNft(chosen))warmImage(chosen);selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()})};
- const show=()=>{
+ const bindTargets=()=>{
+  $$("#catalogGrid .gift").forEach(btn=>btn.onclick=()=>{const chosen=item(btn.dataset.key);if(chosen&&isNft(chosen))warmImage(chosen);selectedTarget=btn.dataset.key;$("#modal").innerHTML="";render()});
+  const more=$("#targetLoadMore");if(more)more.onclick=()=>{targetLimit+=36;show(false)};
+ };
+ const show=(reset=true)=>{
+  if(reset)targetLimit=36;
   let list=allowed.filter(x=>targetKind==="all"||(targetKind==="nft"?isNft(x):targetKind==="regular"?(!isNft(x)&&x.type!=="stars"):x.type===targetKind));
   if(targetMultiplier!=="all"){const m=Number(targetMultiplier);list=list.filter(x=>{const ratio=targetValue(x)/base;return ratio>=m*.90&&ratio<=m*1.10})}
-  const q=($("#searchGift")?.value||"").toLowerCase();list=list.filter(x=>String(x.name||"").toLowerCase().includes(q));
+  const q=($("#searchGift")?.value||"").trim().toLowerCase();list=list.filter(x=>String(x.name||"").toLowerCase().includes(q));
   $("#targetResults").innerHTML=renderTargets(list);bindTargets();
  };
  $$(".target-kinds .filter").forEach(btn=>btn.onclick=()=>{targetKind=btn.dataset.kind;$(".target-kinds .active")?.classList.remove("active");btn.classList.add("active");show()});
  $$(".target-multipliers .filter").forEach(btn=>btn.onclick=()=>{targetMultiplier=btn.dataset.mult;$(".target-multipliers .active")?.classList.remove("active");btn.classList.add("active");show()});
- $("#searchGift").oninput=show;bindTargets();
+ $("#searchGift").oninput=()=>show();bindTargets();
 }
 async function spinPointer(serverAngle){
  const rotor=$("#roulettePointer");if(!rotor)return;
@@ -224,13 +245,22 @@ function inventoryPage(){
  $$("[data-claim]").forEach(btn=>btn.onclick=async()=>{try{const d=await api("/api/upgrader/claim",{key:btn.dataset.claim});toast(d.message||"Заявка отправлена");await refresh()}catch(e){toast(e.message)}});
 }
 function marketPage(){
- const regular=catalog.filter(x=>x.type==="regular"),nfts=catalog.filter(isNft).sort((a,b)=>targetValue(a)-targetValue(b));
- const nftCards=nfts.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>'+(x.valueStars>0?'Минимум на Telegram: '+money(x.valueStars)+' ⭐':'Нет предложений за ⭐')+'</small></div>').join("");
+ const regular=catalog.filter(x=>x.type==="regular"),nfts=catalog.filter(isNft).sort((a,b)=>{const av=Number(a.valueStars)||0,bv=Number(b.valueStars)||0;if(av===0&&bv===0)return 0;if(av===0)return 1;if(bv===0)return -1;return av-bv});
  const regularCards=regular.map(x=>giftCard(x,false)).join("");
- $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+nfts.length+'</b></span></div><div class="market-updated">Официальные цены Telegram Stars · '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+'</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts">'+(nftCards||'<div class="empty">Нет актуальных рыночных лотов</div>')+'</div>';
+ let query="",limit=36;
+ $("#view").innerHTML=heading("МАРКЕТ")+'<div class="market-stats"><span>Подарки <b>'+regular.length+'</b></span><span>NFT-модели <b>'+(catalogRefreshing&&!nfts.length?"…":nfts.length)+'</b></span></div><div class="market-updated">Рыночные цены Telegram Stars · проверено: '+(catalogUpdatedAt?new Date(catalogUpdatedAt).toLocaleString("ru-RU"):"обновляются автоматически")+' · источник StarPrice</div><input class="field" id="marketSearch" placeholder="Найти подарок или NFT"><div class="section-title">ОБЫЧНЫЕ ПОДАРКИ</div><div class="grid" id="marketRegular">'+regularCards+'</div><div class="section-title">NFT · МИНИМАЛЬНЫЕ ЦЕНЫ</div><div class="market-grid" id="marketNfts"></div><button type="button" class="action market-load-more" id="marketLoadMore" hidden>Показать ещё</button>';
  $$("#marketRegular .gift").forEach(btn=>btn.onclick=()=>openMarketBuy(btn.dataset.key));
- $("#marketSearch").oninput=()=>{const q=$("#marketSearch").value.toLowerCase();$$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(q));$$('#marketNfts .market-card').forEach(c=>c.hidden=!c.dataset.marketName.toLowerCase().includes(q))};
-
+ const renderNfts=()=>{
+  const filtered=query?nfts.filter(x=>String(x.name||"").toLowerCase().includes(query)):nfts;
+  const shown=filtered.slice(0,limit);
+  $("#marketNfts").innerHTML=shown.map(x=>'<div class="market-card" data-market-name="'+esc(x.name)+'">'+art(x,true)+'<b>'+esc(x.name)+'</b><small>'+(Number(x.valueStars)>0?'Минимум на Telegram: '+money(x.valueStars)+' ⭐':'Нет предложений за ⭐')+'</small></div>').join("")||'<div class="empty">'+(catalogRefreshing?'Обновляем рыночный каталог…':'Нет подходящих NFT')+'</div>';
+  const more=$("#marketLoadMore");
+  more.hidden=filtered.length<=limit;
+  more.textContent="Показать ещё · "+Math.min(36,filtered.length-limit)+" из "+(filtered.length-limit);
+ };
+ $("#marketSearch").oninput=()=>{query=$("#marketSearch").value.trim().toLowerCase();limit=36;$$('#marketRegular .gift').forEach(btn=>btn.hidden=!btn.textContent.toLowerCase().includes(query));renderNfts()};
+ $("#marketLoadMore").onclick=()=>{limit+=36;renderNfts()};
+ renderNfts();
 }
 function openMarketBuy(key){
  const g=catalog.find(x=>x.key===key);
@@ -263,8 +293,8 @@ async function openFreeCase(){
  try{
   const result=await api("/api/upgrader/case/open",{});
   const prize=result.prize||{};
-  const teaser=(result.teaser||catalog.filter(x=>x.type==="regular"||isNft(x)).map(x=>({...x,type:isNft(x)?"nft":"gift"})).concat([{type:"stars",name:"1 ⭐",amount:1},{type:"stars",name:"3 ⭐",amount:3},{type:"stars",name:"5 ⭐",amount:5},{type:"stars",name:"10 ⭐",amount:10}]));
-  const shuffled=teaser.slice().sort(()=>Math.random()-.5);
+  const teaser=(Array.isArray(result.teaser)&&result.teaser.length?result.teaser:randomCatalogTeaser(25)).concat([{type:"stars",name:"1 ⭐",amount:1},{type:"stars",name:"3 ⭐",amount:3},{type:"stars",name:"5 ⭐",amount:5},{type:"stars",name:"10 ⭐",amount:10}]);
+  const shuffled=teaser.slice(0,100).sort(()=>Math.random()-.5);
   const tiles=Array.from({length:25},(_,i)=>i===20?prize:shuffled.length?shuffled[i%shuffled.length]:{type:"stars",name:"Звёзды",emoji:"⭐",value:2});
   const reel='<div class="case-reel-window"><div class="case-reel-track" id="caseReelTrack">'+tiles.map(x=>'<div class="case-reel-tile">'+(x.type==="stars"?'<span class="case-star">⭐</span>':x.image?'<img src="'+esc(x.image)+'" alt="">':'<span class="case-gift">🎁</span>')+'<b>'+esc(x.name||"Подарок")+'</b><small>'+(x.type==="stars"?money(x.amount||x.value||0)+" ⭐":"Подарок")+'</small></div>').join("")+'</div><i class="case-reel-marker"></i></div>';
   modal("ОТКРЫТИЕ КЕЙСА",reel+'<div class="case-reveal-status">Кейс открывается…</div>');
@@ -302,7 +332,7 @@ async function openModeratorCase(){
  try{
   const result=await api("/api/upgrader/mod-case/open",{});
   const prize=result.prize||{};
-  const teaser=catalog.filter(x=>x.type==="regular"||isNft(x)).map(x=>({...x,type:isNft(x)?"nft":"gift"})).concat([5,6,7,8,9,14,19,24].map(n=>({type:"stars",name:n+" ⭐",amount:n,value:n})));
+  const teaser=randomCatalogTeaser(25).concat([5,6,7,8,9,14,19,24].map(n=>({type:"stars",name:n+" ⭐",amount:n,value:n})));
   const shuffled=teaser.slice().sort(()=>Math.random()-.5);
   const tiles=Array.from({length:25},(_,i)=>i===20?prize:shuffled.length?shuffled[i%shuffled.length]:{type:"stars",name:"Звёзды",emoji:"⭐",value:5});
   const reel='<div class="case-reel-window"><div class="case-reel-track" id="caseReelTrack">'+tiles.map(x=>'<div class="case-reel-tile">'+(x.type==="stars"?'<span class="case-star">⭐</span>':x.image?'<img src="'+esc(x.image)+'" alt="">':'<span class="case-gift">🎁</span>')+'<b>'+esc(x.name||"Подарок")+'</b><small>'+(x.type==="stars"?money(x.amount||x.value||0)+" ⭐":"Подарок")+'</small></div>').join("")+'</div><i class="case-reel-marker"></i></div>';
@@ -373,12 +403,21 @@ function profilePage(){
  });
  if(state?.isUpgraderAdmin)loadWithdrawalAdmin();
 }
+function scheduleCatalogRetry(){
+ if(catalogRetryTimer)clearTimeout(catalogRetryTimer);
+ catalogRetryTimer=setTimeout(()=>{loadCatalog().then(()=>{if(state)render()}).catch(error=>console.warn("Catalog retry:",error))},15000);
+}
 async function loadCatalog(){
- const d=await api("/api/upgrader/catalog");
- catalogUpdatedAt=d.updatedAt||d.nftUpdatedAt||d.telegramUpdatedAt||"";
- catalog=(d.gifts||[]).filter(x=>x.key&&Number(x.valueStars)>0);
- if(!catalog.length)throw Error("Каталог пока недоступен.");
- // NFT images load on demand when their cards become visible; do not block app startup.
+ try{
+  const d=await api("/api/upgrader/catalog");
+  catalogUpdatedAt=d.updatedAt||d.nftUpdatedAt||d.telegramUpdatedAt||"";
+  catalogRefreshing=Boolean(d.refreshing);
+  catalog=(d.gifts||[]).filter(x=>x.key);
+  if(catalogRefreshing)scheduleCatalogRetry();
+  else if(catalogRetryTimer){clearTimeout(catalogRetryTimer);catalogRetryTimer=null}
+  if(!catalog.length&&!catalogRefreshing)throw Error("Каталог пока недоступен.");
+  // NFT images load on demand; the full catalogue never blocks app startup.
+ }catch(error){scheduleCatalogRetry();throw error}
 }
 async function refresh(){state=await api("/api/upgrader/state");render()}
 async function init(){
@@ -388,8 +427,8 @@ async function init(){
   await refresh();
   if(boot){boot.classList.add("boot-ready");setTimeout(()=>boot.remove(),220)}
   loadCatalog().then(()=>{if(state)render()}).catch(error=>{console.warn("Catalog load:",error);toast("Каталог подарков пока не загрузился. Попробуй обновить страницу.")});
-  // Refresh market data every five minutes while the Mini App remains open.
-  setInterval(async()=>{try{await loadCatalog();if(page==="market")render()}catch(error){console.warn("Market refresh:",error)}},300000);
+  // Refresh market data every fifteen minutes, matching the Telegram marketplace update cadence.
+  setInterval(async()=>{try{await loadCatalog();if(page==="market")render()}catch(error){console.warn("Market refresh:",error)}},900000);
  }catch(e){
   if(boot)boot.remove();
   $("#view").innerHTML='<div class="error"><b>Не удалось открыть апгрейдер</b><br>'+esc(e.message)+'</div>';
