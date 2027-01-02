@@ -5697,8 +5697,6 @@ async def upgrader_catalog_api(request):
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            rates = row.get("rates") if isinstance(row.get("rates"), dict) else {}
-            star_rub, gram_rub = rates.get("star_rub"), rates.get("gram_rub")
             def market_star_value(offers, floor):
                 # The upgrader uses only the Telegram in-app marketplace floor,
                 # denominated in Stars. Never convert or fall back to GRAM/TON/fiat.
@@ -5730,7 +5728,6 @@ async def upgrader_catalog_api(request):
                 model_name=str(model.get("name") or model_slug)
                 image=model.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp"
                 UPGRADER_GIFTS[key]=("💎",gift_name+" · "+model_name,value,0.0)
-                telegram_offer = next((offer for offer in (model.get("offers") or []) if isinstance(offer,dict) and str(offer.get("market") or "").lower()=="telegram" and str(offer.get("currency") or "").upper()=="STARS"), None)
                 collectibles.append({"key":key,
                     "name":gift_name+" · "+model_name,"image":image,
                     "imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp",
@@ -5742,7 +5739,6 @@ async def upgrader_catalog_api(request):
                 if slug and value>0:
                     key="nft_market_"+slug
                     UPGRADER_GIFTS[key]=("💎",gift_name,value,0.0)
-                    telegram_offer = next((offer for offer in (row.get("offers") or []) if isinstance(offer,dict) and str(offer.get("market") or "").lower()=="telegram" and str(offer.get("currency") or "").upper()=="STARS"), None)
                     collectibles.append({"key":key,"name":gift_name,
                         "image":row.get("image") or f"https://fragment.com/file/gifts/{urllib.parse.quote(fragment_image_name, safe='')}/thumb.webp",
                         "imageFallback":f"https://cdn.jsdelivr.net/gh/ssamy2/TG_Photos@main/webp/by_name/{urllib.parse.quote(cdn_image_name, safe='')}.webp",
@@ -5780,7 +5776,7 @@ async def upgrader_catalog_api(request):
         logger.exception("Не удалось сохранить историю цен каталога")
     data={"gifts":gifts,"updatedAt":datetime.now(timezone.utc).isoformat(),
         "telegramUpdatedAt":telegram_updated,"nftUpdatedAt":nft_updated,
-        "source":"Telegram + StarPrice","sourceUrl":starprice_base + "/gifts",
+        "source":"Telegram + StarPrice","sourceUrl":"https://starprice.me/gifts",
         "regularCount":len(regular),"nftCount":len(collectibles)}
     _UPGRADER_MARKET_CACHE.update({"at":time.time(),"data":data})
     return upgrader_catalog_response(data, request)
