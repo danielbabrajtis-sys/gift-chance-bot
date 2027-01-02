@@ -5976,11 +5976,15 @@ async def upgrader_admin_api(request):
                 db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,target_id,details) VALUES(?,?,?,?)",(actor,action,target,nickname))
             return web.json_response({"ok":True})
         if action=="create_promo":
-            code=str(body.get("code") or "").strip().upper(); amount=int(body.get("amount") or 0); limit=int(body.get("maxUses") or 0)
-            if not re.fullmatch(r"[A-Z0-9_-]{3,24}",code) or not 1<=amount<=10000000 or not 1<=limit<=1000000: raise ValueError
+            code=str(body.get("code") or "").strip().upper()
+            minimum=int(body.get("minAmount") or body.get("amount") or 0)
+            maximum=int(body.get("maxAmount") or minimum)
+            limit=int(body.get("maxUses") or 0)
+            nft_chance=float(body.get("nftChance", 1.0))
+            if not re.fullmatch(r"[A-Z0-9_-]{3,24}",code) or not 1<=minimum<=10000000 or not minimum<=maximum<=10000000 or not 1<=limit<=1000000 or not 0<=nft_chance<=100: raise ValueError
             with connect_db() as db:
-                db.execute("INSERT INTO upgrader_promos(code,amount,max_uses,created_by) VALUES(?,?,?,?)",(code,amount,limit,actor))
-                db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)",(actor,action,f"{code}:{amount}:{limit}"))
+                db.execute("INSERT INTO upgrader_promos(code,amount,min_amount,max_amount,nft_chance,max_uses,created_by) VALUES(?,?,?,?,?,?,?)",(code,minimum,minimum,maximum,nft_chance,limit,actor))
+                db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)",(actor,action,f"{code}:{minimum}-{maximum}:{limit}:nft={nft_chance}"))
             return web.json_response({"ok":True,"code":code})
         if action=="set_price":
             key=str(body.get("key") or ""); price=int(body.get("priceStars") or 0)
@@ -6190,22 +6194,34 @@ async def upgrader_create_promo_command(message: Message):
         await message.answer(_upgrader_command_denied())
         return
     parts = (message.text or "").split()
-    if len(parts) != 4:
-        await message.answer("Формат: /uppromo CODE 500 100 — 500 ⭐, максимум 100 активаций.")
+    if len(parts) not in (4, 5, 6):
+        await message.answer("Формат: /uppromo CODE 5 10 10 [1] — случайно 5–10 ⭐, 10 активаций, шанс NFT 1%.")
         return
     code = parts[1].strip().upper()
     try:
-        amount, limit = int(parts[2]), int(parts[3])
-        if not re.fullmatch(r"[A-Z0-9_-]{3,24}", code) or not 1 <= amount <= 10000000 or not 1 <= limit <= 1000000:
+        if len(parts) == 4:
+            minimum = maximum = int(parts[2])
+            limit = int(parts[3])
+            nft_chance = 0.0
+        else:
+            minimum, maximum, limit = int(parts[2]), int(parts[3]), int(parts[4])
+            nft_chance = float(parts[5]) if len(parts) == 6 else 1.0
+        if not re.fullmatch(r"[A-Z0-9_-]{3,24}", code) or not 1 <= minimum <= maximum <= 10000000 or not 1 <= limit <= 1000000 or not 0 <= nft_chance <= 100:
             raise ValueError
         with connect_db() as db:
-            db.execute("INSERT INTO upgrader_promos(code,amount,max_uses,created_by) VALUES(?,?,?,?)", (code, amount, limit, message.from_user.id))
-            db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)", (message.from_user.id, "create_promo_command", f"{code}:{amount}:{limit}"))
-        await message.answer(f"✅ Промокод <code>{code}</code> создан. Награда: <b>{amount:,} ⭐</b>, лимит: <b>{limit}</b> активаций.", parse_mode=ParseMode.HTML)
+            db.execute("INSERT INTO upgrader_promos(code,amount,min_amount,max_amount,nft_chance,max_uses,created_by) VALUES(?,?,?,?,?,?,?)",
+                       (code, minimum, minimum, maximum, nft_chance, limit, message.from_user.id))
+            db.execute("INSERT INTO upgrader_admin_logs(actor_id,action,details) VALUES(?,?,?)",
+                       (message.from_user.id, "create_promo_command", f"{code}:{minimum}-{maximum}:{limit}:nft={nft_chance}"))
+        await message.answer(
+            f"✅ Промокод <code>{code}</code> создан. Награда: <b>{minimum:,}–{maximum:,} ⭐</b> "
+            f"или NFT с шансом <b>{nft_chance:g}%</b>. Лимит: <b>{limit}</b> активаций.",
+            parse_mode=ParseMode.HTML,
+        )
     except sqlite3.IntegrityError:
         await message.answer("Такой промокод уже существует.")
     except (ValueError, TypeError):
-        await message.answer("Проверь формат. Пример: /uppromo WELCOME 500 100")
+        await message.answer("Проверь формат. Пример: /uppromo WELCOME 5 10 10 1")
 
 
 @router.message(Command("uppromos"))
@@ -6214,11 +6230,11 @@ async def upgrader_list_promos_command(message: Message):
         await message.answer(_upgrader_command_denied())
         return
     with connect_db() as db:
-        rows = db.execute("SELECT code,amount,max_uses,uses,active FROM upgrader_promos ORDER BY created_at DESC LIMIT 50").fetchall()
+        rows = db.execute("SELECT code,min_amount,max_amount,nft_chance,max_uses,uses,active FROM upgrader_promos ORDER BY created_at DESC LIMIT 50").fetchall()
     if not rows:
         await message.answer("Промокодов пока нет.")
         return
-    text_rows = [f"<code>{escape(row[0])}</code> — {int(row[1]):,} ⭐ · {int(row[3])}/{int(row[2])} активаций · {'включён' if row[4] else 'выключен'}" for row in rows]
+    text_rows = [f"<code>{escape(row[0])}</code> — {int(row[1]):,}–{int(row[2]):,} ⭐ · NFT {float(row[3]):g}% · {int(row[5])}/{int(row[4])} активаций · {'включён' if row[6] else 'выключен'}" for row in rows]
     await message.answer("<b>🎟 Промокоды апгрейдера</b>\n" + "\n".join(text_rows), parse_mode=ParseMode.HTML)
 
 
@@ -6263,18 +6279,29 @@ async def upgrader_promo_redeem_api(request):
         return web.json_response({"error":"Укажи корректный промокод."},status=400)
     with connect_db() as db:
         db.execute("BEGIN IMMEDIATE")
-        promo=db.execute("SELECT amount,max_uses,uses,active FROM upgrader_promos WHERE code=?",(code,)).fetchone()
-        if not promo or not promo[3] or promo[2]>=promo[1]:
+        promo=db.execute("SELECT min_amount,max_amount,nft_chance,max_uses,uses,active FROM upgrader_promos WHERE code=?",(code,)).fetchone()
+        if not promo or not promo[5] or promo[4]>=promo[3]:
             db.rollback(); return web.json_response({"error":"Промокод не найден или лимит активаций исчерпан."},status=404)
         try: db.execute("INSERT INTO upgrader_promo_uses(code,user_id) VALUES(?,?)",(code,uid))
         except sqlite3.IntegrityError:
             db.rollback(); return web.json_response({"error":"Ты уже активировал этот промокод."},status=409)
         db.execute("UPDATE upgrader_promos SET uses=uses+1 WHERE code=?",(code,))
-        db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)",(uid,))
-        db.execute("UPDATE upgrader_wallets SET balance=balance+?,updated_at=? WHERE user_id=?",(promo[0],utc_timestamp_string(),uid))
-        balance=int(db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?",(uid,)).fetchone()[0])
-        db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",(uid,promo[0],"promo:"+code,balance,utc_timestamp_string()))
-    return web.json_response({"ok":True,"amount":promo[0],"balance":balance})
+        nft_items=[(key,value) for key,value in UPGRADER_GIFTS.items() if is_upgrader_nft(key) and int(value[2] or 0)>0]
+        rng=random.SystemRandom()
+        if nft_items and rng.random() < max(0.0,min(100.0,float(promo[2])))/100.0:
+            key,value=rng.choice(nft_items)
+            db.execute("INSERT INTO upgrader_inventory(user_id,gift_key,quantity) VALUES(?,?,1) ON CONFLICT(user_id,gift_key) DO UPDATE SET quantity=quantity+1",(uid,key))
+            balance_row=db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?",(uid,)).fetchone()
+            balance=int(balance_row[0]) if balance_row else 0
+            prize={"type":"nft","giftName":value[1],"key":key,"amount":0,"balance":balance}
+        else:
+            amount=rng.randint(int(promo[0]),int(promo[1]))
+            db.execute("INSERT OR IGNORE INTO upgrader_wallets(user_id,balance) VALUES(?,0)",(uid,))
+            db.execute("UPDATE upgrader_wallets SET balance=balance+?,updated_at=? WHERE user_id=?",(amount,utc_timestamp_string(),uid))
+            balance=int(db.execute("SELECT balance FROM upgrader_wallets WHERE user_id=?",(uid,)).fetchone()[0])
+            db.execute("INSERT INTO upgrader_wallet_ledger(user_id,amount,reason,balance_after,created_at) VALUES(?,?,?,?,?)",(uid,amount,"promo:"+code,balance,utc_timestamp_string()))
+            prize={"type":"stars","amount":amount,"balance":balance}
+    return web.json_response({"ok":True,**prize})
 
 @router.message(Command("addstars", "upgrader_addstars"))
 async def add_upgrader_stars_command(message: Message):
